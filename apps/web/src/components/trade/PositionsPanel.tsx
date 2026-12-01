@@ -149,7 +149,12 @@ function Positions({
             <th className={cx(th, 'text-right')}>Value</th>
             <th className={cx(th, 'text-right')}>Entry</th>
             <th className={cx(th, 'text-right')}>Mark</th>
-            <th className={cx(th, 'text-right')}>Liq. price</th>
+            <th
+              className={cx(th, 'cursor-help text-right')}
+              title="Hyperliquid’s own figure. On cross margin your whole account balance backs the position, so this can be far from the entry price even at high leverage. The more free balance you hold, the further away it is."
+            >
+              Liq. price
+            </th>
             <th className={cx(th, 'text-right')}>Parry line</th>
             <th className={cx(th, 'text-right')}>PnL (ROE)</th>
             <th className={th} />

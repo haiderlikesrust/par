@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { TierId } from '@parry/shared';
 import { cx } from '@/lib/format';
 
@@ -152,8 +153,11 @@ export function Modal({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  // Drawn at the end of <body>, not where it is used. The header blurs what is behind it, and a
+  // blurred element becomes the box that `fixed` children are placed in: a dialog opened from a
+  // button in the header would be squeezed into the header's 60 pixels instead of covering the page.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => {
@@ -185,7 +189,8 @@ export function Modal({
         </div>
         <div className="p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
