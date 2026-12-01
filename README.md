@@ -125,16 +125,51 @@ Only one keeper can run against a database at a time; a second one refuses to st
 8. **Switch to `live`**, keeper and API as separate processes.
 9. **Point the site** at the keeper (`NEXT_PUBLIC_KEEPER_URL`) and set `CORS_ORIGINS` to the site's origin.
 
-### Moving fees into the pool (manual in v1)
+### Moving fees into the pool
 
-Creator fees accrue in HYPE on Elysium. Getting them to the payout wallet takes about a day because of the rollup's challenge period:
+Creator fees accrue in HYPE on Elysium. Getting them to the payout wallet takes about a day because of the rollup's challenge period. The keeper can make the whole trip itself, or you can make it by hand. Either way the keeper notices the deposit and splits it 70/30 between the two pools, and the Shield page shows fees still unclaimed on Elysium separately, so nobody mistakes them for money already in the pool.
 
-1. Claim the creator share on the token's Montra page, from the cold treasury.
+#### Automatic: the fee collector (`COLLECTOR=on`)
+
+The **dev wallet** (the wallet the pool pays on Montra) does every step and ends by sending USDC to the payout wallet:
+
+1. **Claims** the creator fees on Elysium, once at least `COLLECT_MIN_HYPE` is waiting and at most once per `COLLECT_EVERY_HOURS`.
+2. **Withdraws** that HYPE to itself on HyperEVM, and about a day later sends the claim on the rollup's outbox.
+3. **Moves** it to Hyperliquid and **sells** it for USDC, in orders of at most `COLLECT_MAX_ORDER_USD`, never more than `COLLECT_MAX_SLIPPAGE_PCT` under the best bid, and not at all while the spot bid is that far under HYPE's perp price.
+4. **Sends** the USDC to `PAYOUT_ADDRESS`.
+
+What it is built to guarantee:
+
+- **It moves only what it claimed.** Each collection is a batch with exact amounts. Whatever else the dev wallet holds, on any of the three venues, is left alone; gas comes out of the batch.
+- **Three destinations, fixed in code:** the dev wallet itself (the withdrawal), Hyperliquid's system address (the hop to spot), and the payout wallet (the final send). Nothing in the settings can point it anywhere else.
+- **Nothing is repeated after a crash.** Every transaction and order is written to the database before it is sent, and each step first re-reads what really happened (a receipt, a fill, a ledger entry).
+- **The `KILL` file stops it**, mid-trip included. In `dry-run` it is a rehearsal: it logs what it would claim and what would block it, and signs nothing.
+- **A problem a retry will not fix sets the batch aside** and stops new ones until you have looked. Start once with `COLLECTOR_RETRY=<batch id>` to put it back to work.
+
+What it needs:
+
+- A pool paired with **native HYPE** that pays `DEV_ADDRESS` directly (not a split, not the holders).
+- The dev wallet's Hyperliquid account in plain **standard** mode (not unified, not portfolio margin), and different from the payout wallet.
+- About 0.01 HYPE for gas on Elysium and on HyperEVM to start with. After that, gas comes out of what is collected.
+- `NETWORK=mainnet`. Elysium has no test network.
+
+> **The risk, plainly.** `DEV_PRIVATE_KEY` is the key of the wallet that owns the fee stream. Montra lets that wallet hand the stream to another address in one transaction, with no confirmation step. Anyone who gets the key (a server break-in, a leaked `.env`, a backup) can take every future fee for good, not just what is in transit. If that is not acceptable, leave the collector off and move fees by hand.
+
+**First run.** None of this has been run with a real key or real funds, and there is no test network to try it on, so the first run is the test:
+
+1. Run `dry-run` with `COLLECTOR=on` and `DEV_ADDRESS` set. The "collector rehearsal" log line says what it would claim and names anything blocking it.
+2. Go live while only a little is claimable, with `COLLECT_MIN_HYPE` set just under it (a few dollars' worth is enough).
+3. Follow the batch in the log: `fees claimed` → `withdrawal started` → about a day → `HYPE released on HyperEVM` → `HYPE moved to Hyperliquid` → `HYPE sold` → `collection complete`. Then check the deposit on the Shield page.
+4. Only after one batch has gone all the way through, raise `COLLECT_MIN_HYPE`.
+
+What was checked without a key, against the live chains: the claim simulated as a real pool's recipient, a real outbox claim simulated end to end, the HYPE/USDC market lookup, and every read. What could not be: any signed transaction or order.
+
+#### By hand
+
+1. Claim the creator share on the token's Montra page.
 2. Withdraw the HYPE from Elysium to HyperEVM (about a day), then claim it on HyperEVM.
 3. Move the HYPE from HyperEVM to your Hyperliquid spot balance, and sell it for USDC.
 4. Transfer the USDC from spot to perps, then send it to the payout wallet.
-
-The keeper notices the deposit by itself and splits it 70/30 between the two pools. The Shield page shows fees that are still unclaimed on Elysium separately, so nobody mistakes them for money already in the pool.
 
 ## Testnet checklist (not verifiable without your wallet)
 

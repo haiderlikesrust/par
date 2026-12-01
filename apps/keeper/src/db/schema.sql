@@ -181,3 +181,63 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_by_ts ON events (ts);
+
+-- ---------------------------------------------------------------------------
+-- Fee collection. One row per batch of creator fees on its way from the
+-- token's pool to the payout wallet. Amounts are exact and belong to the
+-- batch: the collector never moves "whatever the wallet holds".
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS collections (
+  id           INTEGER PRIMARY KEY,
+  status       TEXT    NOT NULL CHECK (status IN ('active', 'stuck', 'done', 'empty')),
+  stage        TEXT    NOT NULL CHECK (stage IN ('claim', 'withdraw', 'bridge', 'release', 'to_core', 'sell', 'to_perp', 'send', 'done')),
+  error        TEXT,
+  ts_created   INTEGER NOT NULL,
+  ts_updated   INTEGER NOT NULL,
+  ts_stage     INTEGER NOT NULL,
+  claimed_wei  TEXT,              -- HYPE the claim paid, in wei
+  withdraw_wei TEXT,              -- HYPE sent into the bridge, fixed before the transaction is built
+  withdrawal   TEXT,              -- JSON: what the claim on HyperEVM's outbox takes
+  core_wei     TEXT,              -- HYPE sent on to Hyperliquid, fixed before the transaction is built
+  ts_core      INTEGER,
+  usdc_micro   INTEGER,           -- what the sale brought in, net of fees
+  perp_nonce   INTEGER,
+  send_nonce   INTEGER,
+  sent_micro   INTEGER
+);
+CREATE INDEX IF NOT EXISTS collections_by_status ON collections (status, id);
+
+-- Every transaction signed for a batch, kept with its bytes so the identical
+-- one can be sent again after a crash.
+CREATE TABLE IF NOT EXISTS collection_txs (
+  id           INTEGER PRIMARY KEY,
+  batch_id     INTEGER NOT NULL REFERENCES collections (id),
+  step         TEXT    NOT NULL,
+  chain        TEXT    NOT NULL CHECK (chain IN ('elysium', 'hyperevm')),
+  nonce        INTEGER NOT NULL,
+  hash         TEXT    NOT NULL,
+  raw          TEXT    NOT NULL,
+  status       TEXT    NOT NULL CHECK (status IN ('signed', 'sent', 'mined', 'reverted', 'dropped')),
+  gas_wei      TEXT,
+  ts_created   INTEGER NOT NULL,
+  ts_broadcast INTEGER,
+  ts_updated   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS collection_txs_by_batch ON collection_txs (batch_id, step, id);
+
+-- Sell orders placed for a batch. Written before the order is sent.
+CREATE TABLE IF NOT EXISTS collection_orders (
+  id         INTEGER PRIMARY KEY,
+  batch_id   INTEGER NOT NULL REFERENCES collections (id),
+  cloid      TEXT    NOT NULL UNIQUE,
+  nonce      INTEGER NOT NULL,
+  sz         TEXT    NOT NULL,
+  limit_px   TEXT    NOT NULL,
+  status     TEXT    NOT NULL CHECK (status IN ('placing', 'filled', 'empty')),
+  filled_sz  TEXT    NOT NULL DEFAULT '0',
+  usdc_micro INTEGER NOT NULL DEFAULT 0,
+  note       TEXT,
+  ts_created INTEGER NOT NULL,
+  ts_updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS collection_orders_by_batch ON collection_orders (batch_id, id);

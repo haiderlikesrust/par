@@ -44,6 +44,7 @@ export class MontraFeed implements TokenFeed {
     const raw = await this.get(`/api/tokens/${this.token}`);
     if (!isObject(raw) || typeof raw['address'] !== 'string') throw new Error('Montra token card: unexpected shape');
     const pool = isObject(raw['pool']) ? raw['pool'] : {};
+    const quote = isObject(raw['quote']) ? raw['quote'] : {};
     return {
       address: norm(raw['address']),
       name: strOrNull(raw['name']) ?? '',
@@ -60,6 +61,7 @@ export class MontraFeed implements TokenFeed {
       poolId: strOrNull(raw['poolId']),
       hook: strOrNull(pool['hook']),
       launchBlock: numOrNull(raw['launchBlock']),
+      quoteNative: typeof quote['native'] === 'boolean' ? quote['native'] : null,
     };
   }
 

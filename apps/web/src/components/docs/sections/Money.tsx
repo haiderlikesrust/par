@@ -161,7 +161,7 @@ export function Pool({ r }: { r: Rules }) {
           },
           {
             title: 'Fees are moved to Hyperliquid',
-            body: 'The team claims the HYPE, withdraws it from Elysium (about a day, because of the rollup’s challenge period), sells it for USDC and deposits it in the pool’s payout wallet. In this version that is done by hand, so the pool grows in steps, not continuously.',
+            body: 'The HYPE is claimed, withdrawn from Elysium (about a day, because of the rollup’s challenge period), sold for USDC and deposited in the pool’s payout wallet. The team’s keeper does this on a schedule, or the team does it by hand. Either way the pool grows in steps, about a day behind trading, not continuously.',
           },
           {
             title: 'The deposit is split',

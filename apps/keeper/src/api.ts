@@ -17,6 +17,7 @@ async function main(): Promise<void> {
   }
   // Belt and braces: this process has no use for the key, so it does not keep it.
   delete process.env['PAYOUT_PRIVATE_KEY'];
+  delete process.env['DEV_PRIVATE_KEY'];
   const log = createLogger(cfg.logLevel, 'api');
   const api = await startApi(cfg, log);
 

@@ -8,6 +8,7 @@ import { HyperliquidExchange } from './adapters/live/hyperliquid';
 import { MontraFeed } from './adapters/live/montra';
 import { LiveSigner } from './adapters/live/signer';
 import type { KeeperConfig } from './config';
+import { buildCollector, type Collector } from './collector';
 import { killFileCheck, type Ctx } from './core/context';
 import { MidsFeed } from './core/mids';
 import { clearPaused, openDb, pauseInfo } from './db';
@@ -39,6 +40,8 @@ export interface KeeperJobs {
 export interface KeeperHandle {
   ctx: Ctx;
   jobs: KeeperJobs;
+  /** Null when the fee collector is switched off. */
+  collector: Collector | null;
   /** Resolves when the keeper has stopped on its own (lost its lease). */
   stopped: Promise<void>;
   stop(): Promise<void>;
@@ -154,6 +157,15 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     isKilled: killFileCheck(cfg.killFile),
   };
   const jobs = buildJobs(ctx);
+  // Like the signer: if the dev wallet's key is missing or wrong, nothing is started.
+  let collector: Collector | null;
+  try {
+    collector = buildCollector(ctx);
+  } catch (e) {
+    ctx.exchange.close();
+    db.close();
+    throw e;
+  }
   const stops: Stop[] = [];
   let ticker: DemoTicker | null = null;
   let stopping = false;
@@ -193,6 +205,17 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     signer: ctx.signer.dryRun ? 'dry-run (never signs)' : cfg.mode === 'live' ? 'LIVE' : 'fake',
   });
   if (ctx.isKilled()) log.warn('kill file present: nothing will be sent', { file: cfg.killFile });
+  if (collector) {
+    log.info('fee collector on', {
+      mode: cfg.mode === 'live' ? 'LIVE: claims, bridges, sells and forwards' : 'rehearsal: reads and reports, signs nothing',
+      dev: cfg.collector.devAddress,
+      everyHours: cfg.collector.everyHours,
+      minClaimHype: cfg.collector.minClaimHype,
+    });
+    if (cfg.collector.retryBatch !== null) {
+      log.warn('COLLECTOR_RETRY applied', { batch: cfg.collector.retryBatch, changed: collector.retry(cfg.collector.retryBatch) });
+    }
+  }
 
   if (cfg.resolveSend) {
     const changed = jobs.sender.resolveManually(cfg.resolveSend.id, cfg.resolveSend.outcome);
@@ -259,6 +282,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     every(log, 'post-rescue watch', 5 * MINUTE, () => jobs.rescue.postRescueWatch(), true),
     every(log, 'liquidation sweep', 6 * HOUR, () => jobs.liquidations.sweep(), true),
     every(log, 'token snapshot', demo ? MINUTE : 5 * MINUTE, () => snapshotToken(ctx, jobs), true),
+    ...(collector ? [every(log, 'collector', 30_000, () => collector.tick(), true)] : []),
     every(log, 'status', MINUTE, () => {
       const p = pauseInfo(db);
       log.info('status', {
@@ -276,7 +300,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
   }
   jobs.housekeeping.heartbeat();
   log.info('keeper running');
-  return { ctx, jobs, stopped, stop };
+  return { ctx, jobs, collector, stopped, stop };
 }
 
 /** Token card, averaged price and unclaimed fees. The card also tells the chain adapter which pool to read fees for. */

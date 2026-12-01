@@ -79,12 +79,35 @@ const EnvSchema = z.object({
   KEEPER_RESUME: opt(z.string()),
   KEEPER_RESOLVE_SEND: opt(z.string().regex(/^[0-9]+:(confirmed|rejected)$/, 'must look like 42:rejected or 42:confirmed')),
   LOG_LEVEL: z.preprocess(blank, z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')),
+  COLLECTOR: z.preprocess(blank, z.enum(['off', 'on']).default('off')),
+  DEV_ADDRESS: opt(address),
+  HYPEREVM_RPC: opt(z.string().url()),
+  COLLECT_MIN_HYPE: z.preprocess(blank, z.coerce.number().min(0.05).default(1)),
+  COLLECT_EVERY_HOURS: z.preprocess(blank, z.coerce.number().min(1).default(24)),
+  COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(1)),
+  COLLECT_MAX_ORDER_USD: z.preprocess(blank, z.coerce.number().min(50).default(2000)),
+  COLLECTOR_RETRY: opt(z.coerce.number().int().min(1)),
 });
 
 export interface SignerLimits {
   maxSendMicro: number;
   maxDestDailyMicro: number;
   maxGlobalDailyMicro: number;
+}
+
+/** The fee collector: moves the pool's creator fees to the payout wallet. */
+export interface CollectorConfig {
+  enabled: boolean;
+  /** The wallet the pool pays. Its key, in live mode, comes from DEV_PRIVATE_KEY and is never stored here. */
+  devAddress: string | null;
+  hyperevmRpc: string;
+  /** A claim smaller than this is left to grow. */
+  minClaimHype: number;
+  everyHours: number;
+  maxSlippagePct: number;
+  maxOrderUsd: number;
+  /** A batch the owner has looked at and wants tried again, applied once at start. */
+  retryBatch: number | null;
 }
 
 export interface KeeperConfig {
@@ -121,6 +144,7 @@ export interface KeeperConfig {
   resolveSend: { id: number; outcome: 'confirmed' | 'rejected' } | null;
   logLevel: LogLevel;
   rules: ProtectionConfig;
+  collector: CollectorConfig;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -159,9 +183,10 @@ export interface LoadOptions {
 }
 
 /**
- * Reads and validates the environment. The payout private key is never
- * copied into the returned config: the live signer reads it straight from
- * the environment when (and only when) it is constructed.
+ * Reads and validates the environment. Neither private key (the payout
+ * wallet's, the dev wallet's) is ever copied into the returned config: each
+ * is read straight from the environment by the one object that signs with
+ * it, when (and only when) that object is built.
  */
 export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): KeeperConfig {
   const role = opts.role ?? 'keeper';
@@ -184,6 +209,17 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   }
   if (mode === 'dry-run' && !e.TOKEN_ADDRESS && e.WATCHLIST.length === 0) {
     problems.push('dry-run needs TOKEN_ADDRESS or a WATCHLIST');
+  }
+  const collecting = e.COLLECTOR === 'on' && mode !== 'demo';
+  if (collecting) {
+    if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Elysium has no test network');
+    if (!e.TOKEN_ADDRESS) problems.push('the fee collector needs TOKEN_ADDRESS');
+    if (!e.PAYOUT_ADDRESS) problems.push('the fee collector needs PAYOUT_ADDRESS');
+    if (!e.DEV_ADDRESS) problems.push('the fee collector needs DEV_ADDRESS, the wallet the pool pays');
+    if (e.DEV_ADDRESS && e.DEV_ADDRESS === e.PAYOUT_ADDRESS) problems.push('DEV_ADDRESS and PAYOUT_ADDRESS must be different wallets');
+    if (mode === 'live' && role === 'keeper' && !(env.DEV_PRIVATE_KEY ?? '').trim()) {
+      problems.push('the fee collector in live mode needs DEV_PRIVATE_KEY');
+    }
   }
   if (e.TOKEN_ADDRESS && mode !== 'demo' && e.INDEX_FROM_BLOCK === undefined) {
     // Not fatal: the indexer falls back to the launch block on the token card.
@@ -246,6 +282,16 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       : null,
     logLevel: e.LOG_LEVEL,
     rules,
+    collector: {
+      enabled: collecting,
+      devAddress: e.DEV_ADDRESS ?? null,
+      hyperevmRpc: e.HYPEREVM_RPC ?? 'https://rpc.hyperliquid.xyz/evm',
+      minClaimHype: e.COLLECT_MIN_HYPE,
+      everyHours: e.COLLECT_EVERY_HOURS,
+      maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,
+      maxOrderUsd: e.COLLECT_MAX_ORDER_USD,
+      retryBatch: e.COLLECTOR_RETRY ?? null,
+    },
   };
 }
 

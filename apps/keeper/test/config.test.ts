@@ -154,6 +154,9 @@ describe('database files', () => {
     expect(tables).toEqual([
       'balance_checkpoints',
       'bucket_ledger',
+      'collection_orders',
+      'collection_txs',
+      'collections',
       'events',
       'fee_snapshots',
       'holders',

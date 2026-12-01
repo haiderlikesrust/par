@@ -400,6 +400,7 @@ describe('Montra adapter', () => {
         recipient: '0xd8e9cb6ac540df3f2cc7430d9e4fde4e7f377c9f',
         launchBlock: 13834875,
         pool: { hook: '0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec', totalFeePips: 20000 },
+        quote: { address: '0x0000000000000000000000000000000000000000', symbol: 'HYPE', decimals: 18, native: true },
       },
     }).card();
     expect(card).toEqual({
@@ -418,7 +419,14 @@ describe('Montra adapter', () => {
       poolId: '0x2d35ed771b6753c488892df4a1248d2608d0b627f6aed1c198edef5b798ee839',
       hook: '0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec',
       launchBlock: 13834875,
+      // Paired with native HYPE: the fee collector needs to know, since it only handles that.
+      quoteNative: true,
     });
+    // A card that does not say what it is paired with is "unknown", never assumed to be HYPE.
+    const bare = await feed({ [`/api/tokens/${t}`]: { address: t, name: 'x', symbol: 'X' } }).card();
+    expect(bare.quoteNative).toBeNull();
+    const erc20 = await feed({ [`/api/tokens/${t}`]: { address: t, quote: { symbol: 'KNTQ', native: false } } }).card();
+    expect(erc20.quoteNative).toBe(false);
     await expect(feed({}).card()).rejects.toThrow(/HTTP 404/);
   });
 

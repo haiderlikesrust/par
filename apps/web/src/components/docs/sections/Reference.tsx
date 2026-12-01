@@ -196,7 +196,7 @@ const RISKS: { title: string; body: string }[] = [
   },
   {
     title: 'It depends on other systems',
-    body: 'Hyperliquid, Montra, Elysium and the bridge between them all have to work. Fees are moved to the pool by hand and take about a day to arrive.',
+    body: 'Hyperliquid, Montra, Elysium and the bridge between them all have to work. Fees take about a day to reach the pool, and what they are sold for depends on HYPE’s price on the day.',
   },
   {
     title: '$PARRY is a volatile token',

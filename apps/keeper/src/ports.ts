@@ -157,6 +157,8 @@ export interface TokenCard {
   poolId: string | null;
   hook: string | null;
   launchBlock: number | null;
+  /** True when the pool is paired with native HYPE, false for an ERC-20, absent or null if unknown. */
+  quoteNative?: boolean | null;
 }
 
 export interface TokenFeed {
