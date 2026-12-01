@@ -528,7 +528,7 @@ describe('rescue, end to end on the fake exchange', () => {
       expect(sends(ex)).toHaveLength(0);
     });
 
-    it('STALE_DATA: the mids stream has gone quiet', async () => {
+    it('STALE_DATA: no prices are arriving, from the stream or over REST', async () => {
       await season(w);
       w.exchange.setMids({ SOL: 94.9 });
       await w.jobs.treasury.runOnce();
@@ -537,16 +537,31 @@ describe('rescue, end to end on the fake exchange', () => {
       expect(res.rescue).toMatchObject({ action: 'skip', reason: 'STALE_DATA' });
       expect(sends(w)).toHaveLength(0);
 
-      // The REST fallback keeps scheduling alive but does not make the data fresh enough to send on.
+      // REST does not answer either: Hyperliquid cannot be heard from, and nothing is sent.
+      w.exchange.failNext('allMids', new Error('down'));
       await w.ctx.mids.fallbackTick();
-      expect(w.ctx.mids.ageMs()).toBe(0);
       expect(w.ctx.mids.isStale()).toBe(true);
       w.clock.advance(11 * MINUTE);
+      w.exchange.failNext('allMids', new Error('down'));
       await w.ctx.mids.fallbackTick();
       expect((await w.jobs.monitor.pollWallet(HOLDER)).rescue.reason).toBe('STALE_DATA');
+      expect(sends(w)).toHaveLength(0);
 
       // The stream comes back: the rescue goes out.
       expect((await poll(w)).rescue.action).toBe('sent');
+    });
+
+    it('a slow stream does not hold a rescue while REST delivers the same prices', async () => {
+      await season(w);
+      w.exchange.setMids({ SOL: 94.9 });
+      await w.jobs.treasury.runOnce();
+      // The stream says nothing for longer than the feed tolerates, as when Hyperliquid pushes prices rarely.
+      w.clock.advance(11_000);
+      await w.ctx.mids.fallbackTick();
+      expect(w.ctx.mids.streamQuiet()).toBe(true);
+      expect(w.ctx.mids.isStale()).toBe(false);
+      expect((await w.jobs.monitor.pollWallet(HOLDER)).rescue.action).toBe('sent');
+      expect(sends(w)).toHaveLength(1);
     });
 
     it('STALE_DATA: the snapshot took too long to arrive', async () => {

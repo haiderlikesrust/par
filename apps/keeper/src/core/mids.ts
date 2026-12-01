@@ -3,15 +3,21 @@ import type { Clock, Exchange } from '../ports';
 import { errMsg } from '../util';
 
 export const MIDS_STALE_MS = 10_000;
+/** Once the stream has said nothing for this long, the same prices are asked for over REST. */
+export const STREAM_SLOW_MS = 3_000;
 const REST_POLL_MS = 3_000;
 
 /**
  * The shared mid-price feed. Mids only ever decide how soon a wallet is
  * polled again; they never decide a transfer. They do act as a health
- * signal though: while the stream is stale the keeper sends nothing.
+ * signal though: while no fresh prices are arriving the keeper sends nothing.
  *
- * When the stream goes quiet the feed falls back to polling mids over REST
- * so scheduling keeps working, but it still reports itself stale.
+ * Prices come from the stream, and Hyperliquid does not promise how often it
+ * pushes them: it has been seen sending them only every twelve seconds. So
+ * whenever the stream has been quiet for a few seconds the feed asks for the
+ * same prices over REST. Either source keeps the feed fresh. It is stale only
+ * when neither has delivered for MIDS_STALE_MS, which is when Hyperliquid
+ * cannot be heard from at all.
  */
 export class MidsFeed {
   private latest: Record<string, number> = {};
@@ -57,10 +63,10 @@ export class MidsFeed {
     for (const l of this.listeners) l();
   }
 
-  /** Polls mids over REST if the stream is stale. Safe to call often. */
+  /** Polls mids over REST while the stream is slow or silent. Safe to call often. */
   async fallbackTick(): Promise<void> {
     const now = this.clock.now();
-    if (!this.isStale(now) || this.restInFlight || now - this.lastRestAt < REST_POLL_MS) return;
+    if (now - this.lastStreamAt <= STREAM_SLOW_MS || this.restInFlight || now - this.lastRestAt < REST_POLL_MS) return;
     this.restInFlight = true;
     this.lastRestAt = now;
     try {
@@ -76,8 +82,13 @@ export class MidsFeed {
     return this.latest;
   }
 
-  /** True when the stream has been quiet for too long. Sends are held while this is true. */
+  /** True when no prices have arrived, from the stream or from REST, for too long. Sends are held while this is true. */
   isStale(now = this.clock.now()): boolean {
+    return now - this.lastAnyAt > MIDS_STALE_MS;
+  }
+
+  /** True when the stream itself has gone quiet, whatever REST is delivering. For the status line. */
+  streamQuiet(now = this.clock.now()): boolean {
     return now - this.lastStreamAt > MIDS_STALE_MS;
   }
 

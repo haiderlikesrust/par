@@ -174,6 +174,13 @@ export class WeightLimiter {
 const REQUEST_TIMEOUT_MS = 10_000;
 const WS_PING_MS = 30_000;
 const WS_BACKOFF_MAX_MS = 30_000;
+/**
+ * A stream that has delivered no prices for this long is replaced, whatever
+ * its socket says. Well above the slowest Hyperliquid has been seen to push
+ * them (every twelve seconds); REST keeps prices fresh in the meantime.
+ */
+export const WS_QUIET_MS = 60_000;
+const WS_WATCH_MS = 5_000;
 
 export interface HyperliquidOptions {
   apiUrl: string;
@@ -181,6 +188,8 @@ export interface HyperliquidOptions {
   clock: Clock;
   log: Logger;
   fetchImpl?: typeof fetch;
+  /** The WebSocket to open the stream with. Tests pass a fake. */
+  wsImpl?: typeof WebSocket;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -210,6 +219,9 @@ export class HyperliquidExchange implements Exchange {
   private wsBackoff = 1_000;
   private wsTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private watchTimer: ReturnType<typeof setInterval> | null = null;
+  /** When the current socket was opened, or last delivered prices, whichever is later. */
+  private lastMidsAt = 0;
   private closed = false;
   private skew: number | null = null;
 
@@ -298,28 +310,35 @@ export class HyperliquidExchange implements Exchange {
 
   private connect(): void {
     if (this.closed) return;
-    const { log, wsUrl } = this.opts;
+    const { log, wsUrl, clock } = this.opts;
+    const Socket = this.opts.wsImpl ?? WebSocket;
     let ws: WebSocket;
     try {
-      ws = new WebSocket(wsUrl);
+      ws = new Socket(wsUrl);
     } catch (e) {
       log.warn('mids stream: could not open', { error: errMsg(e) });
       this.reconnectLater();
       return;
     }
     this.ws = ws;
+    // The quiet clock starts here, so a socket that never opens is caught as well.
+    this.lastMidsAt = clock.now();
+    if (!this.watchTimer) {
+      this.watchTimer = setInterval(() => this.checkStream(), WS_WATCH_MS);
+      this.watchTimer.unref?.();
+    }
     ws.addEventListener('open', () => {
-      this.wsBackoff = 1_000;
       ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'allMids' } }));
       if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ method: 'ping' }));
+        if (ws.readyState === Socket.OPEN) ws.send(JSON.stringify({ method: 'ping' }));
       }, WS_PING_MS);
       this.pingTimer.unref?.();
       log.info('mids stream connected');
     });
     ws.addEventListener('message', (ev: MessageEvent) => {
-      if (typeof ev.data !== 'string') return;
+      // A socket that was given up on may still have a message or two on the way.
+      if (this.ws !== ws || typeof ev.data !== 'string') return;
       let msg: unknown;
       try {
         msg = JSON.parse(ev.data);
@@ -329,27 +348,52 @@ export class HyperliquidExchange implements Exchange {
       if (!isObject(msg) || msg['channel'] !== 'allMids' || !isObject(msg['data'])) return;
       const mids = parseMids(msg['data']['mids']);
       if (Object.keys(mids).length === 0) return;
+      // Prices are what prove a stream works, so only they reset the wait before the next attempt.
+      this.lastMidsAt = clock.now();
+      this.wsBackoff = 1_000;
       for (const cb of this.subscribers) cb(mids);
     });
-    const dropped = (why: string): void => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      if (this.pingTimer) clearInterval(this.pingTimer);
-      this.pingTimer = null;
-      if (!this.closed) {
-        log.warn('mids stream dropped', { why });
-        this.reconnectLater();
-      }
-    };
-    ws.addEventListener('close', () => dropped('closed'));
+    ws.addEventListener('close', () => this.drop(ws, 'closed'));
     ws.addEventListener('error', () => {
       try {
         ws.close();
       } catch {
         // Already closing.
       }
-      dropped('error');
+      this.drop(ws, 'error');
     });
+  }
+
+  /** Lets go of a socket that has closed, failed or gone quiet, and schedules the next one. */
+  private drop(ws: WebSocket, why: string): void {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
+    if (!this.closed) {
+      this.opts.log.warn('mids stream dropped', { why });
+      this.reconnectLater();
+    }
+  }
+
+  /**
+   * Replaces a stream that has stopped delivering prices. A socket can die
+   * without saying so: no close, no error, and it stays "open" for good. The
+   * keeper holds every transfer while prices are stale, so a stream left like
+   * that would stop rescues and fee collection until the next restart.
+   * Safe to call often.
+   */
+  checkStream(now = this.opts.clock.now()): void {
+    const ws = this.ws;
+    if (!ws || this.closed) return;
+    const quietMs = now - this.lastMidsAt;
+    if (quietMs <= WS_QUIET_MS) return;
+    try {
+      ws.close();
+    } catch {
+      // Already closing.
+    }
+    this.drop(ws, `no prices for ${Math.round(quietMs / 1000)}s`);
   }
 
   private reconnectLater(): void {
@@ -381,8 +425,10 @@ export class HyperliquidExchange implements Exchange {
     this.closed = true;
     if (this.wsTimer) clearTimeout(this.wsTimer);
     if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.watchTimer) clearInterval(this.watchTimer);
     this.wsTimer = null;
     this.pingTimer = null;
+    this.watchTimer = null;
     try {
       this.ws?.close();
     } catch {

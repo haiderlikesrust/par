@@ -139,27 +139,45 @@ describe('fee collector: the whole trip', () => {
 });
 
 describe('fee collector: when a transaction goes wrong', () => {
-  it('a broadcast that fails is sent again unchanged, never signed twice', async () => {
+  it('a broadcast the RPC refuses is offered again on the next pass, unchanged, and never signed twice', async () => {
     const c = makeChains();
     const collector = makeCollector(c);
     await collector.tick();
     c.wallet.dropBroadcasts = 2;
     await collector.tick();
     expect(c.wallet.prepared).toHaveLength(1);
+    expect(c.wallet.broadcasts).toHaveLength(1);
     expect(c.wallet.mined).toHaveLength(0);
-    // Sent again only after a pause, and it is the very same bytes.
+    // It never reached the chain, so there is nothing to wait for: the next pass offers the very same bytes.
     c.clock.advance(TICK_MS);
     await collector.tick();
-    expect(c.wallet.broadcasts).toHaveLength(1);
-    c.clock.advance(3 * MINUTE);
+    expect(c.wallet.broadcasts).toHaveLength(2);
+    expect(c.wallet.mined).toHaveLength(0);
+    c.clock.advance(TICK_MS);
     await collector.tick();
-    c.clock.advance(3 * MINUTE);
-    await collector.tick();
+    expect(c.wallet.broadcasts).toHaveLength(3);
     expect(new Set(c.wallet.broadcasts).size).toBe(1);
     expect(c.wallet.prepared).toHaveLength(1);
     await runToEnd(c, collector);
     expect(batchOf(c)?.status).toBe('done');
     expect(c.wallet.mined).toHaveLength(2);
+  });
+
+  it('a transaction the RPC took but no block has yet is sent again only every few minutes', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.wallet.autoMine = false;
+    await collector.tick();
+    await collector.tick();
+    expect(c.wallet.broadcasts).toHaveLength(1);
+    c.clock.advance(TICK_MS);
+    await collector.tick();
+    expect(c.wallet.broadcasts).toHaveLength(1);
+    c.clock.advance(3 * MINUTE);
+    await collector.tick();
+    expect(c.wallet.broadcasts).toHaveLength(2);
+    expect(new Set(c.wallet.broadcasts).size).toBe(1);
+    expect(c.wallet.prepared).toHaveLength(1);
   });
 
   it('a transaction that never lands is signed afresh at the same nonce, and only one of the two can count', async () => {

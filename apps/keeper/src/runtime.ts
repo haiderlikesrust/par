@@ -310,6 +310,8 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
         ...jobs.monitor.classCounts(),
         weightPerMin: ctx.exchange.weightPerMin(),
         midsStale: ctx.mids.isStale(),
+        // The stream alone: quiet while prices still arrive over REST means Hyperliquid is pushing them slowly.
+        streamQuiet: ctx.mids.streamQuiet(),
         paused: p.paused,
       });
     }),

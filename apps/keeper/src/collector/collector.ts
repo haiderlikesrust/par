@@ -45,6 +45,22 @@ const WARN_EVERY_MS = 10 * MINUTE;
 /** Something a retry will not fix. The batch is set aside until a person clears it. */
 class Stuck extends Error {}
 
+/**
+ * What an RPC said when it would not take a transaction: the first line of
+ * the error, and the node's own words where the client library keeps them on
+ * a "Details:" line of their own. Without those a rate limit and a refusal
+ * read the same.
+ */
+function rpcAnswer(e: unknown): string {
+  const lines = errMsg(e)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const head = lines[0] ?? '';
+  const details = lines.find((l, i) => i > 0 && /^details:/i.test(l));
+  return (details ? `${head} ${details}` : head).slice(0, 300);
+}
+
 export interface CollectorDeps {
   db: Store;
   clock: Clock;
@@ -406,11 +422,17 @@ export class Collector {
       await wallet.broadcast(row.raw as Hex);
       this.d.log.info('collector transaction sent', { batch: batchId, step, hash: row.hash, nonce: row.nonce });
     } catch (e) {
-      const answer = (errMsg(e).split('\n')[0] ?? '').slice(0, 200);
-      // "Already known" is the usual answer to a repeat. Anything else is worth seeing, since an
-      // RPC that will not carry the transaction looks exactly like one that is slow.
-      if (/already known|known transaction|nonce too low/i.test(answer)) this.d.log.debug('collector broadcast answer', { batch: batchId, step, answer });
-      else this.warn(`${batchId}:${step}:broadcast`, 'the RPC did not take a collector transaction; it will be sent again', { batch: batchId, step, answer });
+      const answer = rpcAnswer(e);
+      // "Already known" is the usual answer to a repeat: the chain has it, so it counts as sent.
+      if (/already known|known transaction|nonce too low/i.test(answer)) {
+        this.d.log.debug('collector broadcast answer', { batch: batchId, step, answer });
+      } else {
+        // Anything else is worth seeing, since an RPC that will not carry the transaction looks
+        // exactly like one that is slow. The transaction never reached the chain, so it is not
+        // marked as sent: the next pass offers the same bytes again, not one three minutes on.
+        this.warn(`${batchId}:${step}:broadcast`, 'the RPC did not take a collector transaction; it will be sent again', { batch: batchId, step, answer });
+        return;
+      }
     }
     this.store.markBroadcast(row.id, this.d.clock.now());
   }

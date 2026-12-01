@@ -8,11 +8,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DryRunSigner } from '../src/adapters/dryrun-signer';
 import { FakeClock } from '../src/adapters/fake/clock';
 import { FakeExchange } from '../src/adapters/fake/exchange';
-import { HyperliquidExchange, RateLimitedError, WeightLimiter } from '../src/adapters/live/hyperliquid';
+import { HyperliquidExchange, RateLimitedError, WS_QUIET_MS, WeightLimiter } from '../src/adapters/live/hyperliquid';
 import { MontraFeed } from '../src/adapters/live/montra';
 import { LiveSigner, buildUsdSendAction, splitSignature, usdSendTypedData } from '../src/adapters/live/signer';
 import { loadConfig } from '../src/config';
-import { MIDS_STALE_MS, MidsFeed } from '../src/core/mids';
+import { MIDS_STALE_MS, MidsFeed, STREAM_SLOW_MS } from '../src/core/mids';
 import { silentLogger } from '../src/log';
 import { addr } from './helpers';
 
@@ -369,6 +369,129 @@ describe('Hyperliquid adapter', () => {
   });
 });
 
+describe('Hyperliquid price stream', () => {
+  /** A socket that only does what the test tells it to: closing it produces no event, as a dead one does not. */
+  class FakeSocket extends EventTarget {
+    static readonly OPEN = 1;
+    static made: FakeSocket[] = [];
+    readyState = 0;
+    closeCalls = 0;
+    readonly sent: string[] = [];
+    readonly url: string;
+    constructor(url: string) {
+      super();
+      this.url = url;
+      FakeSocket.made.push(this);
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      this.closeCalls++;
+    }
+    opens(): void {
+      this.readyState = FakeSocket.OPEN;
+      this.dispatchEvent(new Event('open'));
+    }
+    says(message: unknown): void {
+      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    }
+    prices(mids: Record<string, string>): void {
+      this.says({ channel: 'allMids', data: { mids } });
+    }
+  }
+
+  const make = () => {
+    FakeSocket.made = [];
+    const clock = new FakeClock();
+    const exchange = new HyperliquidExchange({
+      apiUrl: 'https://hl.invalid',
+      wsUrl: 'wss://hl.invalid/ws',
+      clock,
+      log: silentLogger,
+      wsImpl: FakeSocket as unknown as typeof WebSocket,
+    });
+    const seen: Record<string, number>[] = [];
+    exchange.subscribeMids((mids) => seen.push(mids));
+    return { clock, exchange, seen };
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('replaces a stream that goes quiet without ever closing', () => {
+    vi.useFakeTimers();
+    const { clock, exchange, seen } = make();
+    const first = FakeSocket.made[0]!;
+    first.opens();
+    expect(first.sent.map((s) => JSON.parse(s) as unknown)).toEqual([{ method: 'subscribe', subscription: { type: 'allMids' } }]);
+    first.prices({ BTC: '60000' });
+    expect(seen).toEqual([{ BTC: 60000 }]);
+
+    // Quiet for as long as is allowed. The socket still answers pings, but a pong is not a price.
+    clock.advance(WS_QUIET_MS);
+    first.says({ channel: 'pong' });
+    exchange.checkStream();
+    expect(first.closeCalls).toBe(0);
+    expect(FakeSocket.made).toHaveLength(1);
+
+    // A moment longer, with no close and no error from the socket: it is given up on and replaced.
+    clock.advance(1);
+    exchange.checkStream();
+    expect(first.closeCalls).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    expect(FakeSocket.made).toHaveLength(2);
+
+    const second = FakeSocket.made[1]!;
+    second.opens();
+    second.prices({ BTC: '60100' });
+    // Whatever the old socket still had on the way is not passed on.
+    first.prices({ BTC: '1' });
+    expect(seen).toEqual([{ BTC: 60000 }, { BTC: 60100 }]);
+    // And the working stream is left alone.
+    exchange.checkStream();
+    expect(FakeSocket.made).toHaveLength(2);
+    exchange.close();
+  });
+
+  it('gives up on a socket that never opens, and waits longer each time until prices arrive', () => {
+    vi.useFakeTimers();
+    const { clock, exchange, seen } = make();
+
+    // The first socket never opens.
+    clock.advance(WS_QUIET_MS + 1);
+    exchange.checkStream();
+    vi.advanceTimersByTime(1_000);
+    expect(FakeSocket.made).toHaveLength(2);
+
+    // The second opens and delivers nothing: opening proves nothing, so the next wait is twice as long.
+    FakeSocket.made[1]!.opens();
+    clock.advance(WS_QUIET_MS + 1);
+    exchange.checkStream();
+    vi.advanceTimersByTime(1_000);
+    expect(FakeSocket.made).toHaveLength(2);
+    vi.advanceTimersByTime(1_000);
+    expect(FakeSocket.made).toHaveLength(3);
+
+    // The third delivers prices, which puts the wait back to its shortest.
+    const third = FakeSocket.made[2]!;
+    third.opens();
+    third.prices({ ETH: '2100.5' });
+    expect(seen).toEqual([{ ETH: 2100.5 }]);
+    third.dispatchEvent(new Event('close'));
+    vi.advanceTimersByTime(1_000);
+    expect(FakeSocket.made).toHaveLength(4);
+
+    // Closed for good: nothing is opened again.
+    exchange.close();
+    clock.advance(WS_QUIET_MS + 1);
+    exchange.checkStream();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.made).toHaveLength(4);
+  });
+});
+
 describe('Montra adapter', () => {
   const token = '0x339648EE6c0cb89676984adb0c1edaeadffc098c';
   const feed = (routes: Record<string, unknown>) =>
@@ -460,7 +583,7 @@ describe('Montra adapter', () => {
 });
 
 describe('mids feed', () => {
-  it('goes stale when the stream is quiet, falls back to REST for scheduling, and recovers', async () => {
+  it('tops a slow stream up from REST, and goes stale only when neither delivers', async () => {
     const clock = new FakeClock();
     const exchange = new FakeExchange(clock);
     const feed = new MidsFeed(exchange, clock, silentLogger);
@@ -475,18 +598,18 @@ describe('mids feed', () => {
     expect(feed.isStale()).toBe(false);
     expect(updates).toBe(1);
 
-    // Not stale yet: no REST call is made.
-    clock.advance(MIDS_STALE_MS);
+    // The stream spoke a moment ago: no REST call is made.
+    clock.advance(STREAM_SLOW_MS);
     await feed.fallbackTick();
     expect(exchange.calls.filter((c) => c.method === 'allMids')).toHaveLength(0);
 
+    // The stream is slow (Hyperliquid has pushed prices as rarely as every twelve seconds):
+    // the same prices are fetched over REST, and they count as fresh.
     clock.advance(1);
-    expect(feed.isStale()).toBe(true);
     exchange.setMids({ BTC: 61_000 }, false); // the price moved but the stream said nothing
     await feed.fallbackTick();
     expect(feed.get()).toEqual({ BTC: 61_000 });
     expect(feed.ageMs()).toBe(0);
-    expect(feed.isStale()).toBe(true); // still not good enough to send on
     expect(updates).toBe(2);
 
     // REST is polled every few seconds, not on every tick.
@@ -498,18 +621,30 @@ describe('mids feed', () => {
     await feed.fallbackTick();
     expect(exchange.calls.filter((c) => c.method === 'allMids')).toHaveLength(2);
 
-    // A failing REST poll is survived.
+    // The stream has now been silent past the limit, but REST is delivering: the feed is not stale.
+    clock.advance(MIDS_STALE_MS);
+    await feed.fallbackTick();
+    expect(feed.streamQuiet()).toBe(true);
+    expect(feed.isStale()).toBe(false);
+
+    // REST fails as well. A failing poll is survived, and once nothing has arrived from
+    // either source for long enough the feed is stale: this is what holds transfers.
     clock.advance(4_000);
     exchange.failNext('allMids', new Error('down'));
     await feed.fallbackTick();
     expect(feed.get()).toEqual({ BTC: 61_000 });
+    expect(feed.isStale()).toBe(false);
+    clock.advance(MIDS_STALE_MS - 4_000 + 1);
+    expect(feed.isStale()).toBe(true);
 
     exchange.publishMids();
     expect(feed.isStale()).toBe(false);
+    expect(feed.streamQuiet()).toBe(false);
     off();
     feed.stop();
     exchange.setMids({ BTC: 1 });
     expect(feed.get()).toEqual({ BTC: 61_000 });
-    expect(updates).toBe(4);
+    // One push, three REST answers, and the push that brought the stream back.
+    expect(updates).toBe(5);
   });
 });
