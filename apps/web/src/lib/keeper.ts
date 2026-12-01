@@ -6,6 +6,7 @@ import type {
   ConfigResponse,
   HealthResponse,
   PoolResponse,
+  PositionsResponse,
   QueueResponse,
   RescuesResponse,
   TokenResponse,
@@ -94,6 +95,15 @@ export function useQueue(limit = 100) {
   return useKeeperQuery({
     queryKey: ['keeper', 'queue', limit],
     queryFn: () => get<QueueResponse>(`/v1/queue?limit=${limit}`),
+    refetchInterval: FAST,
+  });
+}
+
+/** Open positions of the holders the keeper watches, largest first. */
+export function usePositions(limit = 100) {
+  return useKeeperQuery({
+    queryKey: ['keeper', 'positions', limit],
+    queryFn: () => get<PositionsResponse>(`/v1/positions?limit=${limit}`),
     refetchInterval: FAST,
   });
 }

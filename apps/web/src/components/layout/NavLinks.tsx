@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ComponentType, SVGProps } from 'react';
-import { CoinIcon, DocsIcon, QueueIcon, ShieldIcon, TradeIcon } from '@/components/ui/icons';
+import { CoinIcon, DocsIcon, PositionsIcon, QueueIcon, ShieldIcon, TradeIcon } from '@/components/ui/icons';
 import { cx } from '@/lib/format';
 import { usePool } from '@/lib/keeper';
 
@@ -19,6 +19,8 @@ interface NavItem {
 
 const MAIN: NavItem[] = [
   { href: '/trade', label: 'Trade', Icon: TradeIcon, match: '/trade' },
+  // The page lives at /trades; the link says what is on it, and does not read as a second "Trade".
+  { href: '/trades', label: 'Positions', Icon: PositionsIcon, match: '/trades' },
   { href: '/shield', label: 'Shield', Icon: ShieldIcon, match: '/shield' },
   { href: '/queue', label: 'Queue', Icon: QueueIcon, match: '/queue' },
 ];
@@ -91,7 +93,7 @@ function TabBar({ pathname }: { pathname: string | null }) {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-ink-700 bg-ink-900/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-ink-700 bg-ink-900/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
     >
       {TABS.map((item) => {
         const active = isActive(item, pathname);

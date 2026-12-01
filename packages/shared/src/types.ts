@@ -184,6 +184,37 @@ export interface QueueResponse extends Envelope {
   nextCursor: number | null;
 }
 
+/** One open position of a wallet the keeper watches, as it stood at the keeper's last look. */
+export interface PositionView {
+  address: string;
+  /** Tier whose cover applies to the wallet now. */
+  tier: TierId | null;
+  coin: string;
+  side: 'long' | 'short';
+  /** Size in the coin, always positive. */
+  size: number;
+  /** Notional at the keeper's last look, in USD. */
+  valueUsd: number;
+  entryPx: number | null;
+  /** Hyperliquid's own liquidation price at the last look; null when it gave none. */
+  liqPx: number | null;
+  leverage: number | null;
+  margin: 'cross' | 'isolated';
+  /** A rescue can reach it: the wallet holds a tier, the margin is cross and the market is covered. */
+  shielded: boolean;
+  /** When the keeper first saw the position at this size or smaller, ms. */
+  openedAt: number;
+  /** When the keeper last read it, ms. */
+  checkedAt: number;
+}
+
+export interface PositionsResponse extends Envelope {
+  /** Largest first. */
+  items: PositionView[];
+  /** Over every open position, not only the ones listed. */
+  summary: { positions: number; wallets: number; longUsd: number; shortUsd: number };
+}
+
 export type ActivityType = 'rescue' | 'refund' | 'liquidation' | 'deposit' | 'pause' | 'resume';
 
 export interface ActivityView {

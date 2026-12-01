@@ -9,6 +9,7 @@ import {
   configView,
   healthView,
   poolView,
+  positionsView,
   queueView,
   rescuesView,
   tokenView,
@@ -137,6 +138,11 @@ export function createApp(deps: ApiDeps): Hono {
     const limit = parseLimit(c.req.query('limit'));
     const cursor = parseCursor(c.req.query('cursor'));
     return cached(c, 3_000, (now) => queueView(env(), now, cursor, limit));
+  });
+
+  app.get('/v1/positions', (c) => {
+    const limit = parseLimit(c.req.query('limit'), 100);
+    return cached(c, 3_000, (now) => positionsView(env(), now, limit));
   });
 
   app.get('/v1/activity', (c) => {

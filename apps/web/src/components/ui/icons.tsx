@@ -41,6 +41,18 @@ export function ShieldIcon(p: IconProps) {
   );
 }
 
+/** Bars above and below a line: longs and shorts, side by side. */
+export function PositionsIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M1.75 8h12.5" />
+      <rect x="3" y="3.5" width="2.5" height="4.5" rx="0.6" />
+      <rect x="6.75" y="8" width="2.5" height="4.5" rx="0.6" />
+      <rect x="10.5" y="1.75" width="2.5" height="6.25" rx="0.6" />
+    </Base>
+  );
+}
+
 /** A line of people waiting: the first is marked. */
 export function QueueIcon(p: IconProps) {
   return (

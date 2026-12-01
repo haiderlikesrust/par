@@ -35,6 +35,10 @@ const ENDPOINTS: { path: string; returns: string }[] = [
     path: '/v1/wallet/{address}',
     returns: 'One wallet: tier, bag, status and reason, rescues used on its largest position, account health, its rescues and its queue entries.',
   },
+  {
+    path: '/v1/positions',
+    returns: 'Open positions of the wallets the keeper watches, largest first, as of its last look at each, with totals for longs and shorts.',
+  },
   { path: '/v1/rescues', returns: 'Rescues, newest first. Paged.' },
   { path: '/v1/queue', returns: 'The refund queue in payment order, with a summary. Paged.' },
   { path: '/v1/activity', returns: 'A mixed feed of rescues, refunds, liquidations, deposits and pauses.' },

@@ -6,6 +6,7 @@ import type {
   ConfigResponse,
   HealthResponse,
   PoolResponse,
+  PositionsResponse,
   QueueResponse,
   RescuesResponse,
   TokenResponse,
@@ -194,6 +195,27 @@ const schemas = {
       }),
     ),
   }),
+  positions: z.strictObject({
+    ...envelope,
+    items: z.array(
+      z.strictObject({
+        address: z.string(),
+        tier: tier.nullable(),
+        coin: z.string(),
+        side: z.enum(['long', 'short']),
+        size: num,
+        valueUsd: num,
+        entryPx: num.nullable(),
+        liqPx: num.nullable(),
+        leverage: num.nullable(),
+        margin: z.enum(['cross', 'isolated']),
+        shielded: z.boolean(),
+        openedAt: z.number().int(),
+        checkedAt: z.number().int(),
+      }),
+    ),
+    summary: z.strictObject({ positions: z.number().int(), wallets: z.number().int(), longUsd: num, shortUsd: num }),
+  }),
   token: z.strictObject({
     ...envelope,
     configured: z.boolean(),
@@ -222,7 +244,8 @@ const typed: [
   Same<z.infer<typeof schemas.queue>, QueueResponse>,
   Same<z.infer<typeof schemas.activity>, ActivityResponse>,
   Same<z.infer<typeof schemas.token>, TokenResponse>,
-] = [true, true, true, true, true, true, true, true];
+  Same<z.infer<typeof schemas.positions>, PositionsResponse>,
+] = [true, true, true, true, true, true, true, true, true];
 void typed;
 
 describe('read API in demo mode', () => {
@@ -393,6 +416,51 @@ describe('read API in demo mode', () => {
     expect([...ts].sort((x, y) => y - x)).toEqual(ts);
     const all = await get('/v1/activity?limit=200', schemas.activity);
     expect(new Set(all.items.map((e) => e.type))).toEqual(new Set(['deposit', 'rescue', 'refund', 'liquidation']));
+  });
+
+  it('GET /v1/positions: what watched holders have open, largest first, and nothing of a wallet no longer watched', async () => {
+    const all = await get('/v1/positions?limit=200', schemas.positions);
+    const open = w.db.all<{ address: string }>(
+      "SELECT p.address FROM positions p JOIN wallets w ON w.address = p.address WHERE w.class != 'C0' AND p.szi != 0",
+    );
+    expect(open.length).toBeGreaterThan(0);
+    expect(all.items).toHaveLength(open.length);
+    expect(all.summary.positions).toBe(open.length);
+    expect(all.summary.wallets).toBe(new Set(open.map((o) => o.address)).size);
+    const values = all.items.map((p) => p.valueUsd);
+    expect(values).toEqual([...values].sort((a, b) => b - a));
+    expect(Math.abs(all.summary.longUsd + all.summary.shortUsd - values.reduce((s, v) => s + v, 0))).toBeLessThan(1);
+    expect(new Set(all.items.map((p) => p.side))).toEqual(new Set(['long', 'short']));
+
+    for (const p of all.items) {
+      expect(p.size).toBeGreaterThan(0);
+      // "Shielded" is said only where a rescue can reach: a tier, cross margin, a covered market.
+      expect(p.shielded).toBe(p.tier !== null && p.margin === 'cross' && w.cfg.rules.coveredCoins.includes(p.coin));
+    }
+    expect(all.items.some((p) => p.shielded)).toBe(true);
+
+    // The limit shortens the list, not the totals.
+    const top = await get('/v1/positions?limit=3', schemas.positions);
+    expect(top.items).toEqual(all.items.slice(0, 3));
+    expect(top.summary).toEqual(all.summary);
+
+    // A wallet the keeper no longer watches keeps its last rows. They are not open positions any more.
+    const gone = addr(0xdead);
+    w.db.run("INSERT INTO wallets (address, class, next_poll_at) VALUES (?, 'C0', 0)", gone);
+    w.db.run(
+      `INSERT INTO positions (address, coin, szi, entry_px, lev_type, leverage, liq_px, position_value,
+                              first_seen_ts, seen_count, last_increase_ts, updated_ts)
+       VALUES (?, 'BTC', 1, 60000, 'cross', 10, NULL, 60000000000, 1, 1, 1, 1)`,
+      gone,
+    );
+    try {
+      const after = await get('/v1/positions?limit=199', schemas.positions);
+      expect(after.items.some((p) => p.address === gone)).toBe(false);
+      expect(after.summary).toEqual(all.summary);
+    } finally {
+      w.db.run('DELETE FROM positions WHERE address = ?', gone);
+      w.db.run('DELETE FROM wallets WHERE address = ?', gone);
+    }
   });
 
   it('GET /v1/wallet/:address for a covered holder', async () => {

@@ -8,6 +8,7 @@ import {
   type Envelope,
   type HealthResponse,
   type PoolResponse,
+  type PositionsResponse,
   type QueueEntryView,
   type QueueItem,
   type QueueResponse,
@@ -29,6 +30,7 @@ import {
   poolBalance,
   poolSpentSince,
   type EventRow,
+  type PositionRow,
   type QueueRow,
   type RescueRow,
   type Store,
@@ -326,6 +328,68 @@ export function queueView(env: ViewEnv, now: number, cursor: number | null, limi
       inflow7dUsd: usd(inflow7d?.s),
     },
     nextCursor: more ? offset + limit : null,
+  };
+}
+
+/**
+ * A wallet that stopped holding a tier is no longer read, and its last rows
+ * stay behind: only wallets the keeper is watching now have current positions.
+ */
+const POSITIONS_WHERE = "w.class != 'C0' AND p.szi != 0";
+
+/** Every open position of the wallets the keeper watches, largest first. All of it is public on Hyperliquid. */
+export function positionsView(env: ViewEnv, now: number, limit: number): PositionsResponse {
+  const { db, cfg } = env;
+  const rows = db.all<PositionRow>(
+    `SELECT p.* FROM positions p JOIN wallets w ON w.address = p.address
+     WHERE ${POSITIONS_WHERE} ORDER BY p.position_value DESC, p.address, p.coin LIMIT ?`,
+    limit,
+  );
+  const totals = db.get<{ n: number; wallets: number; long_value: number; short_value: number }>(
+    `SELECT COUNT(*) AS n, COUNT(DISTINCT p.address) AS wallets,
+            COALESCE(SUM(CASE WHEN p.szi > 0 THEN p.position_value ELSE 0 END), 0) AS long_value,
+            COALESCE(SUM(CASE WHEN p.szi < 0 THEN p.position_value ELSE 0 END), 0) AS short_value
+     FROM positions p JOIN wallets w ON w.address = p.address WHERE ${POSITIONS_WHERE}`,
+  );
+
+  const covered = new Set(cfg.rules.coveredCoins);
+  const everyMarket = covered.has('*');
+  const tiers = new Map<string, TierId | null>();
+  const tierOf = (address: string): TierId | null => {
+    let tier = tiers.get(address);
+    if (tier === undefined) {
+      tier = (walletCoverage(env, address, now).coverage.tier?.id ?? null) as TierId | null;
+      tiers.set(address, tier);
+    }
+    return tier;
+  };
+
+  return {
+    ...envelope(env, now),
+    items: rows.map((p) => {
+      const tier = tierOf(p.address);
+      return {
+        address: p.address,
+        tier,
+        coin: p.coin,
+        side: p.szi > 0 ? ('long' as const) : ('short' as const),
+        size: Math.abs(p.szi),
+        valueUsd: usd(p.position_value),
+        entryPx: p.entry_px,
+        liqPx: p.liq_px,
+        leverage: p.leverage,
+        margin: p.lev_type,
+        shielded: tier !== null && p.lev_type === 'cross' && (everyMarket || covered.has(p.coin)),
+        openedAt: p.first_seen_ts,
+        checkedAt: p.updated_ts,
+      };
+    }),
+    summary: {
+      positions: totals?.n ?? 0,
+      wallets: totals?.wallets ?? 0,
+      longUsd: usd(totals?.long_value),
+      shortUsd: usd(totals?.short_value),
+    },
   };
 }
 
