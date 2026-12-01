@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Logo } from '@/components/brand/Logo';
-import { HL_APP_URL, MONTRA_URL } from '@/lib/env';
+import { XIcon } from '@/components/ui/icons';
+import { HL_APP_URL, MONTRA_URL, X_HANDLE, X_URL } from '@/lib/env';
 
 export function Footer() {
   const link = 'text-fog-400 hover:text-fog-100 transition-colors';
@@ -26,6 +27,11 @@ export function Footer() {
           <span className="eyebrow mb-1">Built on</span>
           <a href={HL_APP_URL} target="_blank" rel="noreferrer" className={link}>Hyperliquid</a>
           <a href={MONTRA_URL} target="_blank" rel="noreferrer" className={link}>Montra on Elysium</a>
+          <span className="eyebrow mt-4 mb-1">Follow</span>
+          <a href={X_URL} target="_blank" rel="noreferrer" className={`${link} inline-flex items-center gap-2`}>
+            <XIcon size={12} />
+            {X_HANDLE}
+          </a>
         </nav>
       </div>
     </footer>

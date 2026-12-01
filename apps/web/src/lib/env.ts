@@ -31,6 +31,10 @@ export const HL_APP_URL = IS_TESTNET
 
 export const MONTRA_URL = 'https://montramarkets.xyz';
 
+/** Parry on X. */
+export const X_HANDLE = '@useparryhl';
+export const X_URL = 'https://x.com/useparryhl';
+
 export const DEFAULT_COIN = 'BTC';
 
 /** Name of the API wallet Parry registers on a user's Hyperliquid account. */

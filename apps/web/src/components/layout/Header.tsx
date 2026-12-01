@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { Logo } from '@/components/brand/Logo';
+import { XIcon } from '@/components/ui/icons';
+import { X_HANDLE, X_URL } from '@/lib/env';
 import { ConnectButton } from '@/components/wallet/ConnectButton';
 import { BuyLink, PoolPill } from './HeaderWidgets';
 import { ModeBadge } from './ModeBadge';
@@ -29,6 +31,16 @@ export function Header() {
           <div className="ml-auto flex items-center gap-2 sm:gap-2.5">
             <PoolPill />
             <ModeBadge />
+            <a
+              href={X_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Parry on X (${X_HANDLE})`}
+              title={`${X_HANDLE} on X`}
+              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ink-600 text-fog-300 transition-colors hover:border-ink-500 hover:text-fog-100 lg:flex"
+            >
+              <XIcon size={14} />
+            </a>
             <BuyLink />
             <ConnectButton />
           </div>
