@@ -3,6 +3,8 @@
 import { DEFAULT_CONFIG, type QueueEntryView } from '@parry/shared';
 import { useWallet } from '@/lib/wallet';
 import { ModeNote } from '@/components/layout/ModeBadge';
+import { PageBackdrop } from '@/components/layout/PageBackdrop';
+import { QueueIcon } from '@/components/ui/icons';
 import { Empty, Pill, Skeleton, Stat, TierPill } from '@/components/ui/primitives';
 import { cx, fmtUsd, fmtUsdCompact, shortAddr, timeAgo } from '@/lib/format';
 import { useQueue, useShieldConfig } from '@/lib/keeper';
@@ -48,7 +50,10 @@ function Table({ items, mine, settled }: { items: QueueEntryView[]; mine: string
           {items.map((q) => {
             const own = !!mine && q.address.toLowerCase() === mine;
             return (
-              <tr key={q.id} className={cx('border-t border-ink-700/70', own && 'bg-lime-900/60')}>
+              <tr
+                key={q.id}
+                className={cx('border-t border-ink-700/70 transition-colors', own ? 'bg-lime-900/60' : 'hover:bg-white/[0.025]')}
+              >
                 <td className="num px-5 py-3 text-fog-100">
                   {q.position != null ? (
                     <span className={cx(q.position === 1 && 'text-lime')}>{q.position}</span>
@@ -100,96 +105,102 @@ export function QueueView() {
   const paceDays = s && s.inflow7dUsd > 0 && remaining > 0 ? Math.max(0, (remaining - s.refundPoolUsd) / (s.inflow7dUsd / 7)) : null;
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-5 pt-10 pb-24">
-      <div className="eyebrow text-lime">Refund queue</div>
-      <h1 className="display mt-3 max-w-3xl text-5xl text-fog-100 sm:text-6xl">First in, first out. Paid as fees arrive.</h1>
-      <p className="mt-5 max-w-2xl text-base leading-relaxed text-fog-400">
-        When a shielded holder is liquidated, the loss joins this line. {refundSharePct}%
-        of every fee deposit goes to the wallet at the front until it is paid in full, then to the next.
-      </p>
-      <ModeNote className="mt-6 rounded-md border border-warn/30 bg-warn-900 px-4 py-3 text-[13px] text-warn" />
+    <div className="relative isolate">
+      <PageBackdrop />
+      <main className="mx-auto w-full max-w-6xl px-5 pt-12 pb-24">
+        <div className="eyebrow flex items-center gap-2.5 text-lime">
+          <span aria-hidden="true" className="h-px w-6 bg-lime/60" />
+          Refund queue
+        </div>
+        <h1 className="display mt-3 max-w-3xl text-5xl text-fog-100 sm:text-6xl">First in, first out. Paid as fees arrive.</h1>
+        <p className="mt-5 max-w-2xl text-base leading-relaxed text-fog-400">
+          When a shielded holder is liquidated, the loss joins this line. {refundSharePct}%
+          of every fee deposit goes to the wallet at the front until it is paid in full, then to the next.
+        </p>
+        <ModeNote className="mt-6 rounded-md border border-warn/30 bg-warn-900 px-4 py-3 text-[13px] text-warn" />
 
-      <section aria-label="Queue summary" className="panel mt-8 grid grid-cols-2 gap-x-6 gap-y-7 p-6 lg:grid-cols-4">
-        <Stat label="Waiting" loading={isLoading} value={s ? s.waiting.toLocaleString('en-US') : '—'} sub="wallets in line" valueClassName="text-2xl" />
-        <Stat label="Still owed" loading={isLoading} value={s ? fmtUsd(remaining) : '—'} sub={s ? `${fmtUsdCompact(s.paidUsd)} paid so far` : undefined} valueClassName="text-2xl" />
-        <Stat label="Refund pool now" loading={isLoading} value={fmtUsd(s?.refundPoolUsd)} sub="ready to pay the front of the line" valueClassName="text-2xl text-lime" />
-        <Stat
-          label="Recent pace"
-          loading={isLoading}
-          value={s ? `${fmtUsdCompact(s.inflow7dUsd / 7)}/day` : '—'}
-          sub={
-            paceDays == null
-              ? 'refund inflow, 7-day average'
-              : paceDays < 1
-                ? 'enough in the pool to clear the line'
-                : `about ${Math.ceil(paceDays)} days to clear at this pace — an estimate, not a promise`
-          }
-          valueClassName="text-2xl"
-        />
-      </section>
-
-      {myEntry && (
-        <section aria-label="Your place" className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-md border border-lime/40 bg-lime-900 px-6 py-5">
-          <div>
-            <div className="eyebrow text-lime">Your place</div>
-            <div className="display mt-1.5 text-3xl text-fog-100">
-              {myEntry.position != null ? `#${myEntry.position} in line` : 'Skipped for now'}
-            </div>
-            {myEntry.position == null && (
-              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-fog-300">
-                This wallet no longer holds its tier. Hold it again and your turn comes back; after 30 days it expires.
-              </p>
-            )}
-          </div>
-          <div className="num text-right text-sm text-fog-200">
-            {fmtUsd(myEntry.paidUsd)} paid of {fmtUsd(myEntry.owedUsd)}
-            <div className="mt-2">
-              <Progress paid={myEntry.paidUsd} owed={myEntry.owedUsd} />
-            </div>
-          </div>
+        <section aria-label="Queue summary" className="panel mt-8 grid grid-cols-2 gap-x-6 gap-y-7 p-6 lg:grid-cols-4">
+          <Stat label="Waiting" loading={isLoading} value={s ? s.waiting.toLocaleString('en-US') : '—'} sub="wallets in line" valueClassName="text-2xl" />
+          <Stat label="Still owed" loading={isLoading} value={s ? fmtUsd(remaining) : '—'} sub={s ? `${fmtUsdCompact(s.paidUsd)} paid so far` : undefined} valueClassName="text-2xl" />
+          <Stat label="Refund pool now" loading={isLoading} value={fmtUsd(s?.refundPoolUsd)} sub="ready to pay the front of the line" valueClassName="text-2xl text-lime" />
+          <Stat
+            label="Recent pace"
+            loading={isLoading}
+            value={s ? `${fmtUsdCompact(s.inflow7dUsd / 7)}/day` : '—'}
+            sub={
+              paceDays == null
+                ? 'refund inflow, 7-day average'
+                : paceDays < 1
+                  ? 'enough in the pool to clear the line'
+                  : `about ${Math.ceil(paceDays)} days to clear at this pace — an estimate, not a promise`
+            }
+            valueClassName="text-2xl"
+          />
         </section>
-      )}
 
-      <section aria-label="Waiting" className="panel mt-4 overflow-hidden">
-        <h2 className="border-b border-ink-700 px-5 py-4 text-[15px] font-semibold text-fog-100">In line</h2>
-        {isLoading ? (
-          <div className="space-y-3 p-5" aria-busy="true">
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-6 w-full" />
-            ))}
-          </div>
-        ) : isError ? (
-          <Empty title="The queue is unavailable right now">The Shield service did not answer. This page retries on its own.</Empty>
-        ) : waiting.length === 0 ? (
-          <Empty title="Nobody is waiting">
-            {s && s.settled === 0
-              ? 'No liquidation has been queued yet. The first one shows here.'
-              : 'Every queued refund has been paid.'}
-          </Empty>
-        ) : (
-          <Table items={waiting} mine={mine} />
+        {myEntry && (
+          <section aria-label="Your place" className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-md border border-lime/40 bg-lime-900 px-6 py-5">
+            <div>
+              <div className="eyebrow text-lime">Your place</div>
+              <div className="display mt-1.5 text-3xl text-fog-100">
+                {myEntry.position != null ? `#${myEntry.position} in line` : 'Skipped for now'}
+              </div>
+              {myEntry.position == null && (
+                <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-fog-300">
+                  This wallet no longer holds its tier. Hold it again and your turn comes back; after 30 days it expires.
+                </p>
+              )}
+            </div>
+            <div className="num text-right text-sm text-fog-200">
+              {fmtUsd(myEntry.paidUsd)} paid of {fmtUsd(myEntry.owedUsd)}
+              <div className="mt-2">
+                <Progress paid={myEntry.paidUsd} owed={myEntry.owedUsd} />
+              </div>
+            </div>
+          </section>
         )}
-      </section>
 
-      {settled.length > 0 && (
-        <section aria-label="Settled" className="panel mt-4 overflow-hidden">
-          <h2 className="border-b border-ink-700 px-5 py-4 text-[15px] font-semibold text-fog-100">Recently settled</h2>
-          <Table items={settled} mine={mine} settled />
+        <section aria-label="Waiting" className="panel mt-4 overflow-hidden">
+          <h2 className="border-b border-ink-700 px-5 py-4 text-[15px] font-semibold text-fog-100">In line</h2>
+          {isLoading ? (
+            <div className="space-y-3 p-5" aria-busy="true">
+              {Array.from({ length: 6 }, (_, i) => (
+                <Skeleton key={i} className="h-6 w-full" />
+              ))}
+            </div>
+          ) : isError ? (
+            <Empty title="The queue is unavailable right now">The Shield service did not answer. This page retries on its own.</Empty>
+          ) : waiting.length === 0 ? (
+            <Empty title="Nobody is waiting" icon={<QueueIcon size={20} />}>
+              {s && s.settled === 0
+                ? 'No liquidation has been queued yet. The first one shows here.'
+                : 'Every queued refund has been paid.'}
+            </Empty>
+          ) : (
+            <Table items={waiting} mine={mine} />
+          )}
         </section>
-      )}
 
-      <section className="mt-12 grid gap-x-10 gap-y-8 sm:grid-cols-3">
-        {[
-          ['What is owed', 'The loss on the liquidated position, measured at Hyperliquid’s mark price. A large loss ahead of you is paid in full before the line moves.'],
-          ['Staying in line', 'A wallet must still hold its tier to be paid. If it does not, it is skipped, keeps its place, and expires after 30 days.'],
-          ['No guarantees', 'Refunds come only from fee inflow. A quiet market pays slowly, and the pace above can change either way.'],
-        ].map(([t, b]) => (
-          <div key={t} className="border-t border-ink-600 pt-5">
-            <h3 className="text-[15px] font-semibold text-fog-100">{t}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-fog-400">{b}</p>
-          </div>
-        ))}
-      </section>
-    </main>
+        {settled.length > 0 && (
+          <section aria-label="Settled" className="panel mt-4 overflow-hidden">
+            <h2 className="border-b border-ink-700 px-5 py-4 text-[15px] font-semibold text-fog-100">Recently settled</h2>
+            <Table items={settled} mine={mine} settled />
+          </section>
+        )}
+
+        <section className="mt-12 grid gap-x-10 gap-y-8 sm:grid-cols-3">
+          {[
+            ['What is owed', 'The loss on the liquidated position, measured at Hyperliquid’s mark price. A large loss ahead of you is paid in full before the line moves.'],
+            ['Staying in line', 'A wallet must still hold its tier to be paid. If it does not, it is skipped, keeps its place, and expires after 30 days.'],
+            ['No guarantees', 'Refunds come only from fee inflow. A quiet market pays slowly, and the pace above can change either way.'],
+          ].map(([t, b]) => (
+            <div key={t} className="border-t border-ink-600 pt-5">
+              <h3 className="text-[15px] font-semibold text-fog-100">{t}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-fog-400">{b}</p>
+            </div>
+          ))}
+        </section>
+      </main>
+    </div>
   );
 }

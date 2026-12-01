@@ -37,7 +37,7 @@ export function Header() {
               rel="noreferrer"
               aria-label={`Parry on X (${X_HANDLE})`}
               title={`${X_HANDLE} on X`}
-              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ink-600 text-fog-300 transition-colors hover:border-ink-500 hover:text-fog-100 lg:flex"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-ink-600 text-fog-300 transition-colors hover:border-ink-500 hover:text-fog-100 sm:hidden lg:flex"
             >
               <XIcon size={14} />
             </a>

@@ -44,8 +44,11 @@ export function TokenSection() {
   return (
     <section id="token" className="scroll-mt-20 border-y border-ink-700 bg-ink-950">
       <div className="mx-auto grid max-w-6xl gap-12 px-5 py-24 lg:grid-cols-[1fr_1.1fr] lg:items-center">
-        <div>
-          <div className="eyebrow text-lime">The token</div>
+        <div className="reveal">
+          <div className="eyebrow flex items-center gap-2.5 text-lime">
+            <span aria-hidden="true" className="h-px w-6 bg-lime/60" />
+            The token
+          </div>
           <h2 className="display mt-3 flex items-center gap-3 text-5xl text-fog-100 sm:text-6xl">
             <Image
               src="/brand/parry-coin.webp"
@@ -86,7 +89,7 @@ export function TokenSection() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-ink-600 bg-ink-850">
+        <div className="reveal surface overflow-hidden rounded-xl border border-ink-600 shadow-pop">
           <div className="flex items-center justify-between border-b border-ink-700 px-5 py-4">
             <span className="text-sm font-semibold text-fog-100">PARRY / HYPE</span>
             {live && data?.address ? (

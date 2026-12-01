@@ -5,10 +5,11 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'long' | 'short' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 const VARIANT: Record<Variant, string> = {
+  // A lit top edge at rest; on hover the button glows, on press it sinks a pixel.
   primary:
-    'bg-lime text-lime-ink font-semibold hover:bg-lime-400 active:bg-lime-600 disabled:bg-ink-700 disabled:text-fog-500',
+    'bg-lime text-lime-ink font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.45)] hover:bg-lime-400 hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.45),0_0_0_1px_rgb(200_255_46/0.35),0_10px_32px_-8px_rgb(200_255_46/0.5)] active:translate-y-px active:bg-lime-600 disabled:bg-ink-700 disabled:text-fog-500 disabled:shadow-none disabled:translate-y-0',
   secondary:
-    'bg-ink-800 text-fog-100 border border-ink-600 hover:bg-ink-750 hover:border-ink-500 disabled:text-fog-500 disabled:hover:bg-ink-800',
+    'bg-ink-800 text-fog-100 border border-ink-600 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] hover:bg-ink-750 hover:border-ink-500 active:translate-y-px disabled:text-fog-500 disabled:hover:bg-ink-800 disabled:translate-y-0',
   ghost: 'text-fog-300 hover:text-fog-100 hover:bg-ink-800 disabled:text-fog-500',
   long: 'bg-up text-lime-ink font-semibold hover:brightness-110 disabled:bg-ink-700 disabled:text-fog-500',
   short: 'bg-down text-white font-semibold hover:brightness-110 disabled:bg-ink-700 disabled:text-fog-500',
@@ -32,7 +33,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function buttonClass(variant: Variant = 'secondary', size: Size = 'md', block = false): string {
   return cx(
-    'inline-flex items-center justify-center whitespace-nowrap transition-colors duration-150 select-none',
+    'inline-flex items-center justify-center whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-150 select-none',
     VARIANT[variant],
     SIZE[size],
     block && 'w-full',

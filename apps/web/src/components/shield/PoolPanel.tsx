@@ -1,6 +1,7 @@
 'use client';
 
 import { DEFAULT_CONFIG, type ActivityView, type RescueView } from '@parry/shared';
+import { ShieldIcon } from '@/components/ui/icons';
 import { Empty, Skeleton, Stat, TierPill } from '@/components/ui/primitives';
 import { HL_APP_URL } from '@/lib/env';
 import { cx, fmtPct, fmtUsd, fmtUsdCompact, shortAddr, timeAgo } from '@/lib/format';
@@ -95,7 +96,9 @@ export function RescueFeed() {
       ) : isError ? (
         <Empty title="Unavailable right now" />
       ) : !data || data.items.length === 0 ? (
-        <Empty title="No rescues yet">The first top-up shows here the moment it is sent.</Empty>
+        <Empty title="No rescues yet" icon={<ShieldIcon size={20} />}>
+          The first top-up shows here the moment it is sent.
+        </Empty>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] text-left text-[13px]">
@@ -110,7 +113,7 @@ export function RescueFeed() {
             </thead>
             <tbody>
               {data.items.map((r: RescueView) => (
-                <tr key={r.id} className="border-t border-ink-700/70">
+                <tr key={r.id} className="border-t border-ink-700/70 transition-colors hover:bg-white/[0.025]">
                   <td className="px-5 py-2.5">
                     <span className="num text-fog-200">{shortAddr(r.address)}</span>
                     <TierPill tier={r.tier} className="ml-2 align-middle" />
@@ -155,13 +158,35 @@ export function ActivityFeed() {
       ) : isError ? (
         <Empty title="Unavailable right now" />
       ) : !data || data.items.length === 0 ? (
-        <Empty title="Nothing has happened yet" />
+        <Empty
+          title="Nothing has happened yet"
+          icon={
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M1.5 8h3l1.6-4 3 8 1.6-4h3.8" />
+            </svg>
+          }
+        >
+          Deposits, rescues and refunds are listed here as they happen.
+        </Empty>
       ) : (
         <ul className="divide-y divide-ink-700/70">
           {data.items.map((e) => {
             const meta = EVENT[e.type] ?? { label: e.type, tone: 'text-fog-200' };
             return (
-              <li key={e.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-[13px]">
+              <li
+                key={e.id}
+                className="flex items-center justify-between gap-3 px-5 py-2.5 text-[13px] transition-colors hover:bg-white/[0.025]"
+              >
                 <span className="min-w-0 truncate">
                   <span className={cx('font-medium', meta.tone)}>{meta.label}</span>
                   {e.address && <span className="num ml-2 text-fog-400">{shortAddr(e.address)}</span>}

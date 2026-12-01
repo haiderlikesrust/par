@@ -42,27 +42,33 @@ export function Tiers() {
         {!anyCap && ' There is no weekly or monthly limit.'}
       </SectionHead>
 
-      <div className="mt-12 grid gap-4 md:grid-cols-3">
+      <div className="reveal mt-12 grid gap-4 md:grid-cols-3">
         {tiers.map((t) => {
           const unlimited = t.rescuesPerPosition == null;
           return (
             <article
               key={t.id}
-              className="relative overflow-hidden rounded-lg border border-ink-600 bg-ink-850 p-6"
+              className="surface lift relative isolate overflow-hidden rounded-lg border border-ink-600 p-6"
             >
               <span
                 className="absolute inset-x-0 top-0 h-0.5"
                 style={{ background: TIER_COLOR[t.id] }}
                 aria-hidden="true"
               />
-              <div className="flex items-baseline justify-between">
+              {/* a wash of the tier's own colour, falling from the top edge */}
+              <span
+                className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-44 opacity-[0.13]"
+                style={{ background: `radial-gradient(75% 100% at 50% 0%, ${TIER_COLOR[t.id]}, transparent)` }}
+                aria-hidden="true"
+              />
+              <div className="relative flex items-baseline justify-between">
                 <h3 className="display text-2xl" style={{ color: TIER_COLOR[t.id] }}>
                   {t.name}
                 </h3>
                 {t.holders > 0 && <span className="num text-xs text-fog-500">{t.holders} holders</span>}
               </div>
 
-              <div className={unlimited ? 'display mt-7 text-4xl text-lime' : 'num mt-7 text-5xl text-fog-100'}>
+              <div className={unlimited ? 'display relative mt-7 text-4xl text-lime' : 'num relative mt-7 text-5xl text-fog-100'}>
                 {unlimited ? 'Unlimited' : t.rescuesPerPosition}
               </div>
               <div className="mt-1.5 text-[13px] text-fog-500">

@@ -6,8 +6,9 @@ import { HL_APP_URL, MONTRA_URL, X_HANDLE, X_URL } from '@/lib/env';
 export function Footer() {
   const link = 'text-fog-400 hover:text-fog-100 transition-colors';
   return (
-    <footer className="border-t border-ink-700 bg-ink-950">
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-12 sm:grid-cols-[1.4fr_1fr_1fr]">
+    <footer className="relative overflow-hidden border-t border-ink-700 bg-ink-950">
+      <div className="hairline-lime absolute inset-x-0 top-0 opacity-60" aria-hidden="true" />
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 pt-14 pb-10 sm:grid-cols-[1.4fr_1fr_1fr]">
         <div>
           <Logo size={22} />
           <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-fog-500">
@@ -33,6 +34,13 @@ export function Footer() {
             {X_HANDLE}
           </a>
         </nav>
+      </div>
+      {/* the name, drawn in outline and cut off by the bottom of the page */}
+      <div
+        aria-hidden="true"
+        className="display pointer-events-none mx-auto -mb-[0.2em] max-w-6xl px-5 text-center text-[clamp(4.5rem,21vw,17rem)] leading-[0.82] text-transparent italic select-none [-webkit-text-stroke:1px_rgb(255_255_255/0.08)]"
+      >
+        PARRY
       </div>
     </footer>
   );

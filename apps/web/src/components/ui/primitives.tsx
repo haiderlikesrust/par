@@ -94,15 +94,23 @@ export function Empty({
   title,
   children,
   action,
+  icon,
   className,
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  /** Shown in a quiet tile above the title, where there is room for one. */
+  icon?: ReactNode;
   className?: string;
 }) {
   return (
     <div className={cx('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
+      {icon && (
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-md border border-dashed border-ink-500 bg-ink-800 text-fog-400">
+          {icon}
+        </div>
+      )}
       <div className="text-sm font-medium text-fog-200">{title}</div>
       {children && <div className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-fog-500">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
