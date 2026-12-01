@@ -1,0 +1,2 @@
+# The containers run these with sh; a CRLF checkout on Windows would break them.
+*.sh text eol=lf

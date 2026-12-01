@@ -107,13 +107,17 @@ Only one keeper can run against a database at a time; a second one refuses to st
 
 **How it works inside, briefly.** Every transfer is written to the database with its nonce before it is signed, so after a crash the identical request is re-sent and cannot pay twice. Liquidations are found through each wallet's Hyperliquid ledger, then matched to their fills. A first start with many holders spends a few minutes discovering account types and logs "polling is behind" until it catches up; indexing a token's history runs at roughly 10,000 blocks every 6 seconds.
 
+## Deploying
+
+[`docs/DOKPLOY.md`](docs/DOKPLOY.md) sets the three processes up on Dokploy with zero-downtime updates: the new version starts and proves healthy before the old one stops, and a new keeper waits as a standby until the old one hands over the database. One [`Dockerfile`](Dockerfile) builds all three images.
+
 ## Launch checklist
 
 1. **Create two wallets.**
    - A **cold treasury** (hardware wallet or multisig). This will be the fee recipient on Montra.
    - A **hot payout wallet** used only by the keeper. It must be a plain Hyperliquid account in standard mode with no positions.
 2. **Launch `$PARRY` on Montra** paired with HYPE at the **3% tier**, with the creator share paid to the cold treasury ("Another address").
-3. **Configure the keeper**: `TOKEN_ADDRESS`, `POOL_ID`, `HOOK_ADDRESS`, `INDEX_FROM_BLOCK`, `PAYOUT_ADDRESS`, `BUY_URL`, and add the cold treasury and the Uniswap PoolManager to `EXCLUDE_ADDRESSES`.
+3. **Configure the keeper**: `TOKEN_ADDRESS` (the `0x…` in the token's Montra URL), `PAYOUT_ADDRESS`, `BUY_URL`, and add the cold treasury and any team wallets to `EXCLUDE_ADDRESSES`. That is all the token needs: the keeper looks up the pool id, the hook and the launch block on Montra from the token address, and leaves Montra's own contracts out of cover by itself. `POOL_ID`, `HOOK_ADDRESS` and `INDEX_FROM_BLOCK` exist only to override what Montra reports.
 4. **Set the tiers** in a `PARRY_CONFIG` file now that supply and price are known.
 5. **Run `dry-run` for 24–48 hours.** Check the logs: which accounts it would have rescued, how early it flagged real liquidations, that request weight stays in budget, and that a restart loses nothing.
 6. **Do the testnet checks below.**
