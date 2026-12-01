@@ -36,7 +36,14 @@ describe('configuration', () => {
       resolveSend: null,
     });
     expect(cfg.dbPath).toMatch(/parry-demo\.sqlite$/);
-    expect(cfg.limits).toEqual({ maxSendMicro: 1_000_000_000, maxDestDailyMicro: 3_000_000_000, maxGlobalDailyMicro: 10_000_000_000 });
+    expect(cfg.limits).toEqual({ maxSendMicro: 1_000_000_000, maxDestDailyMicro: 3_000_000_000, maxGlobalDailyMicro: Number.POSITIVE_INFINITY });
+    // The buy link follows from the token address unless one is given.
+    expect(cfg.buyUrl).toBeNull();
+    expect(loadConfig({ KEEPER_MODE: 'dry-run', TOKEN_ADDRESS: addr(0x70) }).buyUrl).toBe(`https://montramarkets.xyz/token/${addr(0x70)}`);
+    expect(loadConfig({ KEEPER_MODE: 'dry-run', TOKEN_ADDRESS: addr(0x70), BUY_URL: 'https://example.com/buy' }).buyUrl).toBe('https://example.com/buy');
+    // No overall daily limit unless one is set.
+    expect(loadConfig({ MAX_GLOBAL_DAILY_USD: '2500' }).limits.maxGlobalDailyMicro).toBe(2_500_000_000);
+    expect(loadConfig({ MAX_GLOBAL_DAILY_USD: '0' }).limits.maxGlobalDailyMicro).toBe(Number.POSITIVE_INFINITY);
     expect(cfg.rules).toEqual(DEFAULT_CONFIG);
     expect(cfg.killFile).toMatch(/KILL$/);
     // Each mode keeps its own file, so demo rows can never sit next to real ones.

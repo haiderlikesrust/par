@@ -397,7 +397,7 @@ export function Pacing({ r }: { r: Rules }) {
           [
             'Payout wallet',
             'Set by the team',
-            'Hard caps per transfer, per wallet per day and overall per day, enforced by the signer whatever the rules say.',
+            'Hard caps on a single transfer and on what one wallet can be sent in a day, enforced by the signer whatever the rules say.',
           ],
         ]}
       />

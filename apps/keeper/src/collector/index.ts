@@ -3,7 +3,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import type { Ctx } from '../core/context';
 import { KV } from '../core/coverage';
 import type { TokenCard } from '../ports';
-import { HOUR, norm } from '../util';
+import { MINUTE, norm } from '../util';
 import { Collector } from './collector';
 import { HyperCore } from './live/core';
 import { ElysiumBridge, MontraFees, ViemWallet, publicClient } from './live/evm';
@@ -58,7 +58,7 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): 
       devAddress,
       payoutAddress: norm(cfg.payoutAddress),
       minClaimWei: BigInt(Math.round(c.minClaimHype * 1e8)) * 10n ** 10n,
-      everyMs: c.everyHours * HOUR,
+      everyMs: c.everyMinutes * MINUTE,
       maxSlippagePct: c.maxSlippagePct,
       maxOrderUsd: c.maxOrderUsd,
     },

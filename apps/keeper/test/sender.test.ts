@@ -360,6 +360,23 @@ describe('sender', () => {
       expect(world.jobs.sender.limitsRemainingMicro(OTHER)).toBe(toMicro(100));
     });
 
+    it('with no overall daily limit, only the per-transfer and per-wallet limits apply', async () => {
+      const world = makeWorld({ cfg: { limits: { maxSendMicro: toMicro(100), maxDestDailyMicro: toMicro(150), maxGlobalDailyMicro: Number.POSITIVE_INFINITY } } });
+      addHolder(world, HOLDER, 25_000_000);
+      addHolder(world, OTHER, 25_000_000);
+      await fund(world, 5000);
+
+      expect((await tryRescue(world, 100)).status).toBe('confirmed');
+      world.clock.advance(1000);
+      expect((await tryRescue(world, 50)).status).toBe('confirmed');
+      world.clock.advance(1000);
+      // One wallet is at its daily limit; another is not held back by what the first received.
+      expect(world.jobs.sender.limitsRemainingMicro(HOLDER)).toBe(0);
+      expect(world.jobs.sender.limitsRemainingMicro(OTHER)).toBe(toMicro(100));
+      expect((await tryRescue(world, 100, OTHER)).status).toBe('confirmed');
+      expect(await tryRescue(world, 101, OTHER)).toMatchObject({ status: 'refused', code: 'LIMIT' });
+    });
+
     it('only pays a destination the books say is owed', async () => {
       // No pending rescue row at all.
       expect(await w.jobs.sender.send({ kind: 'rescue', refId: 999, destination: HOLDER, amountMicro: toMicro(10) })).toMatchObject({

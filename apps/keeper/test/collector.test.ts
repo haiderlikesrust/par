@@ -434,8 +434,10 @@ describe('fee collector: settings and the key', () => {
     expect(loadConfig(base).collector.enabled).toBe(false);
     expect(loadConfig({ KEEPER_MODE: 'demo', COLLECTOR: 'on' }).collector.enabled).toBe(false);
     const on = loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV });
-    expect(on.collector).toMatchObject({ enabled: true, devAddress: DEV, minClaimHype: 1, everyHours: 24, maxSlippagePct: 1, maxOrderUsd: 2000 });
+    expect(on.collector).toMatchObject({ enabled: true, devAddress: DEV, minClaimHype: 1, everyMinutes: 5, maxSlippagePct: 1, maxOrderUsd: 2000 });
     expect(on.collector.hyperevmRpc).toBe('https://rpc.hyperliquid.xyz/evm');
+    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '60' }).collector.everyMinutes).toBe(60);
+    expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '0' })).toThrow();
   });
 
   it('refuses settings that cannot work', () => {

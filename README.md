@@ -69,7 +69,7 @@ The tier numbers are placeholders. Set them once the token's supply, price and v
 - **Nothing limits what one holder can take except the pool's pacing.** With no dollar limit per wallet, the brakes are the 5%-per-rescue cap, the 20%-per-day cap and the signer limits in `.env`. Someone can hold the Bronze minimum, take a position in one wallet and the opposite in another, and collect rescues or a refund as profit; a Gold wallet can do it without a count limit. Watch the logs after launch. The switches that close this are `weeklyCapUsd` per tier, `bagValueCapPct` (budget as a share of the bag's value), `minHoldHours` and `rampDays`.
 - **Closing and reopening resets the rescue count.** The count is per position. A waiting period (`minHoldHours`) does not affect it; a dollar cap does.
 - **One large refund can hold up the queue.** Refunds are first in, first out and owed in full, so a single big liquidation at the front is paid completely before anyone behind it.
-- **The signer limits are real limits.** `MAX_SEND_USD` (default $1,000), `MAX_DEST_DAILY_USD` and `MAX_GLOBAL_DAILY_USD` cap what the hot wallet will send whatever the rules say. They count as a limit for the half-the-job rule too: with `MAX_SEND_USD` at $1,000, a position that needs more than $2,000 is not rescued, however full the pool is. Raise them as the float grows.
+- **The signer limits are real limits.** `MAX_SEND_USD` (the most in one transfer, default $1,000) and `MAX_DEST_DAILY_USD` (the most one wallet can be sent in any 24 hours, default $3,000) cap what the hot wallet will send whatever the rules say. There is no overall daily limit by default; `MAX_GLOBAL_DAILY_USD` adds one, and without it the pools' own 20%-a-day pacing and the size of the float are what bound a day's spending. They count as a limit for the half-the-job rule too: with `MAX_SEND_USD` at $1,000, a position that needs more than $2,000 is not rescued, however full the pool is. Raise them as the float grows.
 - **Very large positions are not rescued until the pool grows.** That is the half-the-job rule doing its work: it stops one oversized position drawing rescue after rescue that each buy it seconds. The docs calculator shows the largest position the pool can handle on each market.
 - **A rescue becomes the holder's money** the moment it lands.
 - **Rescues can lose the race.** On a 40× market, 0.6% can go in a second.
@@ -93,7 +93,7 @@ pnpm --filter @parry/keeper keeper   # holds the key, no open port
 pnpm --filter @parry/keeper api      # read-only API, no key
 ```
 
-**Stopping it.** Create the kill file (`KILL` by default, next to where the keeper runs) and every transfer stops at once. Delete it to resume. The signer also enforces `MAX_SEND_USD`, `MAX_DEST_DAILY_USD` and `MAX_GLOBAL_DAILY_USD` regardless of the rules.
+**Stopping it.** Create the kill file (`KILL` by default, next to where the keeper runs) and every transfer stops at once. Delete it to resume. The signer also enforces `MAX_SEND_USD` and `MAX_DEST_DAILY_USD` (and `MAX_GLOBAL_DAILY_USD`, if you set one) regardless of the rules.
 
 **When it pauses itself.** The keeper stops sending, and says why on the Shield page and in its log, when:
 
@@ -117,7 +117,7 @@ Only one keeper can run against a database at a time; a second one refuses to st
    - A **cold treasury** (hardware wallet or multisig). This will be the fee recipient on Montra.
    - A **hot payout wallet** used only by the keeper. It must be a plain Hyperliquid account in standard mode with no positions.
 2. **Launch `$PARRY` on Montra** paired with HYPE at the **3% tier**, with the creator share paid to the cold treasury ("Another address").
-3. **Configure the keeper**: `TOKEN_ADDRESS` (the `0x…` in the token's Montra URL), `PAYOUT_ADDRESS`, `BUY_URL`, and add the cold treasury and any team wallets to `EXCLUDE_ADDRESSES`. That is all the token needs: the keeper looks up the pool id, the hook and the launch block on Montra from the token address, and leaves Montra's own contracts out of cover by itself. `POOL_ID`, `HOOK_ADDRESS` and `INDEX_FROM_BLOCK` exist only to override what Montra reports.
+3. **Configure the keeper**: `TOKEN_ADDRESS` (the `0x…` in the token's Montra URL), `PAYOUT_ADDRESS`, and add the cold treasury and any team wallets to `EXCLUDE_ADDRESSES`. That is all the token needs: the site's "Buy" button goes to the token's Montra page, and the keeper looks up the pool id, the hook and the launch block on Montra from the token address, and leaves Montra's own contracts out of cover by itself. `POOL_ID`, `HOOK_ADDRESS` and `INDEX_FROM_BLOCK` exist only to override what Montra reports.
 4. **Set the tiers** in a `PARRY_CONFIG` file now that supply and price are known.
 5. **Run `dry-run` for 24–48 hours.** Check the logs: which accounts it would have rescued, how early it flagged real liquidations, that request weight stays in budget, and that a restart loses nothing.
 6. **Do the testnet checks below.**
@@ -133,7 +133,7 @@ Creator fees accrue in HYPE on Elysium. Getting them to the payout wallet takes 
 
 The **dev wallet** (the wallet the pool pays on Montra) does every step and ends by sending USDC to the payout wallet:
 
-1. **Claims** the creator fees on Elysium, once at least `COLLECT_MIN_HYPE` is waiting and at most once per `COLLECT_EVERY_HOURS`.
+1. **Claims** the creator fees on Elysium, It looks every `COLLECT_EVERY_MINUTES` (5 by default) and claims once at least `COLLECT_MIN_HYPE` is waiting, so on a quiet day it claims rarely and on a busy one often. Every claim is its own trip with its own gas, which is what the minimum is for.
 2. **Withdraws** that HYPE to itself on HyperEVM, and about a day later sends the claim on the rollup's outbox.
 3. **Moves** it to Hyperliquid and **sells** it for USDC, in orders of at most `COLLECT_MAX_ORDER_USD`, never more than `COLLECT_MAX_SLIPPAGE_PCT` under the best bid, and not at all while the spot bid is that far under HYPE's perp price.
 4. **Sends** the USDC to `PAYOUT_ADDRESS`.

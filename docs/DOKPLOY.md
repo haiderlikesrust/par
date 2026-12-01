@@ -129,7 +129,7 @@ For the keeper, watch the new container's log. It shows `standby: another keeper
 
 The first deploy is the demo. To run with real money, follow the launch checklist in the [README](../README.md), then in Dokploy:
 
-1. In **both** `parry-keeper` and `parry-api`, set `KEEPER_MODE=dry-run`, `TOKEN_ADDRESS`, `PAYOUT_ADDRESS` and `BUY_URL`, and redeploy. Let it watch for a day or two. Each mode keeps its own database file, so the demo's sample data never mixes with real data.
+1. In **both** `parry-keeper` and `parry-api`, set `KEEPER_MODE=dry-run`, `TOKEN_ADDRESS` and `PAYOUT_ADDRESS`, and redeploy. The pool details and the site's Buy link follow from the token address. Let it watch for a day or two. Each mode keeps its own database file, so the demo's sample data never mixes with real data.
 2. Add `PAYOUT_PRIVATE_KEY` to `parry-keeper` **only**. It is a runtime variable; never put it in Build-time Arguments.
 3. Set `KEEPER_MODE=live` in both and redeploy.
 

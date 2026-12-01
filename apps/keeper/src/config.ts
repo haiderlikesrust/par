@@ -12,6 +12,9 @@ import {
 import { DEAD_ADDRESS, ONE_ADDRESS, ZERO_ADDRESS, norm } from './util';
 import type { LogLevel } from './log';
 
+/** Montra's website. A token's page there is `<site>/token/<address>`. */
+const MONTRA_SITE = 'https://montramarkets.xyz';
+
 const address = z
   .string()
   .trim()
@@ -70,9 +73,11 @@ const EnvSchema = z.object({
   DRY_RUN_POOL_USD: z.preprocess(blank, z.coerce.number().min(0).default(10_000)),
   MAX_SEND_USD: z.preprocess(blank, z.coerce.number().positive().default(1000)),
   MAX_DEST_DAILY_USD: z.preprocess(blank, z.coerce.number().positive().default(3000)),
-  MAX_GLOBAL_DAILY_USD: z.preprocess(blank, z.coerce.number().positive().default(10_000)),
+  // 0 means no overall daily limit, which is the default.
+  MAX_GLOBAL_DAILY_USD: z.preprocess(blank, z.coerce.number().min(0).default(0)),
   KILL_FILE: z.preprocess(blank, z.string().default('./KILL')),
   PARRY_CONFIG: opt(z.string()),
+  // Optional: only to send the "Buy" button somewhere other than the token's Montra page.
   BUY_URL: opt(z.string().url()),
   HL_API_URL: opt(z.string().url()),
   HL_WS_URL: opt(z.string().url()),
@@ -83,7 +88,7 @@ const EnvSchema = z.object({
   DEV_ADDRESS: opt(address),
   HYPEREVM_RPC: opt(z.string().url()),
   COLLECT_MIN_HYPE: z.preprocess(blank, z.coerce.number().min(0.05).default(1)),
-  COLLECT_EVERY_HOURS: z.preprocess(blank, z.coerce.number().min(1).default(24)),
+  COLLECT_EVERY_MINUTES: z.preprocess(blank, z.coerce.number().min(1).default(5)),
   COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(1)),
   COLLECT_MAX_ORDER_USD: z.preprocess(blank, z.coerce.number().min(50).default(2000)),
   COLLECTOR_RETRY: opt(z.coerce.number().int().min(1)),
@@ -103,7 +108,8 @@ export interface CollectorConfig {
   hyperevmRpc: string;
   /** A claim smaller than this is left to grow. */
   minClaimHype: number;
-  everyHours: number;
+  /** The shortest gap between two claims, in minutes. */
+  everyMinutes: number;
   maxSlippagePct: number;
   maxOrderUsd: number;
   /** A batch the owner has looked at and wants tried again, applied once at start. */
@@ -264,10 +270,11 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
     limits: {
       maxSendMicro: toMicro(e.MAX_SEND_USD),
       maxDestDailyMicro: toMicro(e.MAX_DEST_DAILY_USD),
-      maxGlobalDailyMicro: toMicro(e.MAX_GLOBAL_DAILY_USD),
+      maxGlobalDailyMicro: e.MAX_GLOBAL_DAILY_USD > 0 ? toMicro(e.MAX_GLOBAL_DAILY_USD) : Number.POSITIVE_INFINITY,
     },
     killFile: resolve(e.KILL_FILE),
-    buyUrl: e.BUY_URL ?? null,
+    // The token's own page on Montra is where it is bought, so the link follows from the address.
+    buyUrl: e.BUY_URL ?? (e.TOKEN_ADDRESS ? `${MONTRA_SITE}/token/${e.TOKEN_ADDRESS}` : null),
     hlApiUrl: (e.HL_API_URL ?? (testnet ? 'https://api.hyperliquid-testnet.xyz' : 'https://api.hyperliquid.xyz')).replace(
       /\/$/,
       '',
@@ -287,7 +294,7 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       devAddress: e.DEV_ADDRESS ?? null,
       hyperevmRpc: e.HYPEREVM_RPC ?? 'https://rpc.hyperliquid.xyz/evm',
       minClaimHype: e.COLLECT_MIN_HYPE,
-      everyHours: e.COLLECT_EVERY_HOURS,
+      everyMinutes: e.COLLECT_EVERY_MINUTES,
       maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,
       maxOrderUsd: e.COLLECT_MAX_ORDER_USD,
       retryBatch: e.COLLECTOR_RETRY ?? null,

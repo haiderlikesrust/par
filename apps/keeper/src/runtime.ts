@@ -209,7 +209,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     log.info('fee collector on', {
       mode: cfg.mode === 'live' ? 'LIVE: claims, bridges, sells and forwards' : 'rehearsal: reads and reports, signs nothing',
       dev: cfg.collector.devAddress,
-      everyHours: cfg.collector.everyHours,
+      everyMinutes: cfg.collector.everyMinutes,
       minClaimHype: cfg.collector.minClaimHype,
     });
     if (cfg.collector.retryBatch !== null) {
