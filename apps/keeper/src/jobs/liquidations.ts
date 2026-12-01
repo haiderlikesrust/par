@@ -1,8 +1,8 @@
-import { refundOwedUsd, toMicro, type ReasonCode } from '@parry/shared';
+import { fromMicro, refundOwedUsd, toMicro, type ReasonCode } from '@parry/shared';
 import type { Ctx } from '../core/context';
 import { walletCoverage } from '../core/coverage';
 import { modeSupported, parseMode, storedMode, type AccountMode } from '../core/snapshot';
-import { emitEvent, type WalletRow } from '../db';
+import { emitEvent, type Store, type WalletRow } from '../db';
 import type { HlFill, HlLedgerUpdate, Lane } from '../ports';
 import { DAY, HOUR, MINUTE, errMsg, norm, num, sleep } from '../util';
 import { isCoveredCoin } from './rescue';
@@ -20,6 +20,52 @@ export const CHECK_DEBOUNCE_MS = 20_000;
 const SWEEP_SKIP_FRESH_MS = 30 * MINUTE;
 const SWEEP_MAX_WAIT_MS = 5 * MINUTE;
 const ZERO_HASH = `0x${'0'.repeat(64)}`;
+
+/** Part of one rescue transfer, set against a refund. */
+export interface TopUpOffset {
+  sendId: number;
+  micro: number;
+}
+
+/**
+ * The top-ups to take off a refund for a loss of `lossMicro` at time `at`.
+ *
+ * Money the pool sent as a rescue is part of what the holder then lost, so
+ * without this the refund would pay it a second time. Every rescue that
+ * reached the wallet in the `windowDays` before the liquidation counts,
+ * oldest first, and only the part of it no earlier liquidation has used.
+ *
+ * The window is by time, not by position, on purpose: closing and reopening
+ * a position cannot be used to wash a top-up into "own" margin.
+ *
+ * Only transfers that definitely arrived are counted. One still in flight is
+ * left out: if it then failed, the holder would have been docked for money
+ * they never received.
+ */
+export function topUpOffsets(db: Store, address: string, at: number, windowDays: number, lossMicro: number): TopUpOffset[] {
+  if (!(lossMicro > 0) || !(windowDays > 0)) return [];
+  const rows = db.all<{ id: number; free: number }>(
+    `SELECT s.id AS id,
+            s.amount - COALESCE((SELECT SUM(o.amount) FROM refund_offsets o WHERE o.send_id = s.id), 0) AS free
+     FROM sends s
+     WHERE s.kind = 'rescue' AND s.destination = ? AND s.status IN ('confirmed', 'dry')
+       AND s.ts_created > ? AND s.ts_created <= ?
+     ORDER BY s.ts_created, s.id`,
+    address,
+    at - windowDays * DAY,
+    at,
+  );
+  const out: TopUpOffset[] = [];
+  let left = lossMicro;
+  for (const r of rows) {
+    if (left <= 0) break;
+    const take = Math.min(r.free, left);
+    if (take <= 0) continue;
+    out.push({ sendId: r.id, micro: take });
+    left -= take;
+  }
+  return out;
+}
 
 export interface LiquidationEpisode {
   hash: string;
@@ -179,6 +225,8 @@ export class LiquidationDetector {
       let eligible = false;
       let reason: ReasonCode = 'OK';
       let owedUsd = 0;
+      let offsets: TopUpOffset[] = [];
+      let offsetMicro = 0;
       if (!modeSupported(mode, cfg.unifiedAccounts)) reason = 'UNSUPPORTED_ACCOUNT_MODE';
       else if (!cov.coverage.tier) reason = cov.coverage.reason === 'OK' ? 'NOT_HOLDER' : cov.coverage.reason;
       else if (wallet?.suspended_until && wallet.suspended_until > ep.ts) reason = 'SUSPENDED';
@@ -186,8 +234,13 @@ export class LiquidationDetector {
       else if (coveredLoss <= 0 && ep.lossUsd > 0) reason = 'UNCOVERED_MARKETS';
       else {
         eligible = true;
-        owedUsd = refundOwedUsd(coveredLoss, cov.remainingUsd);
-        if (owedUsd <= 0) reason = coveredLoss > 0 ? 'NO_BUDGET' : 'TOO_SMALL';
+        // What the pool already put into this account is not refunded as if it were the holder's own money.
+        const lossMicro = toMicro(coveredLoss);
+        offsets = topUpOffsets(db, address, ep.ts, rules.budgetWindowDays, lossMicro);
+        offsetMicro = offsets.reduce((s, o) => s + o.micro, 0);
+        const ownLossMicro = lossMicro - offsetMicro;
+        owedUsd = refundOwedUsd(fromMicro(ownLossMicro), cov.remainingUsd);
+        if (owedUsd <= 0) reason = coveredLoss <= 0 ? 'TOO_SMALL' : ownLossMicro <= 0 ? 'ALREADY_TOPPED_UP' : 'NO_BUDGET';
       }
 
       const tier = cov.coverage.tier?.id ?? null;
@@ -204,6 +257,17 @@ export class LiquidationDetector {
         eligible,
         reason,
       ).lastId;
+
+      for (const o of offsets) {
+        db.run(
+          'INSERT INTO refund_offsets (send_id, liquidation_id, address, amount, ts) VALUES (?, ?, ?, ?, ?)',
+          o.sendId,
+          liqId,
+          address,
+          o.micro,
+          ep.ts,
+        );
+      }
 
       let note: string = reason;
       if (eligible && owedUsd > 0) {
@@ -223,7 +287,15 @@ export class LiquidationDetector {
         note = `queued #${seq}`;
       }
       emitEvent(db, { ts: ep.ts, type: 'liquidation', address, amount: toMicro(ep.lossUsd), coin, note });
-      log.info('liquidation recorded', { address, hash: ep.hash, lossUsd: Number(ep.lossUsd.toFixed(2)), eligible, reason, owedUsd });
+      log.info('liquidation recorded', {
+        address,
+        hash: ep.hash,
+        lossUsd: Number(ep.lossUsd.toFixed(2)),
+        toppedUpUsd: fromMicro(offsetMicro),
+        eligible,
+        reason,
+        owedUsd,
+      });
       return true;
     });
   }

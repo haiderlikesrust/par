@@ -58,7 +58,7 @@ All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared
 | Covered | Cross-margin positions in major markets, on standard and unified accounts |
 | Not covered | Isolated positions (Hyperliquid lets no third party add margin), portfolio-margin accounts, HIP-3 markets, sub-accounts |
 | Self-inflicted risk | Collateral withdrawn in the last 24h is subtracted from a top-up. Withdrawing within 72h after a rescue suspends cover for 30 days |
-| Refund owed | The whole liquidation loss at mark price |
+| Refund owed | The liquidation loss at mark price, less any top-ups the pool sent that wallet in the 7 days before (each top-up is taken off once) |
 | Fee split | 70% protection pool, 30% refund pool |
 | Safety stops | The keeper pauses on stale data or an accounting mismatch |
 

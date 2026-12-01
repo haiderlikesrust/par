@@ -22,6 +22,7 @@ export const REASON_TEXT: Record<ReasonCode, string> = {
   STALE_DATA: 'Waiting for fresh data from Hyperliquid.',
   NOT_LAUNCHED:
     '$PARRY has not launched yet, so no wallet holds a tier. Cover starts once the token is live and this wallet holds enough of it.',
+  ALREADY_TOPPED_UP: 'The top-ups Parry sent this wallet in the days before already cover this loss, so nothing more is owed.',
   PAUSED: 'The Shield is paused. Transfers resume once it is switched back on.',
 };
 

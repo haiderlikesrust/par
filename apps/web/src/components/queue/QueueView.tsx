@@ -92,6 +92,8 @@ export function QueueView() {
   const config = useShieldConfig();
   const mine = address?.toLowerCase();
   const refundSharePct = Math.round((1 - (config.data?.protectionShare ?? DEFAULT_CONFIG.protectionShare)) * 100);
+  /** Top-ups sent this many days before a liquidation are taken off its refund. */
+  const offsetDays = config.data?.budgetWindowDays ?? DEFAULT_CONFIG.budgetWindowDays;
 
   // Skipped entries stay in the line (they keep their turn) but carry no number.
   const inLine = (q: QueueEntryView): boolean => q.status === 'open' || q.status === 'paused';
@@ -190,7 +192,10 @@ export function QueueView() {
 
         <section className="mt-12 grid gap-x-10 gap-y-8 sm:grid-cols-3">
           {[
-            ['What is owed', 'The loss on the liquidated position, measured at Hyperliquid’s mark price. A large loss ahead of you is paid in full before the line moves.'],
+            [
+              'What is owed',
+              `The loss on the liquidated position at Hyperliquid’s mark price, less any top-ups the pool sent that wallet in the ${offsetDays} days before. A large entry ahead of you is paid in full before the line moves.`,
+            ],
             ['Staying in line', 'A wallet must still hold its tier to be paid. If it does not, it is skipped, keeps its place, and expires after 30 days.'],
             ['No guarantees', 'Refunds come only from fee inflow. A quiet market pays slowly, and the pace above can change either way.'],
           ].map(([t, b]) => (

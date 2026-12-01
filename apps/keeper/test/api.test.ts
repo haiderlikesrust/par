@@ -40,6 +40,7 @@ const reason = z.enum([
   'ISOLATED_ONLY',
   'STALE_DATA',
   'NOT_LAUNCHED',
+  'ALREADY_TOPPED_UP',
   'PAUSED',
 ]);
 const envelope = { mode: z.enum(['demo', 'dry-run', 'live']), asOf: z.number().int() };

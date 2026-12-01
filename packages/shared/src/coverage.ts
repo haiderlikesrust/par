@@ -23,6 +23,7 @@ export type ReasonCode =
   | 'ISOLATED_ONLY'
   | 'STALE_DATA'
   | 'NOT_LAUNCHED'
+  | 'ALREADY_TOPPED_UP'
   | 'PAUSED';
 
 /* ------------------------------ tier and age ------------------------------ */

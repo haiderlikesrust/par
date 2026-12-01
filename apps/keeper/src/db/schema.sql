@@ -138,6 +138,22 @@ CREATE TABLE IF NOT EXISTS refund_queue (
 CREATE INDEX IF NOT EXISTS refund_queue_by_address ON refund_queue (address, ts);
 CREATE INDEX IF NOT EXISTS refund_queue_by_status ON refund_queue (status, seq);
 
+-- Rescue money already taken off a refund. A top-up the pool sent is part of
+-- what the holder then lost, so it is subtracted from the refund; each row
+-- says how much of one rescue transfer was used against one liquidation, so
+-- the same dollars are never subtracted twice.
+CREATE TABLE IF NOT EXISTS refund_offsets (
+  id             INTEGER PRIMARY KEY,
+  send_id        INTEGER NOT NULL,
+  liquidation_id INTEGER NOT NULL,
+  address        TEXT    NOT NULL,
+  amount         INTEGER NOT NULL CHECK (amount > 0),
+  ts             INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS refund_offsets_by_send ON refund_offsets (send_id);
+CREATE INDEX IF NOT EXISTS refund_offsets_by_liquidation ON refund_offsets (liquidation_id);
+
 -- Append-only. A pool's balance is SUM(delta) over its rows.
 CREATE TABLE IF NOT EXISTS bucket_ledger (
   id     INTEGER PRIMARY KEY,

@@ -189,6 +189,7 @@ describe('database files', () => {
       'liquidations',
       'meta_kv',
       'positions',
+      'refund_offsets',
       'refund_queue',
       'rescues',
       'sends',

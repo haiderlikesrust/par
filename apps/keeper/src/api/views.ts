@@ -73,6 +73,7 @@ const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
   'ISOLATED_ONLY',
   'STALE_DATA',
   'NOT_LAUNCHED',
+  'ALREADY_TOPPED_UP',
   'PAUSED',
 ]);
 

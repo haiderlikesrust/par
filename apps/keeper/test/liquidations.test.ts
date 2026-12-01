@@ -248,6 +248,107 @@ describe('liquidation detector', () => {
     expect(queue(s)).toHaveLength(0);
   });
 
+  describe('top-ups the pool already sent', () => {
+    /** A rescue that really reached the wallet, `ago` before now. */
+    const topUp = async (usd: number, ago: number): Promise<number> => {
+      w.clock.advance(-ago);
+      const r = pendingRescue(w, HOLDER, usd);
+      const res = await w.jobs.sender.send({ kind: 'rescue', refId: r, destination: HOLDER, amountMicro: toMicro(usd) });
+      expect(res.status).toBe('confirmed');
+      w.clock.advance(ago);
+      return w.db.get<{ id: number }>("SELECT id FROM sends WHERE kind = 'rescue' AND ref_id = ?", r)?.id ?? -1;
+    };
+    const offsets = (): { send_id: number; liquidation_id: number; amount: number }[] =>
+      w.db.all('SELECT send_id, liquidation_id, amount FROM refund_offsets ORDER BY id');
+
+    beforeEach(async () => {
+      // A Gold bag: no limit on rescues, so the top-ups below need no position on record.
+      w = makeWorld();
+      addHolder(w, HOLDER, 25_000_000);
+      w.exchange.setAccount(HOLDER, { mode: 'default', cash: 0, positions: [] });
+      await fund(w, 20_000);
+    });
+
+    it('are taken off the refund, so the same dollars are not paid twice', async () => {
+      const a = await topUp(40, 5 * HOUR);
+      const b = await topUp(25, 3 * HOUR);
+      // The position then lost $300 in all: the holder's own money and the $65 the pool had added.
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - HOUR, 300, '0xb1'));
+      await w.jobs.liquidations.check(HOLDER);
+
+      expect(liqs()[0]).toMatchObject({ eligible: 1, reason_code: 'OK', loss: toMicro(300) });
+      // The entry shows the whole loss, and owes it less the top-ups.
+      expect(queue()[0]).toMatchObject({ loss: toMicro(300), owed: toMicro(235), paid: 0, status: 'open' });
+      expect(offsets()).toEqual([
+        { send_id: a, liquidation_id: liqs()[0]?.id, amount: toMicro(40) },
+        { send_id: b, liquidation_id: liqs()[0]?.id, amount: toMicro(25) },
+      ]);
+    });
+
+    it('are each counted once, across liquidations', async () => {
+      const a = await topUp(50, 5 * HOUR);
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - 3 * HOUR, 30, '0xc1'));
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - HOUR, 100, '0xc2'));
+      await w.jobs.liquidations.check(HOLDER);
+
+      // The first loss was all pool money: recorded, nothing owed. $20 of the top-up is left for the second.
+      expect(liqs().map((l) => [l.hl_hash, l.eligible, l.reason_code, l.queue_id === null])).toEqual([
+        ['0xc1', 1, 'ALREADY_TOPPED_UP', true],
+        ['0xc2', 1, 'OK', false],
+      ]);
+      expect(queue().map((q) => [q.loss, q.owed])).toEqual([[toMicro(100), toMicro(80)]]);
+      expect(offsets().map((o) => [o.send_id, o.amount])).toEqual([
+        [a, toMicro(30)],
+        [a, toMicro(20)],
+      ]);
+
+      // Reading the same liquidations again takes nothing more off.
+      await w.jobs.liquidations.check(HOLDER, { force: true });
+      expect(offsets()).toHaveLength(2);
+    });
+
+    it('count only if they came in the days before the liquidation', async () => {
+      // Too long ago (the window is 7 days), and after the liquidation had already happened.
+      await topUp(40, 8 * DAY);
+      await topUp(10, 30 * MINUTE);
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - HOUR, 100, '0xd1'));
+      await w.jobs.liquidations.check(HOLDER);
+
+      expect(queue()[0]).toMatchObject({ loss: toMicro(100), owed: toMicro(100) });
+      expect(offsets()).toEqual([]);
+    });
+
+    it('count only if they really arrived', async () => {
+      // One refused by the exchange and one that was never sent at all.
+      const t = w.clock.now() - 4 * HOUR;
+      w.db.run(
+        "INSERT INTO sends (kind, ref_id, destination, amount, nonce, status, ts_created, error) VALUES ('rescue', ?, ?, ?, 7, 'rejected', ?, 'refused')",
+        pendingRescue(w, HOLDER, 60),
+        HOLDER,
+        toMicro(60),
+        t,
+      );
+      pendingRescue(w, HOLDER, 45);
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - HOUR, 100, '0xe1'));
+      await w.jobs.liquidations.check(HOLDER);
+
+      expect(queue()[0]).toMatchObject({ loss: toMicro(100), owed: toMicro(100) });
+      expect(offsets()).toEqual([]);
+    });
+
+    it('never belong to another wallet', async () => {
+      const other = addr(0x4010);
+      addHolder(w, other, 600_000);
+      w.exchange.setAccount(other, { mode: 'default', cash: 0, positions: [] });
+      await topUp(70, 4 * HOUR); // to HOLDER
+      w.exchange.pushLiquidationFill(other, fill({ time: w.clock.now() - HOUR, hash: '0xf1', closedPnl: '-90', px: '96.0', liquidation: { liquidatedUser: other, markPx: '96.0', method: 'market' } }));
+      await w.jobs.liquidations.check(other);
+
+      expect(queue()[0]).toMatchObject({ address: other, loss: toMicro(90), owed: toMicro(90) });
+      expect(offsets()).toEqual([]);
+    });
+  });
+
   it('with a dollar cap, what is owed is capped by the budget left at that moment', async () => {
     const c = makeWorld({ rules: CAPPED_RULES }); // bronze: $100 a week
     addHolder(c, HOLDER, 600_000);

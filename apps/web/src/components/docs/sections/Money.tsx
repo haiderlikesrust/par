@@ -60,10 +60,17 @@ export function Queue({ r }: { r: Rules }) {
       <H3>What is owed</H3>
       <P>
         The realised loss on the liquidated positions{coversEveryMarket(r) ? '' : ' in covered markets'},{' '}
-        {uncapped ? <B>in full</B> : <>up to what is left of the wallet’s dollar limit</>}.
+        <B>less any top-ups the pool sent you</B> in the {plural(r.cfg.budgetWindowDays, 'day')} before
+        {uncapped ? '' : <>, and up to what is left of the wallet’s dollar limit</>}.
       </P>
       <P>
-        One adjustment applies. When Hyperliquid closes a position by selling it into the order book, the loss is
+        The top-ups come off because they were the pool’s money, and the loss already includes them. Lose{' '}
+        <N>$300</N> after the pool added <N>$65</N>, and <N>$235</N> of it was yours: that is what joins the queue.
+        The entry on the Queue page shows both figures, the loss and what is owed. Each top-up is only ever taken
+        off once.
+      </P>
+      <P>
+        One more adjustment applies. When Hyperliquid closes a position by selling it into the order book, the loss is
         counted at no worse than the mark price at that moment. Slippage beyond the mark is not refunded, because
         someone could deliberately be on the other side of it.
       </P>

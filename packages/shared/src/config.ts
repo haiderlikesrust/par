@@ -28,7 +28,11 @@ export interface ProtectionConfig {
   minHoldHours: number;
   /** Budget ramps linearly from 0 to full over this many days of holding. 0 means no ramp. */
   rampDays: number;
-  /** Length of the rolling budget window. */
+  /**
+   * Length of the rolling window over which what a wallet has received is
+   * counted: its dollar budget, and the top-ups taken off a refund when it
+   * is liquidated.
+   */
   budgetWindowDays: number;
 
   /** Rescue fires when the price buffer falls to this percent of notional… */
