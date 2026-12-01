@@ -220,6 +220,8 @@ npm run render    # re-render the MP4, about a minute
 
 Copy is in `promo/src/copy.ts`, colours and type in `promo/src/theme.ts`, and every beat's timing in `promo/src/timing.ts`. Remotion is free for individuals and small teams; larger companies need a licence from Remotion.
 
+The same project draws the images for the X profile, from the real logo shape and fonts. `npm run social` writes them to `promo/out/social/`: the profile picture (800×800, lime and dark versions), the header (1500×500) and a preview of the two together. Their source is `promo/src/social/XAssets.tsx`.
+
 ## Brand
 
 Name, logo and colours are in [`apps/web/src/components/brand/Logo.tsx`](apps/web/src/components/brand/Logo.tsx) and [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css). The coin render and social card in `apps/web/public/brand/` were generated with Higgsfield from the logo.
