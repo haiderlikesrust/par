@@ -216,7 +216,7 @@ const LIMITS: { title: string; body: string }[] = [
   },
   {
     title: 'The pool is paced',
-    body: 'So it cannot be drained in one go, a single rescue takes only a small share of the pool and there is a daily ceiling. A position too large for the pool to move is queued, not rescued.',
+    body: 'So it cannot be drained in one go, a single rescue takes only a small share of the pool. A position too large for the pool to move is queued, not rescued.',
   },
   {
     title: 'Refunds follow fees',

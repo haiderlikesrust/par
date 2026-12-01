@@ -6,11 +6,14 @@ import { Empty, Skeleton, Stat, TierPill } from '@/components/ui/primitives';
 import { HL_APP_URL } from '@/lib/env';
 import { cx, fmtPct, fmtUsd, fmtUsdCompact, shortAddr, timeAgo } from '@/lib/format';
 import { useActivity, usePool, useRescues, useShieldConfig } from '@/lib/keeper';
-import { coverStartText } from '@/lib/shield';
+import { coverStartText, noDailyCap } from '@/lib/shield';
 import { BarSeries } from './BarSeries';
 
 export function PoolPanel() {
   const { data, isLoading, isError } = usePool();
+  const { data: rules } = useShieldConfig();
+  // With no daily limit the whole balance can go, so the line under it says what went out today.
+  const unpaced = noDailyCap(rules?.dailyPoolSpendCapPct ?? DEFAULT_CONFIG.dailyPoolSpendCapPct);
 
   if (isError) {
     return (
@@ -35,7 +38,13 @@ export function PoolPanel() {
           label="Protection pool"
           loading={isLoading}
           value={fmtUsd(data?.protection.balanceUsd)}
-          sub={data ? `${fmtUsd(data.protection.dailyRemainingUsd, { decimals: 0 })} spendable today` : undefined}
+          sub={
+            data
+              ? unpaced
+                ? `${fmtUsd(data.protection.spentTodayUsd, { decimals: 0 })} sent in rescues today`
+                : `${fmtUsd(data.protection.dailyRemainingUsd, { decimals: 0 })} spendable today`
+              : undefined
+          }
           valueClassName="text-2xl text-lime"
         />
         <Stat
@@ -230,7 +239,9 @@ export function Rules() {
     ['Fee split', `${Math.round(data.protectionShare * 100)}% protection, ${Math.round((1 - data.protectionShare) * 100)}% refunds`],
     [
       'Pacing',
-      `One rescue takes at most ${data.maxRescuePoolPct ?? DEFAULT_CONFIG.maxRescuePoolPct}% of the pool; each pool spends at most ${data.dailyPoolSpendCapPct}% a day`,
+      `One rescue takes at most ${data.maxRescuePoolPct ?? DEFAULT_CONFIG.maxRescuePoolPct}% of the pool; ${
+        noDailyCap(data.dailyPoolSpendCapPct) ? 'no daily limit' : `each pool spends at most ${data.dailyPoolSpendCapPct}% a day`
+      }`,
     ],
     ['Isolated liquidations', data.refundIsolated ? 'Can join the refund queue' : 'Not refunded'],
     ['Markets covered', data.coveredCoins.includes('*') ? 'All' : data.coveredCoins.join(', ')],

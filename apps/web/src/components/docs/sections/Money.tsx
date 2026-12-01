@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Pill } from '@/components/ui/primitives';
 import { HL_APP_URL, MONTRA_URL } from '@/lib/env';
 import { fmtUsd } from '@/lib/format';
+import { noDailyCap } from '@/lib/shield';
 import { RulesCard } from '../RulesCard';
 import {
   B,
@@ -83,10 +84,17 @@ export function Queue({ r }: { r: Rules }) {
             <B>First in, first out.</B> The oldest entry is paid before any later one receives anything.
           </>,
           'Part-payments are normal. The front of the line takes whatever the refund pool has, and stays at the front until it is paid in full.',
-          <>
-            The refund pool receives <N>{refundShare}</N> of every deposit, and pays out at most{' '}
-            <N>{pct(cfg.dailyPoolSpendCapPct)}</N> of itself per day.
-          </>,
+          noDailyCap(cfg.dailyPoolSpendCapPct) ? (
+            <>
+              The refund pool receives <N>{refundShare}</N> of every deposit and pays it straight out to the front of
+              the line as it arrives. Nothing is held back for a later day.
+            </>
+          ) : (
+            <>
+              The refund pool receives <N>{refundShare}</N> of every deposit, and pays out at most{' '}
+              <N>{pct(cfg.dailyPoolSpendCapPct)}</N> of itself per day.
+            </>
+          ),,
           <>
             Payments under <N>{fmtUsd(cfg.minRefundPaymentUsd, { decimals: 0 })}</N> wait until there is more, unless
             that amount finishes the entry.

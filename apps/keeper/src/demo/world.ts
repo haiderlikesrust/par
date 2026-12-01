@@ -295,7 +295,7 @@ export function seedDemo(ctx: Ctx): boolean {
       }
     }
     // Liquidations: a steady few over the month, then a cluster in the last couple of
-    // days that the refund pool's daily allowance cannot clear, so there is a line to look at.
+    // days that the refund pool cannot clear, so there is a line to look at.
     for (let i = 0; i < 9; i++) events.push({ ts: Math.floor(now - u(3, 26) * DAY), kind: 'liquidation' });
     for (let i = 0; i < 5; i++) events.push({ ts: Math.floor(now - u(0.15, 2.5) * DAY), kind: 'liquidation', heavy: true });
     events.sort((a, b) => a.ts - b.ts);

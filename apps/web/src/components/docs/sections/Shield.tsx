@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { ReasonCode } from '@parry/shared';
 import { TierPill } from '@/components/ui/primitives';
 import { fmtCompact, fmtUsd, fmtUsdCompact } from '@/lib/format';
-import { REASON_TEXT } from '@/lib/shield';
+import { REASON_TEXT, noDailyCap } from '@/lib/shield';
 import { RescueCalculator } from '../RescueCalculator';
 import { B, Bullets, Callout, DocSection, DocTable, Formula, H3, Jump, N, P, Small, Terms, docLinkClass } from '../parts';
 import { accountTypes, coversEveryMarket, noDollarCap, pct, plural, share, shareWords, trim, type Rules } from '../rules';
@@ -357,13 +357,18 @@ export function Pacing({ r }: { r: Rules }) {
   const halfRule = cfg.minRescueSharePct > 0;
   // The most a position can need, as a share of the pool, and still be rescued.
   const largestNeedPct = halfRule ? (cfg.maxRescuePoolPct * 100) / cfg.minRescueSharePct : 0;
+  const unpaced = noDailyCap(cfg.dailyPoolSpendCapPct);
 
   return (
     <DocSection
       id="pacing"
       kicker="The Shield"
       title="Pacing and limits"
-      lead="Rescues are sized generously, so the pool is paced. One bad hour cannot empty it, and one large position cannot take it."
+      lead={
+        unpaced
+          ? 'Rescues are sized generously, so each one may take only a small share of the pool. One large position cannot take it. There is no daily limit, so a day with many rescues can use most of it.'
+          : 'Rescues are sized generously, so the pool is paced. One bad hour cannot empty it, and one large position cannot take it.'
+      }
     >
       <DocTable
         caption="Limits on what the pool sends"
@@ -374,11 +379,13 @@ export function Pacing({ r }: { r: Rules }) {
             <N key="v">{pct(cfg.maxRescuePoolPct)} of the protection pool</N>,
             'Keeps any single position from taking the pool.',
           ],
-          [
-            'One day',
-            <N key="v">{pct(cfg.dailyPoolSpendCapPct)} of each pool</N>,
-            'Measured against the balance at the start of the day (UTC). Rescues and refunds are counted separately.',
-          ],
+          unpaced
+            ? ['One day', 'No limit', 'Each pool can pay out all it holds. Refunds go out as fees come in; nothing is held back for a later day.']
+            : [
+                'One day',
+                <N key="v">{pct(cfg.dailyPoolSpendCapPct)} of each pool</N>,
+                'Measured against the balance at the start of the day (UTC). Rescues and refunds are counted separately.',
+              ],
           ...(halfRule
             ? [
                 [
@@ -509,7 +516,7 @@ const STATUS_ROWS: { code: ReasonCode; name: string; todo: string }[] = [
   { code: 'TOO_SMALL', name: 'Too small', todo: 'Nothing. The account needs less than the smallest transfer.' },
   { code: 'NO_BUDGET', name: 'Budget used', todo: 'Wait for the budget window to roll over.' },
   { code: 'POOL_EMPTY', name: 'Pool empty', todo: 'Manage the position yourself until fees refill the pool.' },
-  { code: 'DAILY_CAP', name: 'Daily cap reached', todo: 'Manage the position yourself. The cap resets at midnight UTC.' },
+  { code: 'DAILY_CAP', name: 'Daily limit reached', todo: 'Manage the position yourself. The limit frees up within a day.' },
   { code: 'STALE_DATA', name: 'Waiting for data', todo: 'Usually clears in seconds.' },
   { code: 'NOT_LAUNCHED', name: 'Token not launched', todo: 'Nothing yet. Cover starts when $PARRY is live and you hold a tier.' },
   { code: 'PAUSED', name: 'Shield paused', todo: 'Manage the position yourself until transfers resume.' },

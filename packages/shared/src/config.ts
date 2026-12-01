@@ -63,7 +63,10 @@ export interface ProtectionConfig {
 
   /** Share of each deposit that funds live protection; the rest funds refunds. */
   protectionShare: number;
-  /** Pacing: each pool may spend at most this percent of its balance per day. */
+  /**
+   * Pacing: each pool may spend at most this percent of its balance per day.
+   * 100 means no daily limit: a pool pays out whatever it holds, as it arrives.
+   */
   dailyPoolSpendCapPct: number;
   /**
    * Pacing: one rescue may take at most this percent of the protection pool.
@@ -121,9 +124,10 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   suspensionDays: 30,
 
   protectionShare: 0.7,
-  // Pacing, so generous rescues cannot empty the pool quickly: at most a
-  // fifth of a pool per day, and no single rescue above 5% of it.
-  dailyPoolSpendCapPct: 20,
+  // No daily limit: nothing is held back for a later day. Refunds go out as
+  // fees come in, and rescues are sent while the pool has the money.
+  dailyPoolSpendCapPct: 100,
+  // Pacing, so one position cannot take the pool: no single rescue above 5% of it.
   maxRescuePoolPct: 5,
   // And never too little: a rescue those limits cut below half of what the
   // position needs is not sent. Very large positions wait for the pool to grow.

@@ -9,7 +9,7 @@ export const REASON_TEXT: Record<ReasonCode, string> = {
     'This position has had every rescue its tier allows. If it is liquidated, the loss joins the refund queue.',
   NO_BUDGET: 'This wallet’s dollar budget for the current window is used up.',
   POOL_EMPTY: 'The protection pool is empty for now. It refills as fees arrive.',
-  DAILY_CAP: 'The pool has reached its spending cap for today.',
+  DAILY_CAP: 'A limit on what can be sent in one day has been reached.',
   SELF_INFLICTED: 'Collateral was withdrawn recently, and withdrawn amounts are not replaced.',
   TOO_SMALL: 'The top-up needed is below the minimum transfer size.',
   FUTILE:
@@ -52,6 +52,9 @@ export function statusPill(w: { status: ShieldStatus; reason: ReasonCode }): {
   if (w.reason === 'NOT_LAUNCHED') return { label: 'Not live yet', tone: 'warn' };
   return { label: STATUS_LABEL[w.status], tone: STATUS_TONE[w.status] };
 }
+
+/** True when a pool may pay out all it holds in a day: a daily cap of 100% is no cap. */
+export const noDailyCap = (dailyPoolSpendCapPct: number): boolean => dailyPoolSpendCapPct >= 100;
 
 /** "Immediately", or the waiting period and ramp in words. */
 export function coverStartText(minHoldHours: number, rampDays: number): string {

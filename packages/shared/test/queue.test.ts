@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_CONFIG,
   dailyRemainingMicro,
   fromMicro,
   microToAmount,
@@ -172,5 +173,13 @@ describe('pool accounting', () => {
     expect(dailyRemainingMicro(toMicro(800), toMicro(200), 20)).toBe(0);
     expect(dailyRemainingMicro(toMicro(1000), 0, 20)).toBe(toMicro(200));
     expect(dailyRemainingMicro(0, 0, 20)).toBe(0);
+  });
+
+  it('has no daily limit by default: a pool may pay out all it holds', () => {
+    expect(DEFAULT_CONFIG.dailyPoolSpendCapPct).toBe(100);
+    // Whatever went out earlier today, what is left is the whole balance.
+    expect(dailyRemainingMicro(toMicro(850), toMicro(150), 100)).toBe(toMicro(850));
+    expect(dailyRemainingMicro(toMicro(1), toMicro(9999), 100)).toBe(toMicro(1));
+    expect(dailyRemainingMicro(0, toMicro(500), 100)).toBe(0);
   });
 });

@@ -188,7 +188,7 @@ const RISKS: { title: string; body: string }[] = [
   },
   {
     title: 'The pool can say no',
-    body: 'It holds only what fees have brought in, less what it has paid out. It is paced so it cannot be emptied in a day, which also means it turns positions away on a bad day, and a position too large for it is not rescued at all until the pool has grown.',
+    body: 'It holds only what fees have brought in, less what it has paid out. One rescue may take only a small share of it, so a position too large for it is not rescued at all until the pool has grown. On a bad day it can run low and turn positions away.',
   },
   {
     title: 'The rules are run by the team, not by a contract',
