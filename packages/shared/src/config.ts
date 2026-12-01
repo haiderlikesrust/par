@@ -9,7 +9,7 @@ export type TierId = 'bronze' | 'silver' | 'gold';
 export interface TierDef {
   id: TierId;
   name: string;
-  /** Minimum bag as a percent of circulating supply (0.05 means 0.05%). */
+  /** Minimum bag as a percent of circulating supply (0.1 means 0.1%). */
   minSupplyPct: number;
   /**
    * How many times one position can be rescued before it is left to the
@@ -87,8 +87,8 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   // Tiers differ by how many times a position is rescued. There is no
   // weekly or monthly dollar limit: the pool is the only budget.
   tiers: [
-    { id: 'bronze', name: 'Bronze', minSupplyPct: 0.05, rescuesPerPosition: 2, weeklyCapUsd: 0 },
-    { id: 'silver', name: 'Silver', minSupplyPct: 0.25, rescuesPerPosition: 5, weeklyCapUsd: 0 },
+    { id: 'bronze', name: 'Bronze', minSupplyPct: 0.1, rescuesPerPosition: 2, weeklyCapUsd: 0 },
+    { id: 'silver', name: 'Silver', minSupplyPct: 1, rescuesPerPosition: 5, weeklyCapUsd: 0 },
     { id: 'gold', name: 'Gold', minSupplyPct: 2, rescuesPerPosition: null, weeklyCapUsd: 0 },
   ],
   bagValueCapPct: 0,

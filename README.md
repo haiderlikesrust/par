@@ -47,7 +47,7 @@ All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared
 
 | Rule | Default |
 | --- | --- |
-| Tiers | Bronze ≥ 0.05% of supply · Silver ≥ 0.25% · Gold ≥ 2% |
+| Tiers | Bronze ≥ 0.1% of supply · Silver ≥ 1% · Gold ≥ 2% |
 | Rescues per position | Bronze 2 · Silver 5 · Gold unlimited. A position that has used its rescues is left to the refund queue. Closing a position and opening a new one starts a new count |
 | Dollar limit per wallet | None, weekly or monthly. The pool is the only budget. (`weeklyCapUsd` per tier and `bagValueCapPct` can add one) |
 | Cover starts | Immediately, as soon as a wallet holds a tier. (`minHoldHours` and `rampDays` can add a waiting period and a ramp) |

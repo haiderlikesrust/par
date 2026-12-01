@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CONFIG as cfg,
+  DEFAULT_CONFIG,
   coverageFor,
   heldSince,
   needsRescue,
@@ -11,6 +11,7 @@ import {
   tierThreshold,
   type BalanceCheckpoint,
   type CrossSnapshot,
+  type ProtectionConfig,
   type RescueInput,
 } from '../src';
 
@@ -21,6 +22,18 @@ const SUPPLY = 1_000_000_000n * ONE; // 1B tokens
 const NOW = 1_800_000_000_000;
 
 const tokens = (n: number): bigint => BigInt(n) * ONE;
+
+/**
+ * The tier sizes these tests are written around: 0.05%, 0.25% and 2% of
+ * supply. They are pinned here so that retuning the shipped tiers never
+ * changes what a bag of 600,000 tokens means below. The shipped sizes have
+ * a test of their own.
+ */
+const TEST_SIZES = [0.05, 0.25, 2];
+const cfg: ProtectionConfig = {
+  ...DEFAULT_CONFIG,
+  tiers: DEFAULT_CONFIG.tiers.map((t, i) => ({ ...t, minSupplyPct: TEST_SIZES[i] ?? t.minSupplyPct })),
+};
 const [bronze, silver, gold] = cfg.tiers as [
   (typeof cfg.tiers)[0],
   (typeof cfg.tiers)[0],
@@ -32,6 +45,20 @@ describe('tier thresholds', () => {
     expect(tierThreshold(bronze, SUPPLY)).toBe(tokens(500_000)); // 0.05%
     expect(tierThreshold(silver, SUPPLY)).toBe(tokens(2_500_000)); // 0.25%
     expect(tierThreshold(gold, SUPPLY)).toBe(tokens(20_000_000)); // 2%
+  });
+
+  it('ship as 0.1%, 1% and 2% of supply', () => {
+    expect(DEFAULT_CONFIG.tiers.map((t) => [t.id, t.minSupplyPct, t.rescuesPerPosition])).toEqual([
+      ['bronze', 0.1, 2],
+      ['silver', 1, 5],
+      ['gold', 2, null],
+    ]);
+    const [b, s, g] = DEFAULT_CONFIG.tiers;
+    if (!b || !s || !g) throw new Error('three tiers expected');
+    // Of a supply of one billion: one million, ten million and twenty million tokens.
+    expect(tierThreshold(b, SUPPLY)).toBe(tokens(1_000_000));
+    expect(tierThreshold(s, SUPPLY)).toBe(tokens(10_000_000));
+    expect(tierThreshold(g, SUPPLY)).toBe(tokens(20_000_000));
   });
 });
 
