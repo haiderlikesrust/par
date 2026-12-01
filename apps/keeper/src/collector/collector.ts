@@ -1,47 +1,44 @@
-import { MIN_ORDER_NOTIONAL_USD, plain } from '@parry/shared';
 import type { Store } from '../db';
 import type { Logger } from '../log';
 import type { Clock } from '../ports';
 import { HOUR, MINUTE, errMsg, norm } from '../util';
-import { CollectorStore, type BatchRow, type OrderRow, type TxRow } from './store';
-import type {
-  Bridge,
-  CollectorSettings,
-  Core,
-  CoreResult,
-  EvmChain,
-  EvmWallet,
-  FeeSource,
-  Hex,
-  HypeMarket,
-  PoolFacts,
-  TxReceipt,
-  TxRequest,
-  Withdrawal,
+import { CollectorStore, type BatchRow, type TransferRow, type TxRow } from './store';
+import {
+  RelayRefusal,
+  WouldRevert,
+  type CollectorSettings,
+  type EvmWallet,
+  type FeeSource,
+  type Hex,
+  type PayoutLedger,
+  type PoolFacts,
+  type Relay,
+  type RelayQuote,
+  type TxReceipt,
+  type TxRequest,
 } from './types';
 
-/** Montra's RPC treats a withdrawal under 0.001 HYPE as low-value traffic. */
-export const MIN_WITHDRAW_WEI = 10n ** 15n;
-/** A withdrawal waits about a day for the rollup; looking earlier only spends requests. */
-const BRIDGE_FIRST_CHECK_MS = 20 * HOUR;
-const BRIDGE_RECHECK_MS = 30 * MINUTE;
 /** A transaction not yet in a block is sent again, unchanged, this often. */
 const REBROADCAST_MS = 3 * MINUTE;
 /** After this long without landing it is signed afresh, with current fees. */
 const RESIGN_MS = 20 * MINUTE;
 /** A nonce that moved on without our receipt showing: how long the receipt is given to appear. */
 const NONCE_GRACE_MS = 10 * MINUTE;
-/** Hyperliquid credits a transfer from HyperEVM a moment after its block. */
-const CORE_CREDIT_WAIT_MS = 20_000;
-const CORE_CREDIT_GIVE_UP_MS = 30 * MINUTE;
-/** An immediate-or-cancel order with no fill showing after this long did not fill. */
-const ORDER_SETTLE_MS = 60_000;
+/** A quote not signed within this long is dropped and asked for again: its price is no longer current. */
+const QUOTE_MAX_AGE_MS = 90_000;
+/** Relay fills in seconds. A deposit it has not picked up after this long needs a person. */
+const RELAY_PICKUP_MS = 30 * MINUTE;
+/** How long the payout wallet's ledger is given to show a transfer Relay reports as delivered. */
+const LEDGER_SHOW_MS = 30 * MINUTE;
+/** Gas set aside for one transfer, out of the batch itself. Relay's deposit runs a swap, so it is not small. */
+export const RELAY_GAS_RESERVE = 900_000n;
+/** What is left of a batch under this is not worth a transfer: Relay would refund it for its own fees. */
+export const MIN_TRANSFER_USD = 5;
+/** Transfers of one batch that reverted on chain before it is set aside for a person. */
+const MAX_REVERTS = 3;
 const PREFLIGHT_EVERY_MS = 10 * MINUTE;
 const REPORT_EVERY_MS = HOUR;
 const WARN_EVERY_MS = 10 * MINUTE;
-/** Definite refusals from Hyperliquid before a batch is set aside for a person to look at. */
-const MAX_REFUSALS = 3;
-const CENT_MICRO = 10_000;
 
 /** Something a retry will not fix. The batch is set aside until a person clears it. */
 class Stuck extends Error {}
@@ -54,11 +51,15 @@ export interface CollectorDeps {
   settings: CollectorSettings;
   /** False in a rehearsal: everything is read and reported, nothing is signed. */
   live: boolean;
+  /** The dev wallet, sending through the RPC that carries Montra's own transactions (the claim). */
   elysium: EvmWallet;
-  hyperevm: EvmWallet;
+  /** The same wallet, sending through an RPC that carries any Elysium transaction (the deposit to Relay). */
+  relayWallet: EvmWallet;
   fees: FeeSource;
-  bridge: Bridge;
-  core: Core;
+  relay: Relay;
+  payout: PayoutLedger;
+  /** HYPE's price on Hyperliquid, or null while it is not known. What Relay offers is held against it. */
+  referencePx(): number | null;
   poolFacts(): PoolFacts | null;
 }
 
@@ -67,35 +68,25 @@ type TxOutcome = { state: 'wait' } | { state: 'mined'; receipt: TxReceipt } | { 
 /** Wei to HYPE as a number, exact to 8 decimals. */
 export const hype = (wei: bigint): number => Number(wei / 10n ** 10n) / 1e8;
 
-const floorTo = (n: number, decimals: number): number => {
-  const f = 10 ** decimals;
-  return Math.floor(n * f + 1e-9) / f;
-};
+/** Dollars of HYPE as wei, at a price. */
+export const usdToWei = (usd: number, px: number): bigint => BigInt(Math.floor((usd / px) * 1e8)) * 10n ** 10n;
 
 /**
- * A sell's limit price under Hyperliquid's spot rules: five significant
- * figures and at most `8 - szDecimals` decimals. Rounded UP, so rounding can
- * only make the order stricter than the slippage cap, never looser.
+ * The slippage Relay is told to allow, in basis points: half of what the
+ * collector itself allows, so that Relay's own fee and its tolerance together
+ * still fit under the collector's limit.
  */
-export function sellLimit(px: number, szDecimals: number): string {
-  if (!(px > 0)) throw new Error(`price must be positive: ${px}`);
-  const maxDecimals = Math.max(0, 8 - szDecimals);
-  // Digits before the point; zero or less for a price under 1, which then keeps more decimals.
-  const intDigits = Math.floor(Math.log10(px)) + 1;
-  const decimals = Math.max(0, Math.min(maxDecimals, 5 - intDigits));
-  const f = 10 ** decimals;
-  return plain(Math.ceil(px * f - 1e-9) / f, decimals);
-}
+export const relaySlippageBps = (maxSlippagePct: number): number => Math.max(10, Math.round(maxSlippagePct * 50));
 
-/** A 16-byte order id that says which batch and which order of it this is. */
-export const cloidFor = (batchId: number, seq: number): Hex =>
-  `0xc011ec70${batchId.toString(16).padStart(12, '0')}${seq.toString(16).padStart(12, '0')}`;
+/** The least USDC, in micro, a transfer of `amountWei` may deliver at `px` under the collector's limit. */
+export const floorMicro = (amountWei: bigint, px: number, maxSlippagePct: number): number =>
+  Math.floor(hype(amountWei) * px * (1 - maxSlippagePct / 100) * 1e6);
 
 /**
  * Walks each batch of fees from the pool to the payout wallet, one step at a
- * time. Every step first re-reads what really happened (a receipt, a fill, a
- * ledger entry) and only then acts, so stopping and starting at any point
- * repeats nothing.
+ * time. Every step first re-reads what really happened (a receipt, Relay's
+ * status, the payout wallet's ledger) and only then acts, so stopping and
+ * starting at any point repeats nothing.
  */
 export class Collector {
   private readonly d: CollectorDeps;
@@ -103,9 +94,7 @@ export class Collector {
   private blocked: string | null = 'not checked yet';
   private lastPreflight = Number.NEGATIVE_INFINITY;
   private lastReport = Number.NEGATIVE_INFINITY;
-  private readonly lastBridgeCheck = new Map<number, number>();
   private readonly lastWarn = new Map<string, number>();
-  private readonly refusals = new Map<string, number>();
   private running = false;
 
   constructor(deps: CollectorDeps) {
@@ -120,6 +109,10 @@ export class Collector {
 
   batches(status: 'active' | 'stuck' | 'done' | 'empty'): BatchRow[] {
     return this.store.withStatus(status);
+  }
+
+  transfers(batchId: number): TransferRow[] {
+    return this.store.transfers(batchId);
   }
 
   /** Puts a batch a person has looked at back to work. */
@@ -166,18 +159,16 @@ export class Collector {
       reason = facts.quoteNative === false ? 'the pool is not paired with HYPE' : 'what the pool is paired with is not known yet';
     } else {
       try {
-        const mode = await this.d.core.accountMode();
-        if (mode !== 'standard') {
-          reason = `the dev wallet's Hyperliquid account is in ${mode} mode; it must be a plain standard account`;
-        }
+        reason = await this.d.fees.problem();
       } catch (e) {
-        reason = `the dev wallet's Hyperliquid account could not be read: ${errMsg(e).slice(0, 120)}`;
+        reason = `the pool could not be checked: ${errMsg(e).slice(0, 120)}`;
       }
       if (reason === null) {
+        // One HYPE, priced and not ordered: this is where a wrong key or a closed route shows.
         try {
-          reason = await this.d.fees.problem();
+          await this.d.relay.price(10n ** 18n);
         } catch (e) {
-          reason = `the pool could not be checked: ${errMsg(e).slice(0, 120)}`;
+          reason = `Relay will not quote the route to the payout wallet: ${errMsg(e).slice(0, 160)}`;
         }
       }
     }
@@ -201,18 +192,21 @@ export class Collector {
       }
     };
     const claimable = await read(() => this.d.fees.claimableWei());
-    const px = await read(() => this.d.core.referencePx());
-    const elysiumGas = await read(() => this.d.elysium.balanceWei());
-    const hyperevmGas = await read(() => this.d.hyperevm.balanceWei());
+    const px = this.d.referencePx();
+    const gas = await read(() => this.d.elysium.balanceWei());
     const enough = claimable !== null && claimable >= settings.minClaimWei;
+    // What Relay would pay for it right now, against the same HYPE at Hyperliquid's price.
+    const offer = claimable !== null && claimable > 0n ? await read(() => this.d.relay.price(claimable)) : null;
+    const worth = claimable !== null && px ? hype(claimable) * px : null;
     log.info('collector rehearsal: nothing is signed or sent', {
       claimableHype: claimable === null ? 'unreadable' : hype(claimable),
-      worthUsd: claimable !== null && px ? Number((hype(claimable) * px).toFixed(2)) : 'unknown',
+      worthUsd: worth === null ? 'unknown' : Number(worth.toFixed(2)),
+      relayWouldDeliverUsd: offer ? Number((offer.expectedMicro / 1e6).toFixed(2)) : 'no quote',
+      relayCostPct: offer && worth ? Number(((1 - offer.expectedMicro / 1e6 / worth) * 100).toFixed(2)) : 'unknown',
       minimumHype: hype(settings.minClaimWei),
       wouldClaimNow: enough && this.blocked === null,
       blockedBy: this.blocked ?? 'nothing',
-      elysiumHypeForGas: elysiumGas === null ? 'unreadable' : hype(elysiumGas),
-      hyperevmHypeForGas: hyperevmGas === null ? 'unreadable' : hype(hyperevmGas),
+      elysiumHypeForGas: gas === null ? 'unreadable' : hype(gas),
     });
   }
 
@@ -242,8 +236,8 @@ export class Collector {
     if (this.blocked) return;
     // A batch a person has not yet looked at stops new ones: problems should not pile up.
     if (this.store.withStatus('stuck').length > 0) return;
-    // Elysium takes one transaction at a time from an account.
-    if (this.store.withStatus('active').some((b) => b.stage === 'claim' || b.stage === 'withdraw')) return;
+    // Elysium takes one transaction at a time from an account, so one batch at a time.
+    if (this.store.withStatus('active').length > 0) return;
     const now = clock.now();
     const last = this.store.last();
     if (last && now - last.ts_created < settings.everyMs) return;
@@ -258,20 +252,8 @@ export class Collector {
       switch (batch.stage) {
         case 'claim':
           return await this.claim(batch);
-        case 'withdraw':
-          return await this.withdraw(batch);
-        case 'bridge':
-          return await this.bridge(batch);
-        case 'release':
-          return await this.release(batch);
-        case 'to_core':
-          return await this.toCore(batch);
-        case 'sell':
-          return await this.sell(batch);
-        case 'to_perp':
-          return await this.toPerp(batch);
-        case 'send':
-          return await this.send(batch);
+        case 'relay':
+          return await this.relayStage(batch);
         case 'done':
           return;
       }
@@ -295,18 +277,26 @@ export class Collector {
    * stored before they are sent, so after a crash the same transaction is
    * found again by its hash instead of a second one being made.
    */
-  private async runTx(batch: BatchRow, step: string, chain: EvmChain, build: () => Promise<TxRequest>): Promise<TxOutcome> {
-    const wallet = chain === 'elysium' ? this.d.elysium : this.d.hyperevm;
+  private async runTx(batch: BatchRow, step: string, wallet: EvmWallet, build: () => Promise<TxRequest>): Promise<TxOutcome> {
     const now = this.d.clock.now();
     const rows = this.store.txs(batch.id, step);
 
+    // A transaction of this step that already reached a block decides the
+    // step. It is read again, never repeated: if the process stopped between
+    // recording the receipt and acting on it, this is where it picks up.
+    const settled = rows.find((r) => r.status === 'mined' || r.status === 'reverted');
+    if (settled) {
+      const receipt = await wallet.receipt(settled.hash as Hex);
+      if (!receipt) return { state: 'wait' };
+      return { state: receipt.ok ? 'mined' : 'reverted', receipt };
+    }
+
     // Any transaction ever signed for this step may be the one that landed.
     for (const row of [...rows].reverse()) {
-      if (row.status === 'mined' || row.status === 'reverted') continue;
       const receipt = await wallet.receipt(row.hash as Hex);
       if (receipt) {
         this.store.markTx(row.id, now, receipt.ok ? 'mined' : 'reverted', receipt.gasCostWei);
-        this.d.log.info('collector transaction mined', { batch: batch.id, step, chain, hash: row.hash, ok: receipt.ok });
+        this.d.log.info('collector transaction mined', { batch: batch.id, step, hash: row.hash, ok: receipt.ok });
         return { state: receipt.ok ? 'mined' : 'reverted', receipt };
       }
     }
@@ -329,7 +319,7 @@ export class Collector {
     }
 
     const prepared = await wallet.prepare(await build());
-    const id = this.store.addTx(batch.id, step, chain, prepared, now);
+    const id = this.store.addTx(batch.id, step, prepared, now);
     const row = this.store.txs(batch.id, step).find((r) => r.id === id);
     if (row) await this.broadcast(wallet, row, batch.id, step);
     return { state: 'wait' };
@@ -338,10 +328,13 @@ export class Collector {
   private async broadcast(wallet: EvmWallet, row: TxRow, batchId: number, step: string): Promise<void> {
     try {
       await wallet.broadcast(row.raw as Hex);
-      this.d.log.info('collector transaction sent', { batch: batchId, step, chain: row.chain, hash: row.hash, nonce: row.nonce });
+      this.d.log.info('collector transaction sent', { batch: batchId, step, hash: row.hash, nonce: row.nonce });
     } catch (e) {
-      // "Already known" is the usual answer to a repeat. The receipt, not this, decides what happened.
-      this.d.log.debug('collector broadcast answer', { batch: batchId, step, error: (errMsg(e).split('\n')[0] ?? '').slice(0, 200) });
+      const answer = (errMsg(e).split('\n')[0] ?? '').slice(0, 200);
+      // "Already known" is the usual answer to a repeat. Anything else is worth seeing, since an
+      // RPC that will not carry the transaction looks exactly like one that is slow.
+      if (/already known|known transaction|nonce too low/i.test(answer)) this.d.log.debug('collector broadcast answer', { batch: batchId, step, answer });
+      else this.warn(`${batchId}:${step}:broadcast`, 'the RPC did not take a collector transaction; it will be sent again', { batch: batchId, step, answer });
     }
     this.store.markBroadcast(row.id, this.d.clock.now());
   }
@@ -349,7 +342,7 @@ export class Collector {
   /* --------------------------------- stages ------------------------------- */
 
   private async claim(b: BatchRow): Promise<void> {
-    const out = await this.runTx(b, 'claim', 'elysium', async () => this.d.fees.claimRequest());
+    const out = await this.runTx(b, 'claim', this.d.elysium, async () => this.d.fees.claimRequest());
     if (out.state === 'wait') return;
     if (out.state === 'reverted') throw new Stuck('the claim transaction reverted');
     const claimed = this.d.fees.claimedWei(out.receipt);
@@ -359,264 +352,156 @@ export class Collector {
       this.store.finish(b.id, now, 'empty', { claimed_wei: '0' });
       return;
     }
-    this.store.setStage(b.id, now, 'withdraw', { claimed_wei: claimed.toString() });
+    this.store.setStage(b.id, now, 'relay', { claimed_wei: claimed.toString() });
     this.d.log.info('fees claimed', { batch: b.id, hype: hype(claimed) });
   }
 
-  private async withdraw(b: BatchRow): Promise<void> {
-    const { fees, elysium, settings } = this.d;
-    let value = b.withdraw_wei ? BigInt(b.withdraw_wei) : null;
-    if (value === null) {
-      // What the claim paid, less the gas the claim cost and the most the withdrawal can cost.
-      // The wallet's own HYPE is left as it was.
-      const claimed = BigInt(b.claimed_wei ?? '0');
-      const cost = await elysium.maxCostWei(fees.withdrawRequest(MIN_WITHDRAW_WEI));
-      value = claimed - this.store.gasSpent(b.id, 'elysium') - cost;
-      if (value < MIN_WITHDRAW_WEI) throw new Stuck(`the claim of ${hype(claimed)} HYPE does not cover gas and the bridge minimum`);
-      this.store.patch(b.id, this.d.clock.now(), { withdraw_wei: value.toString() });
-    }
-    const amount = value;
-    const out = await this.runTx(b, 'withdraw', 'elysium', async () => fees.withdrawRequest(amount));
-    if (out.state === 'wait') return;
-    if (out.state === 'reverted') throw new Stuck('the withdrawal transaction reverted');
-    const w = fees.withdrawalIn(out.receipt);
-    if (!w) throw new Stuck('the withdrawal was mined but its event was not found');
-    if (norm(w.destination) !== norm(settings.devAddress) || BigInt(w.valueWei) !== amount || w.data !== '0x') {
-      throw new Stuck('the withdrawal on chain is not the one that was signed');
-    }
-    this.store.setStage(b.id, this.d.clock.now(), 'bridge', { withdrawal: JSON.stringify(w) });
-    this.d.log.info('withdrawal started: about a day to clear', { batch: b.id, hype: hype(amount), position: w.position });
-  }
+  /**
+   * Sends what the claim paid through Relay, one capped transfer at a time,
+   * until less than a transfer's worth is left.
+   */
+  private async relayStage(b: BatchRow): Promise<void> {
+    const { settings, clock, log } = this.d;
+    const transfers = this.store.transfers(b.id);
 
-  private withdrawalOf(b: BatchRow): Withdrawal {
-    if (!b.withdrawal) throw new Stuck('the withdrawal record is missing');
-    return JSON.parse(b.withdrawal) as Withdrawal;
-  }
-
-  private async bridge(b: BatchRow): Promise<void> {
-    const now = this.d.clock.now();
-    if (now - b.ts_stage < BRIDGE_FIRST_CHECK_MS) return;
-    if (now - (this.lastBridgeCheck.get(b.id) ?? Number.NEGATIVE_INFINITY) < BRIDGE_RECHECK_MS) return;
-    this.lastBridgeCheck.set(b.id, now);
-    const w = this.withdrawalOf(b);
-    // Anyone may send the claim, and it pays only the destination.
-    if (await this.d.bridge.isSpent(w.position)) {
-      this.store.setStage(b.id, now, 'to_core');
+    const open = transfers.find((t) => t.status === 'quoted' || t.status === 'sent');
+    if (open) {
+      if (open.status === 'quoted') await this.fund(b, open);
+      else await this.follow(b, open);
       return;
     }
-    if ((await this.d.bridge.releaseRequest(w)) === null) return;
-    this.store.setStage(b.id, now, 'release');
-    this.d.log.info('withdrawal cleared the rollup', { batch: b.id, position: w.position });
-  }
 
-  private async release(b: BatchRow): Promise<void> {
-    const { bridge } = this.d;
-    const w = this.withdrawalOf(b);
-    const inFlight = this.store.txs(b.id, 'release').some((r) => r.status === 'signed' || r.status === 'sent');
-    if (!inFlight && (await bridge.isSpent(w.position))) {
-      this.store.setStage(b.id, this.d.clock.now(), 'to_core');
-      return;
-    }
-    const out = await this.runTx(b, 'release', 'hyperevm', async () => {
-      const req = await bridge.releaseRequest(w);
-      if (!req) throw new Error('no confirmed checkpoint covers the withdrawal right now');
-      return req;
-    });
-    if (out.state === 'wait') return;
-    // Losing a race to someone else's claim reverts ours, and the HYPE still arrived.
-    if (out.state === 'reverted' && !(await bridge.isSpent(w.position))) throw new Stuck('the claim on the outbox reverted');
-    this.store.setStage(b.id, this.d.clock.now(), 'to_core');
-    this.d.log.info('HYPE released on HyperEVM', { batch: b.id, hype: hype(BigInt(w.valueWei)) });
-  }
-
-  private async toCore(b: BatchRow): Promise<void> {
-    const { bridge, hyperevm, core } = this.d;
-    let value = b.core_wei ? BigInt(b.core_wei) : null;
-    if (value === null) {
-      const market = await core.market();
-      // Hyperliquid keeps fewer decimals than the EVM, and burns what is finer.
-      const unit = 10n ** BigInt(18 - market.weiDecimals);
-      const arrived = BigInt(this.withdrawalOf(b).valueWei);
-      const cost = await hyperevm.maxCostWei(bridge.toCoreRequest(unit));
-      value = ((arrived - this.store.gasSpent(b.id, 'hyperevm') - cost) / unit) * unit;
-      if (value <= 0n) throw new Stuck('nothing is left of the batch after gas on HyperEVM');
-      if ((await hyperevm.balanceWei()) < value + cost) throw new Error('the bridged HYPE is not in the wallet on HyperEVM yet');
-      this.store.patch(b.id, this.d.clock.now(), { core_wei: value.toString() });
-    }
-    const amount = value;
-    const out = await this.runTx(b, 'to_core', 'hyperevm', async () => bridge.toCoreRequest(amount));
-    if (out.state === 'wait') return;
-    if (out.state === 'reverted') throw new Stuck('the transfer to Hyperliquid reverted');
-    const now = this.d.clock.now();
-    this.store.setStage(b.id, now, 'sell', { ts_core: now });
-    this.d.log.info('HYPE moved to Hyperliquid', { batch: b.id, hype: hype(amount) });
-  }
-
-  /** Brings an order still marked as being placed to its real outcome. Returns true once it is settled. */
-  private async settleOrder(b: BatchRow, order: OrderRow, market: HypeMarket, retry: boolean): Promise<boolean> {
-    const { core, clock, log } = this.d;
     const now = clock.now();
-    const fills = (await core.fills((b.ts_core ?? b.ts_stage) - MINUTE)).filter((f) => f.cloid !== null && f.cloid.toLowerCase() === order.cloid);
-    if (fills.length > 0) {
-      const sz = fills.reduce((s, f) => s + f.sz, 0);
-      const net = fills.reduce((s, f) => s + f.sz * f.px - f.feeUsdc, 0);
-      const micro = Math.max(0, Math.floor(net * 1e6));
-      this.store.settleOrder(order.id, now, 'filled', plain(sz, market.szDecimals), micro, null);
-      log.info('HYPE sold', { batch: b.id, hype: sz, usdc: micro / 1e6, avgPx: Number((net / sz).toFixed(4)) });
-      return true;
-    }
-    if (now - order.ts_created >= ORDER_SETTLE_MS) {
-      this.store.settleOrder(order.id, now, 'empty', '0', 0, order.note ?? 'no fill');
-      return true;
-    }
-    if (retry) {
-      // The same order under the same nonce: the exchange takes a nonce once, so this cannot sell twice.
-      const res = await core.sell({ cloid: order.cloid as Hex, sz: order.sz, limitPx: order.limit_px, nonce: order.nonce });
-      if (!res.ok && res.definite) this.store.settleOrder(order.id, now, 'placing', '0', 0, res.error);
-    }
-    return false;
-  }
+    const px = this.d.referencePx();
+    if (px === null || !(px > 0)) return;
 
-  private async sell(b: BatchRow): Promise<void> {
-    const { core, settings, clock, log } = this.d;
-    const now = clock.now();
-    const since = b.ts_core ?? b.ts_stage;
-    if (now - since < CORE_CREDIT_WAIT_MS) return;
+    // What the claim paid, less the gas this batch has used and what it has already
+    // sent. The wallet's own HYPE is left as it was.
+    const gone = transfers.filter((t) => t.status === 'filled' || t.status === 'refunded').reduce((s, t) => s + BigInt(t.amount_wei), 0n);
+    const reserve = RELAY_GAS_RESERVE * (await this.d.relayWallet.maxFeePerGasWei());
+    const left = BigInt(b.claimed_wei ?? '0') - this.store.gasSpent(b.id) - gone - reserve;
 
-    const market = await core.market();
-    const target = floorTo(hype(BigInt(b.core_wei ?? '0')), market.szDecimals);
-
-    const placing = this.store.orders(b.id).find((o) => o.status === 'placing');
-    if (placing && !(await this.settleOrder(b, placing, market, true))) return;
-
-    const orders = this.store.orders(b.id);
-    const sold = orders.reduce((s, o) => s + Number(o.filled_sz), 0);
-    const proceeds = orders.reduce((s, o) => s + o.usdc_micro, 0);
-    const remaining = floorTo(target - sold, market.szDecimals);
-
-    const book = await core.book();
-    if (!book || !(book.bid > 0)) return;
-
-    if (remaining * book.bid < MIN_ORDER_NOTIONAL_USD) {
-      // What is left is under the exchange's smallest order: the sale is over.
-      const forward = Math.floor(proceeds / CENT_MICRO) * CENT_MICRO;
-      if (forward <= 0) {
-        this.store.finish(b.id, now, 'done', { usdc_micro: 0, sent_micro: 0 });
-        log.warn('collection finished with nothing to forward: the batch was under the smallest order', { batch: b.id, hype: target });
-        return;
-      }
-      this.store.setStage(b.id, now, 'to_perp', { usdc_micro: forward });
-      log.info('sale complete', { batch: b.id, hypeSold: sold, usdc: forward / 1e6 });
+    if (left < usdToWei(MIN_TRANSFER_USD, px)) {
+      const delivered = transfers.reduce((s, t) => s + t.out_micro, 0);
+      this.store.finish(b.id, now, 'done', { usdc_micro: delivered });
+      if (delivered > 0) log.info('collection complete: USDC is in the payout wallet', { batch: b.id, usdc: delivered / 1e6, payout: settings.payoutAddress });
+      else log.warn('collection finished with nothing sent: the claim was too small to be worth a transfer', { batch: b.id, hype: hype(BigInt(b.claimed_wei ?? '0')) });
       return;
     }
 
-    // Two guards on price: the spot book against the deeper perp market, and the order against the book.
-    const slip = settings.maxSlippagePct / 100;
-    const ref = await core.referencePx();
-    if (ref === null || !(ref > 0)) return;
-    if (book.bid < ref * (1 - slip)) {
-      this.warn(`${b.id}:thin`, 'collector is waiting: the spot bid is too far under the perp price', {
+    const reverted = transfers.filter((t) => t.status === 'void' && (t.note ?? '').startsWith('reverted on chain')).length;
+    if (reverted >= MAX_REVERTS) throw new Stuck(`the deposit to Relay reverted ${reverted} times`);
+
+    const cap = usdToWei(settings.maxOrderUsd, px);
+    const amount = left < cap ? left : cap;
+
+    let quote: RelayQuote;
+    try {
+      quote = await this.d.relay.quote(amount, relaySlippageBps(settings.maxSlippagePct));
+    } catch (e) {
+      if (!(e instanceof RelayRefusal)) throw e;
+      this.warn(`${b.id}:refused`, 'collector is waiting: Relay did not give an order it will sign', { batch: b.id, reason: e.message.slice(0, 240) });
+      return;
+    }
+
+    // The order must promise at least Hyperliquid's own price for the HYPE, less the allowed slippage.
+    const floor = floorMicro(amount, px, settings.maxSlippagePct);
+    if (quote.minimumMicro < floor) {
+      this.warn(`${b.id}:thin`, 'collector is waiting: Relay offers too little for the HYPE', {
         batch: b.id,
-        bid: book.bid,
-        perp: ref,
+        hype: hype(amount),
+        hyperliquidPx: px,
+        relayMinimumUsd: quote.minimumMicro / 1e6,
+        needUsd: floor / 1e6,
         allowedPct: settings.maxSlippagePct,
       });
       return;
     }
 
-    let chunk = floorTo(Math.min(remaining, settings.maxOrderUsd / book.bid), market.szDecimals);
-    if (chunk * book.bid < MIN_ORDER_NOTIONAL_USD) chunk = remaining;
+    // Written first: if the process dies after signing, the order is found again here.
+    const seq = (transfers.at(-1)?.seq ?? 0) + 1;
+    this.store.addTransfer(b.id, seq, amount, quote, now);
+    log.info('transfer through Relay quoted', { batch: b.id, n: seq, hype: hype(amount), expectUsd: quote.expectedMicro / 1e6, atLeastUsd: quote.minimumMicro / 1e6 });
+    const row = this.store.transfers(b.id).find((t) => t.seq === seq);
+    if (row) await this.fund(b, row);
+  }
 
-    if ((await core.spotHype()) + 1e-9 < chunk) {
-      if (now - since > CORE_CREDIT_GIVE_UP_MS) throw new Stuck('the wallet holds less HYPE on Hyperliquid than this batch moved there');
+  /** Signs and sends the deposit Relay asked for, exactly as it was quoted and checked. */
+  private async fund(b: BatchRow, t: TransferRow): Promise<void> {
+    const { clock, log } = this.d;
+    const now = clock.now();
+    const step = `relay:${t.seq}`;
+    const signedBefore = this.store.txs(b.id, step).length > 0;
+    if (!signedBefore && now - t.ts_created > QUOTE_MAX_AGE_MS) {
+      // Never signed, and its price is old: nothing happened. A fresh quote follows.
+      this.store.closeTransfer(t.id, now, 'void', 'the quote was not signed in time');
       return;
     }
 
-    const failed = orders.filter((o) => o.status === 'empty' && o.note && o.note !== 'no fill').length;
-    if (failed >= MAX_REFUSALS && sold === 0) {
-      throw new Stuck(`Hyperliquid refused the sell order ${failed} times: ${orders.at(-1)?.note ?? ''}`);
+    let out: TxOutcome;
+    try {
+      out = await this.runTx(b, step, this.d.relayWallet, async () => ({ to: t.tx_to, data: t.tx_data as Hex, valueWei: BigInt(t.amount_wei) }));
+    } catch (e) {
+      if (!(e instanceof WouldRevert)) throw e;
+      // The wallet runs a transaction before it signs it. It would have reverted, usually
+      // because the price moved past the order's own limit.
+      if (signedBefore) throw new Stuck(`an earlier deposit for this transfer was signed and never landed, and it can no longer be re-made: ${e.message.slice(0, 160)}`);
+      this.store.closeTransfer(t.id, now, 'void', `not signed: it would have reverted (${e.message.slice(0, 160)})`);
+      return;
     }
-
-    const order = {
-      cloid: cloidFor(b.id, orders.length + 1),
-      nonce: this.store.nextNonce(now),
-      sz: plain(chunk, market.szDecimals),
-      limitPx: sellLimit(book.bid * (1 - slip), market.szDecimals),
-    };
-    // Written first: if the process dies after sending, the order is found again by its id.
-    const id = this.store.addOrder(b.id, order, now);
-    const res = await core.sell(order);
-    if (!res.ok && res.definite) {
-      // "Could not match" is the market moving, not a refusal: it is simply tried again at the new price.
-      const note = /could not immediately match|no resting/i.test(res.error) ? 'no fill' : res.error;
-      this.store.settleOrder(id, clock.now(), 'empty', '0', 0, note);
+    if (out.state === 'wait') return;
+    if (out.state === 'reverted') {
+      this.store.closeTransfer(t.id, clock.now(), 'void', 'reverted on chain: the HYPE is still in the dev wallet');
+      log.warn('the deposit to Relay reverted; a new quote will be asked for', { batch: b.id, n: t.seq });
+      return;
     }
+    this.store.markSent(t.id, clock.now());
+    log.info('HYPE handed to Relay', { batch: b.id, n: t.seq, hype: hype(BigInt(t.amount_wei)), request: t.request_id });
   }
 
-  /** One signed Hyperliquid action, sent until the ledger shows it or the exchange keeps refusing it. */
-  private async coreStep(b: BatchRow, key: string, seen: () => Promise<boolean>, act: () => Promise<CoreResult>): Promise<boolean> {
-    if (await seen()) {
-      this.refusals.delete(key);
-      return true;
-    }
-    const res = await act();
-    if (res.ok) {
-      this.refusals.delete(key);
-      return true;
-    }
-    if (!res.definite) return false;
-    const n = (this.refusals.get(key) ?? 0) + 1;
-    this.refusals.set(key, n);
-    if (n >= MAX_REFUSALS) throw new Stuck(`Hyperliquid refused: ${res.error.slice(0, 200)}`);
-    this.warn(key, 'Hyperliquid refused a collector action; trying again', { batch: b.id, stage: b.stage, error: res.error.slice(0, 200) });
-    return false;
-  }
+  /** Follows a funded order until the payout wallet's own ledger shows the USDC. */
+  private async follow(b: BatchRow, t: TransferRow): Promise<void> {
+    const { clock, log, relay, payout, settings } = this.d;
+    const now = clock.now();
+    const sentAt = t.ts_sent ?? t.ts_created;
+    const st = await relay.status(t.request_id);
 
-  private async toPerp(b: BatchRow): Promise<void> {
-    const { core, clock, log } = this.d;
-    const micro = b.usdc_micro ?? 0;
-    if (micro <= 0) throw new Stuck('there are no proceeds to move');
-    let nonce = b.perp_nonce;
-    if (nonce === null) {
-      nonce = this.store.nextNonce(clock.now());
-      this.store.patch(b.id, clock.now(), { perp_nonce: nonce });
+    if (st.state === 'delivered') {
+      // Relay's word is not enough: the money counts once the payout wallet's ledger shows it.
+      // Looked for from when the order was made: an arrival cannot be older than its own quote,
+      // and the deposit may have landed well before this pass first saw its receipt.
+      const arrivals = await payout.inbound(t.ts_created - MINUTE);
+      const taken = this.store.outHashes();
+      const named = new Set(st.hashes.map((h) => h.toLowerCase()));
+      // The arrival Relay names. Failing that (the two may not name a transfer the same way),
+      // the one arrival of the right size that no other transfer has been matched to.
+      const hit =
+        arrivals.find((a) => named.has(a.hash) && !taken.has(a.hash)) ??
+        arrivals.find((a) => !taken.has(a.hash) && a.micro >= t.minimum_micro && a.micro <= Math.ceil(t.expected_micro * 1.05));
+      if (!hit) {
+        if (now - sentAt > LEDGER_SHOW_MS) throw new Stuck(`Relay reports ${t.request_id} delivered, but the payout wallet's ledger does not show it`);
+        return;
+      }
+      this.store.markFilled(t.id, now, hit.micro, hit.hash);
+      if (hit.micro < t.minimum_micro) {
+        log.warn('Relay delivered less than its order promised', { batch: b.id, n: t.seq, usdc: hit.micro / 1e6, promisedUsd: t.minimum_micro / 1e6 });
+      }
+      log.info('USDC arrived in the payout wallet', {
+        batch: b.id,
+        n: t.seq,
+        usdc: hit.micro / 1e6,
+        payout: settings.payoutAddress,
+        matchedBy: named.has(hit.hash) ? 'hash' : 'amount',
+      });
+      return;
     }
-    const fixed = nonce;
-    const done = await this.coreStep(
-      b,
-      `${b.id}:to_perp`,
-      () => core.hasToPerp(micro, b.ts_stage - MINUTE),
-      async () => {
-        if ((await core.spotUsdc()) + 1e-9 < micro / 1e6) return { ok: false, error: 'the sale proceeds are not in the spot balance yet', definite: false };
-        return core.toPerp(micro, fixed);
-      },
-    );
-    if (!done) return;
-    this.store.setStage(b.id, clock.now(), 'send');
-    log.info('proceeds moved to the perp balance', { batch: b.id, usdc: micro / 1e6 });
-  }
-
-  private async send(b: BatchRow): Promise<void> {
-    const { core, clock, log, settings } = this.d;
-    const micro = b.usdc_micro ?? 0;
-    if (micro <= 0) throw new Stuck('there are no proceeds to send');
-    let nonce = b.send_nonce;
-    if (nonce === null) {
-      nonce = this.store.nextNonce(clock.now());
-      this.store.patch(b.id, clock.now(), { send_nonce: nonce });
+    if (st.state === 'refunded') {
+      this.store.closeTransfer(t.id, now, 'refunded', st.reason ?? 'Relay refunded the deposit');
+      throw new Stuck(`Relay could not deliver ${t.request_id} and sent the deposit back to the dev wallet on Elysium. It may have come back as USDC, not HYPE, and needs moving by hand`);
     }
-    const fixed = nonce;
-    const done = await this.coreStep(
-      b,
-      `${b.id}:send`,
-      () => core.hasSend(settings.payoutAddress, micro, b.ts_stage - MINUTE),
-      async () => {
-        if ((await core.perpWithdrawable()) + 1e-9 < micro / 1e6) return { ok: false, error: 'the proceeds are not in the perp balance yet', definite: false };
-        return core.sendUsd(settings.payoutAddress, micro, fixed);
-      },
-    );
-    if (!done) return;
-    this.store.finish(b.id, clock.now(), 'done', { sent_micro: micro });
-    log.info('collection complete: USDC sent to the payout wallet', { batch: b.id, usdc: micro / 1e6, payout: settings.payoutAddress });
+    if (st.state === 'failed') throw new Stuck(`Relay failed ${t.request_id} and will not refund it by itself: ${st.reason.slice(0, 200)}`);
+    if (st.state === 'waiting' && now - sentAt > RELAY_PICKUP_MS) {
+      throw new Stuck(`the deposit for ${t.request_id} is in a block but Relay has not picked it up`);
+    }
   }
 }

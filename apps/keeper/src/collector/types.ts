@@ -1,8 +1,13 @@
 /**
  * The fee collector moves the pool's creator fees to the payout wallet:
  *
- *   claim on Elysium -> withdraw to HyperEVM (about a day) -> claim on the
- *   outbox -> move to Hyperliquid -> sell HYPE for USDC -> send to payout
+ *   claim HYPE on Elysium -> hand it to Relay on Elysium -> Relay delivers
+ *   USDC to the payout wallet on Hyperliquid, usually within seconds
+ *
+ * Relay is a third party. It is asked for one transaction to sign, and what
+ * it answers is checked before anything is signed: where the transaction
+ * goes, how much it carries, who is paid and the least they must receive.
+ * Each transfer is capped, so a wrong answer can cost one transfer at most.
  *
  * Everything here is a port, so the engine that decides what to do next can
  * be tested without a chain, and so the only code that can sign is small.
@@ -10,9 +15,8 @@
 
 export type Hex = `0x${string}`;
 
-export type Stage = 'claim' | 'withdraw' | 'bridge' | 'release' | 'to_core' | 'sell' | 'to_perp' | 'send' | 'done';
+export type Stage = 'claim' | 'relay' | 'done';
 export type BatchStatus = 'active' | 'stuck' | 'done' | 'empty';
-export type EvmChain = 'elysium' | 'hyperevm';
 
 /* ----------------------------------- EVM ---------------------------------- */
 
@@ -40,16 +44,20 @@ export interface TxReceipt {
   logs: TxLog[];
 }
 
+/** Running the transaction against current state showed it would revert. Nothing was signed. */
+export class WouldRevert extends Error {}
+
 /**
- * One chain as seen by the dev wallet. Reads need no key. `prepare` signs
- * and so needs one; without it (a rehearsal) it throws.
+ * The dev wallet on Elysium. Reads need no key. `prepare` signs and so needs
+ * one; without it (a rehearsal) it throws. It throws `WouldRevert` when the
+ * transaction would fail on chain.
  */
 export interface EvmWallet {
   balanceWei(): Promise<bigint>;
   /** The nonce the chain expects next from the wallet. */
   nextNonce(): Promise<number>;
-  /** The most sending this could cost in gas. */
-  maxCostWei(req: TxRequest): Promise<bigint>;
+  /** The most one unit of gas can cost a transaction signed now. */
+  maxFeePerGasWei(): Promise<bigint>;
   /** Runs the transaction against current state (so a revert is caught here), then signs it. Sends nothing. */
   prepare(req: TxRequest): Promise<PreparedTx>;
   broadcast(raw: Hex): Promise<void>;
@@ -58,18 +66,6 @@ export interface EvmWallet {
 }
 
 /* --------------------------------- Elysium -------------------------------- */
-
-/** What the claim on HyperEVM's outbox takes, as the withdrawal's own event gave it. */
-export interface Withdrawal {
-  position: string;
-  caller: string;
-  destination: string;
-  l2Block: string;
-  l1Block: string;
-  timestamp: string;
-  valueWei: string;
-  data: Hex;
-}
 
 /** The pool's creator fees on Elysium. */
 export interface FeeSource {
@@ -80,71 +76,57 @@ export interface FeeSource {
   claimRequest(): TxRequest;
   /** What a mined claim paid to the dev wallet, from its own event. */
   claimedWei(receipt: TxReceipt): bigint | null;
-  withdrawRequest(valueWei: bigint): TxRequest;
-  withdrawalIn(receipt: TxReceipt): Withdrawal | null;
 }
 
-/** The rollup's bridge on HyperEVM, and the hop from HyperEVM to Hyperliquid. */
-export interface Bridge {
-  isSpent(position: string): Promise<boolean>;
-  /** The outbox claim, or null while no confirmed checkpoint covers the withdrawal. */
-  releaseRequest(w: Withdrawal): Promise<TxRequest | null>;
-  toCoreRequest(valueWei: bigint): TxRequest;
-}
-
-/* -------------------------------- Hyperliquid ----------------------------- */
-
-export interface HypeMarket {
-  /** The pair's name on the exchange, e.g. "@107". */
-  coin: string;
-  /** What an order names: 10000 + the pair's index. */
-  assetId: number;
-  szDecimals: number;
-  /** Decimals HYPE carries on Hyperliquid; finer amounts are burned on the way in. */
-  weiDecimals: number;
-}
-
-export interface CoreFill {
-  cloid: string | null;
-  sz: number;
-  px: number;
-  feeUsdc: number;
-  time: number;
-}
+/* ---------------------------------- Relay --------------------------------- */
 
 /**
- * `definite: true` means the exchange answered and refused: nothing moved.
- * `definite: false` means the outcome is unknown.
+ * Relay's offer for one transfer, already checked: the transaction goes to
+ * Relay's own contract, carries exactly the amount asked for, and the order
+ * it funds pays the payout wallet in USDC on Hyperliquid.
  */
-export type CoreResult = { ok: true } | { ok: false; error: string; definite: boolean };
-
-export interface SellOrder {
-  cloid: Hex;
-  sz: string;
-  limitPx: string;
-  nonce: number;
+export interface RelayQuote {
+  /** Relay's id for the order, used to follow it. */
+  requestId: Hex;
+  /** The transaction to sign, on Elysium. Its value is the amount asked for. */
+  tx: TxRequest;
+  /** USDC Relay expects to deliver, in micro. */
+  expectedMicro: number;
+  /** The least the order may deliver; under this Relay refunds instead. In micro. */
+  minimumMicro: number;
 }
 
-/** The dev wallet's account on Hyperliquid. Only the last three calls sign. */
-export interface Core {
-  /** "standard" for a plain account; anything else is refused. */
-  accountMode(): Promise<string>;
-  market(): Promise<HypeMarket>;
-  book(): Promise<{ bid: number; ask: number } | null>;
-  /** HYPE's price on the perp market, as a check on the spot book. */
-  referencePx(): Promise<number | null>;
-  spotHype(): Promise<number>;
-  spotUsdc(): Promise<number>;
-  perpWithdrawable(): Promise<number>;
-  /** The wallet's own HYPE sells since a time. */
-  fills(sinceMs: number): Promise<CoreFill[]>;
-  /** Whether the ledger already shows this spot-to-perp move. */
-  hasToPerp(micro: number, sinceMs: number): Promise<boolean>;
-  /** Whether the ledger already shows this transfer to `destination`. */
-  hasSend(destination: string, micro: number, sinceMs: number): Promise<boolean>;
-  sell(order: SellOrder): Promise<CoreResult>;
-  toPerp(micro: number, nonce: number): Promise<CoreResult>;
-  sendUsd(destination: string, micro: number, nonce: number): Promise<CoreResult>;
+export type RelayState =
+  /** Relay has not seen the deposit yet. */
+  | { state: 'waiting' }
+  /** Seen, and being delivered. */
+  | { state: 'pending' }
+  /** Delivered: these are the transfers on Hyperliquid. */
+  | { state: 'delivered'; hashes: string[] }
+  /** Not delivered, and the deposit was sent back on Elysium. */
+  | { state: 'refunded'; reason: string | null }
+  /** Not delivered, and Relay says no refund will follow by itself. */
+  | { state: 'failed'; reason: string };
+
+/** Relay's API. Nothing here signs: it only asks and reads. */
+export interface Relay {
+  /** A price with no order behind it. Throws if the route is closed or the key is refused. */
+  price(amountWei: bigint): Promise<{ expectedMicro: number }>;
+  /**
+   * An order to fund. Throws `RelayRefusal` when the answer is not one the
+   * collector will sign, and an ordinary error when Relay could not be reached.
+   */
+  quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote>;
+  status(requestId: string): Promise<RelayState>;
+}
+
+/** Relay answered, and the answer is not one to act on. Retrying the same request will not help. */
+export class RelayRefusal extends Error {}
+
+/** USDC that reached the payout wallet on Hyperliquid, as its own ledger shows it. */
+export interface PayoutLedger {
+  /** Every USDC transfer into the payout wallet since a time. Hashes in lower case, amounts in micro. */
+  inbound(sinceMs: number): Promise<{ hash: string; micro: number; time: number }[]>;
 }
 
 /* --------------------------------- settings ------------------------------- */
@@ -163,8 +145,8 @@ export interface CollectorSettings {
   minClaimWei: bigint;
   /** At most one new batch per this long. */
   everyMs: number;
-  /** How far under the best bid, and under the perp price, a sell may go. Percent. */
+  /** How far under HYPE's price on Hyperliquid a transfer may deliver. Percent. */
   maxSlippagePct: number;
-  /** Largest single sell order, in USD. */
+  /** Largest single transfer through Relay, in USD. A larger batch goes in several. */
   maxOrderUsd: number;
 }

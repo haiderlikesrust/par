@@ -1,47 +1,47 @@
 import { FakeClock } from '../src/adapters/fake/clock';
 import { Collector, type CollectorDeps } from '../src/collector/collector';
-import type {
-  Bridge,
-  CollectorSettings,
-  Core,
-  CoreFill,
-  CoreResult,
-  EvmWallet,
-  FeeSource,
-  Hex,
-  HypeMarket,
-  PoolFacts,
-  PreparedTx,
-  SellOrder,
-  TxLog,
-  TxReceipt,
-  TxRequest,
-  Withdrawal,
+import {
+  RelayRefusal,
+  WouldRevert,
+  type CollectorSettings,
+  type EvmWallet,
+  type FeeSource,
+  type Hex,
+  type PayoutLedger,
+  type PoolFacts,
+  type PreparedTx,
+  type Relay,
+  type RelayQuote,
+  type RelayState,
+  type TxLog,
+  type TxReceipt,
+  type TxRequest,
 } from '../src/collector/types';
 import { openDb, type Store } from '../src/db';
 import { silentLogger } from '../src/log';
 import { addr } from './helpers';
 
 /**
- * A pretend Elysium, HyperEVM and Hyperliquid, joined up the way the real
- * ones are: a claim pays the wallet, a withdrawal leaves one chain and can be
- * released on the other, HYPE sent to the system address shows up as a spot
- * balance, and a sell turns it into USDC. No key is involved anywhere.
+ * A pretend Elysium, Relay and payout wallet, joined up the way the real
+ * ones are: a claim pays the dev wallet, a deposit to Relay's router leaves
+ * it, and Relay then pays USDC into the payout wallet's ledger. No key is
+ * involved anywhere.
  */
 
 export const DEV = addr(0xde5);
 export const PAYOUT = addr(0xaa);
 export const HOOK = addr(0x400c);
-export const ARBSYS = addr(0x64);
-export const OUTBOX = addr(0x0b0c);
-export const TO_CORE = addr(0x2222);
+export const ROUTER = addr(0x7e1a);
 
 export const HYPE = 10n ** 18n;
-/** What every pretend transaction costs in gas, and the ceiling quoted for it. */
+/** What every pretend transaction costs in gas. */
 export const GAS = 2n * 10n ** 14n;
-export const GAS_CEILING = 5n * 10n ** 14n;
-export const MARKET: HypeMarket = { coin: '@107', assetId: 10_107, szDecimals: 2, weiDecimals: 8 };
-export const FEE_RATE = 0.0004;
+/** The fee cap per unit of gas the pretend chain quotes: 1 gwei. */
+export const FEE_PER_GAS = 10n ** 9n;
+/** HYPE's price on the pretend Hyperliquid. */
+export const PX = 50;
+/** What the pretend Relay keeps of a transfer. */
+export const RELAY_FEE = 0.002;
 
 type Effect = (req: TxRequest) => { ok: boolean; logs: TxLog[] };
 
@@ -50,8 +50,10 @@ export class FakeWallet implements EvmWallet {
   nonce = 0;
   /** Set to make the next broadcasts fail without the transaction being lost. */
   dropBroadcasts = 0;
-  /** Set to make `prepare` throw, as a reverting simulation would. */
+  /** Set to make `prepare` fail as a node that is down would. */
   simulationError: string | null = null;
+  /** Set to make `prepare` find that the transaction would revert. */
+  wouldRevert: string | null = null;
   /** False holds transactions in the mempool until `mineAll` is called. */
   autoMine = true;
   readonly prepared: (PreparedTx & { req: TxRequest })[] = [];
@@ -75,12 +77,13 @@ export class FakeWallet implements EvmWallet {
     return this.nonce;
   }
 
-  async maxCostWei(): Promise<bigint> {
-    return GAS_CEILING;
+  async maxFeePerGasWei(): Promise<bigint> {
+    return FEE_PER_GAS;
   }
 
   async prepare(req: TxRequest): Promise<PreparedTx> {
     if (this.simulationError) throw new Error(this.simulationError);
+    if (this.wouldRevert) throw new WouldRevert(this.wouldRevert);
     const n = ++this.counter;
     const tx = { raw: `0xraw${n.toString(16)}` as Hex, hash: `0xhash${n.toString(16).padStart(4, '0')}` as Hex, nonce: this.nonce, req };
     this.prepared.push(tx);
@@ -118,277 +121,255 @@ export class FakeWallet implements EvmWallet {
   }
 }
 
-/** How a pretend exchange action behaves. `lost` applies it and then loses the answer. */
-export type Behaviour = 'ok' | 'lost' | 'timeout' | 'refuse';
+/** The payout wallet's ledger: only what is written here has "arrived". */
+export class FakePayout implements PayoutLedger {
+  readonly arrivals: { hash: string; micro: number; time: number }[] = [];
+  down = false;
 
-export class FakeCore implements Core {
-  mode = 'standard';
-  book_: { bid: number; ask: number } | null = { bid: 50, ask: 50.05 };
-  ref: number | null = 50;
-  hypeBal: number;
-  usdcBal: number;
-  perpBal: number;
-  sellBehaviour: Behaviour = 'ok';
-  perpBehaviour: Behaviour = 'ok';
-  sendBehaviour: Behaviour = 'ok';
-  /** Ledger entries are hidden while this is set, as a lagging indexer would. */
+  async inbound(sinceMs: number): Promise<{ hash: string; micro: number; time: number }[]> {
+    if (this.down) throw new Error('hyperliquid is not answering');
+    return this.arrivals.filter((a) => a.time >= sinceMs);
+  }
+
+  total(): number {
+    return this.arrivals.reduce((s, a) => s + a.micro, 0);
+  }
+}
+
+/** What the pretend Relay does once a deposit for one of its orders is in a block. */
+export type Outcome = 'deliver' | 'refund' | 'fail' | 'ignore';
+
+interface Order {
+  requestId: Hex;
+  amountWei: bigint;
+  data: Hex;
+  expectedMicro: number;
+  minimumMicro: number;
+  state: RelayState;
+}
+
+export class FakeRelay implements Relay {
+  /** Share of the HYPE's worth Relay keeps. */
+  fee = RELAY_FEE;
+  /** Set to make a quote an answer the collector must refuse. */
+  refuse: string | null = null;
+  /** Set to make every call fail as an unreachable API would. */
+  down = false;
+  /** What happens to the next funded orders, in turn; then `deliver`. */
+  next: Outcome[] = [];
+  /** How much of what was expected is really delivered. */
+  deliverShare = 1;
+  /** When true the status names a transfer the ledger shows under another name. */
+  misnameHash = false;
+  /** When true the status says delivered before the ledger shows anything; `settleLate` then writes it. */
   ledgerLag = false;
-  readonly orders: SellOrder[] = [];
-  readonly fills_: CoreFill[] = [];
-  readonly perpMoves: number[] = [];
-  readonly sends: { destination: string; micro: number }[] = [];
-  readonly signed: string[] = [];
-  private readonly usedNonces = new Set<number>();
-  private readonly clock: FakeClock;
+  readonly orders: Order[] = [];
+  readonly prices: bigint[] = [];
+  readonly quotes: { amountWei: bigint; slippageBps: number }[] = [];
+  readonly statusCalls: string[] = [];
+  private readonly late: (() => void)[] = [];
+  private readonly payout: FakePayout;
+  private readonly now: () => number;
 
-  constructor(clock: FakeClock, own: { hype: number; usdc: number; perp: number }) {
-    this.clock = clock;
-    this.hypeBal = own.hype;
-    this.usdcBal = own.usdc;
-    this.perpBal = own.perp;
+  constructor(payout: FakePayout, now: () => number) {
+    this.payout = payout;
+    this.now = now;
   }
 
-  async accountMode(): Promise<string> {
-    return this.mode;
-  }
-  async market(): Promise<HypeMarket> {
-    return MARKET;
-  }
-  async book(): Promise<{ bid: number; ask: number } | null> {
-    return this.book_;
-  }
-  async referencePx(): Promise<number | null> {
-    return this.ref;
-  }
-  async spotHype(): Promise<number> {
-    return this.hypeBal;
-  }
-  async spotUsdc(): Promise<number> {
-    return this.usdcBal;
-  }
-  async perpWithdrawable(): Promise<number> {
-    return this.perpBal;
-  }
-  async fills(sinceMs: number): Promise<CoreFill[]> {
-    return this.fills_.filter((f) => f.time >= sinceMs);
-  }
-  async hasToPerp(micro: number): Promise<boolean> {
-    return !this.ledgerLag && this.perpMoves.includes(micro);
-  }
-  async hasSend(destination: string, micro: number): Promise<boolean> {
-    return !this.ledgerLag && this.sends.some((s) => s.destination === destination && s.micro === micro);
+  private worthMicro(amountWei: bigint): number {
+    return Math.floor((Number(amountWei / 10n ** 10n) / 1e8) * PX * (1 - this.fee) * 1e6);
   }
 
-  /** The exchange takes a nonce once; a repeat is refused and changes nothing. */
-  private run(kind: string, nonce: number, behaviour: Behaviour, apply: () => string | null): CoreResult {
-    this.signed.push(kind);
-    if (behaviour === 'timeout') return { ok: false, error: 'timeout', definite: false };
-    if (behaviour === 'refuse') return { ok: false, error: `${kind} refused by the exchange`, definite: true };
-    if (this.usedNonces.has(nonce)) return { ok: false, error: 'nonce already used', definite: true };
-    this.usedNonces.add(nonce);
-    const refusal = apply();
-    if (refusal) return { ok: false, error: refusal, definite: true };
-    return behaviour === 'lost' ? { ok: false, error: 'timeout', definite: false } : { ok: true };
+  async price(amountWei: bigint): Promise<{ expectedMicro: number }> {
+    if (this.down) throw new Error('Relay could not be reached');
+    if (this.refuse) throw new RelayRefusal(this.refuse);
+    this.prices.push(amountWei);
+    return { expectedMicro: this.worthMicro(amountWei) };
   }
 
-  async sell(order: SellOrder): Promise<CoreResult> {
-    this.orders.push(order);
-    return this.run('order', order.nonce, this.sellBehaviour, () => {
-      const sz = Number(order.sz);
-      const bid = this.book_?.bid ?? 0;
-      if (bid < Number(order.limitPx)) return 'order 0: Order could not immediately match against any resting orders';
-      if (sz > this.hypeBal + 1e-9) return 'order 0: Insufficient spot balance';
-      const fee = sz * bid * FEE_RATE;
-      this.hypeBal -= sz;
-      this.usdcBal += sz * bid - fee;
-      this.fills_.push({ cloid: order.cloid, sz, px: bid, feeUsdc: fee, time: this.clock.now() });
-      return null;
-    });
+  async quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
+    if (this.down) throw new Error('Relay could not be reached');
+    if (this.refuse) throw new RelayRefusal(this.refuse);
+    this.quotes.push({ amountWei, slippageBps });
+    const n = this.orders.length + 1;
+    const requestId = `0x${n.toString(16).padStart(64, '0')}` as Hex;
+    const expectedMicro = this.worthMicro(amountWei);
+    const minimumMicro = Math.floor(expectedMicro * (1 - slippageBps / 10_000));
+    const data = `0xfeed${n.toString(16).padStart(8, '0')}` as Hex;
+    this.orders.push({ requestId, amountWei, data, expectedMicro, minimumMicro, state: { state: 'waiting' } });
+    return { requestId, tx: { to: ROUTER, data, valueWei: amountWei }, expectedMicro, minimumMicro };
   }
 
-  async toPerp(micro: number, nonce: number): Promise<CoreResult> {
-    return this.run('usdClassTransfer', nonce, this.perpBehaviour, () => {
-      if (micro / 1e6 > this.usdcBal + 1e-9) return 'Insufficient balance';
-      this.usdcBal -= micro / 1e6;
-      this.perpBal += micro / 1e6;
-      this.perpMoves.push(micro);
-      return null;
-    });
+  async status(requestId: string): Promise<RelayState> {
+    if (this.down) throw new Error('Relay could not be reached');
+    this.statusCalls.push(requestId);
+    return this.orders.find((o) => o.requestId === requestId)?.state ?? { state: 'waiting' };
   }
 
-  async sendUsd(destination: string, micro: number, nonce: number): Promise<CoreResult> {
-    return this.run('usdSend', nonce, this.sendBehaviour, () => {
-      if (micro / 1e6 > this.perpBal + 1e-9) return 'Insufficient balance';
-      this.perpBal -= micro / 1e6;
-      this.sends.push({ destination, micro });
-      return null;
-    });
+  /** Called by the pretend chain when a deposit to the router lands. */
+  onDeposit(req: TxRequest): void {
+    const order = this.orders.find((o) => o.data === req.data);
+    if (!order) return;
+    const outcome = this.next.shift() ?? 'deliver';
+    if (outcome === 'ignore') return;
+    if (outcome === 'refund') {
+      order.state = { state: 'refunded', reason: 'the fill failed' };
+      return;
+    }
+    if (outcome === 'fail') {
+      order.state = { state: 'failed', reason: 'the refund address is blocked' };
+      return;
+    }
+    const n = this.orders.indexOf(order) + 1;
+    const hash = `0xf111${n.toString(16).padStart(60, '0')}`;
+    const micro = Math.floor(order.expectedMicro * this.deliverShare);
+    const write = (): void => {
+      this.payout.arrivals.push({ hash, micro, time: this.now() });
+    };
+    order.state = { state: 'delivered', hashes: [this.misnameHash ? `0xother${n}` : hash] };
+    if (this.ledgerLag) this.late.push(write);
+    else write();
+  }
+
+  /** The ledger catches up with what Relay already reported. */
+  settleLate(): void {
+    for (const write of this.late.splice(0)) write();
   }
 }
 
 export interface Chains {
-  clock: FakeClock;
   db: Store;
-  elysium: FakeWallet;
-  hyperevm: FakeWallet;
-  core: FakeCore;
-  /** What the pool would pay if claimed now. */
-  claimable: bigint;
-  /** Whether a confirmed checkpoint covers the withdrawals made so far. */
-  confirmed: boolean;
-  spent: Set<string>;
+  clock: FakeClock;
+  wallet: FakeWallet;
+  relay: FakeRelay;
+  payout: FakePayout;
+  fees: FeeSource & { claimable: bigint; trouble: string | null; claimReverts: boolean };
+  /** What the dev wallet held before anything was collected. */
+  own: bigint;
   facts: PoolFacts | null;
   killed: boolean;
-  /** What the fee source says is wrong with the pool, if anything. */
-  feeProblem: string | null;
-  bridgeCalls: number;
-  fees: FeeSource;
-  bridge: Bridge;
-  settings: CollectorSettings;
-  /** The wallet's own money before anything was collected. */
-  own: { elysium: bigint; hyperevm: bigint; hype: number; usdc: number; perp: number };
+  px: number | null;
+  /** Deposits to the router that revert on chain, counted down. */
+  depositReverts: number;
 }
 
-const word = (n: bigint): Hex => `0x${n.toString(16).padStart(64, '0')}`;
-
-export function makeChains(over: Partial<CollectorSettings> = {}): Chains {
-  const clock = new FakeClock();
-  const own = { elysium: 5n * HYPE, hyperevm: 2n * HYPE, hype: 3, usdc: 100, perp: 50 };
-  const core = new FakeCore(clock, own);
-  let position = 8000n;
-  const withdrawals = new Map<string, bigint>();
+export function makeChains(opts: { own?: bigint; claimable?: bigint } = {}): Chains {
+  const clock = new FakeClock(1_800_000_000_000);
+  const db = openDb(':memory:', 'live');
+  const own = opts.own ?? HYPE / 10n;
+  const payout = new FakePayout();
+  const relay = new FakeRelay(payout, () => clock.now());
 
   const c: Chains = {
+    db,
     clock,
-    db: openDb(':memory:', 'live'),
-    core,
-    claimable: 0n,
-    confirmed: false,
-    spent: new Set(),
+    payout,
+    relay,
+    own,
     facts: { recipient: DEV, quoteNative: true },
     killed: false,
-    feeProblem: null,
-    bridgeCalls: 0,
-    own,
-    settings: { devAddress: DEV, payoutAddress: PAYOUT, minClaimWei: HYPE, everyMs: 24 * 3_600_000, maxSlippagePct: 1, maxOrderUsd: 2_000, ...over },
-  } as Chains;
+    px: PX,
+    depositReverts: 0,
+    wallet: undefined as unknown as FakeWallet,
+    fees: undefined as unknown as Chains['fees'],
+  };
 
-  c.elysium = new FakeWallet(own.elysium, (req) => {
+  const claimLog = (amount: bigint): TxLog => ({ address: HOOK, topics: ['0xc1a1ed'], data: `0x${amount.toString(16)}` as Hex });
+  c.wallet = new FakeWallet(own, (req) => {
     if (req.to === HOOK) {
-      const paid = c.claimable;
-      c.claimable = 0n;
-      c.elysium.balance += paid;
-      return { ok: true, logs: [{ address: HOOK, topics: ['0xc1a1'], data: word(paid) }] };
+      if (c.fees.claimReverts) return { ok: false, logs: [] };
+      const paid = c.fees.claimable;
+      c.fees.claimable = 0n;
+      c.wallet.balance += paid;
+      return { ok: true, logs: [claimLog(paid)] };
     }
-    if (req.to === ARBSYS) {
-      if (req.valueWei > c.elysium.balance) return { ok: false, logs: [] };
-      c.elysium.balance -= req.valueWei;
-      const p = position++;
-      withdrawals.set(p.toString(), req.valueWei);
-      return { ok: true, logs: [{ address: ARBSYS, topics: ['0x1211', word(p)], data: word(req.valueWei) }] };
-    }
-    return { ok: false, logs: [] };
-  });
-
-  c.hyperevm = new FakeWallet(own.hyperevm, (req) => {
-    if (req.to === OUTBOX) {
-      const p = BigInt(req.data).toString();
-      if (c.spent.has(p)) return { ok: false, logs: [] };
-      c.spent.add(p);
-      c.hyperevm.balance += withdrawals.get(p) ?? 0n;
-      return { ok: true, logs: [] };
-    }
-    if (req.to === TO_CORE) {
-      if (req.valueWei > c.hyperevm.balance) return { ok: false, logs: [] };
-      c.hyperevm.balance -= req.valueWei;
-      // Hyperliquid keeps 8 decimals; anything finer would be burned.
-      core.hypeBal += Number(req.valueWei / 10n ** 10n) / 1e8;
+    if (req.to === ROUTER) {
+      if (c.depositReverts > 0) {
+        c.depositReverts--;
+        return { ok: false, logs: [] };
+      }
+      c.wallet.balance -= req.valueWei;
+      c.relay.onDeposit(req);
       return { ok: true, logs: [] };
     }
     return { ok: false, logs: [] };
   });
 
   c.fees = {
-    problem: async () => c.feeProblem,
-    claimableWei: async () => c.claimable,
-    claimRequest: () => ({ to: HOOK, data: '0xc1a1', valueWei: 0n }),
-    claimedWei: (r) => {
-      const log = r.logs.find((l) => l.address === HOOK);
+    claimable: opts.claimable ?? 10n * HYPE,
+    trouble: null,
+    claimReverts: false,
+    problem: async () => c.fees.trouble,
+    claimableWei: async () => c.fees.claimable,
+    claimRequest: () => ({ to: HOOK, data: '0xc1a1' as Hex, valueWei: 0n }),
+    claimedWei: (receipt: TxReceipt) => {
+      const log = receipt.logs.find((l) => l.address === HOOK);
       return log ? BigInt(log.data) : null;
     },
-    withdrawRequest: (valueWei) => ({ to: ARBSYS, data: '0x1211', valueWei }),
-    withdrawalIn: (r): Withdrawal | null => {
-      const log = r.logs.find((l) => l.address === ARBSYS);
-      if (!log) return null;
-      return {
-        position: BigInt(log.topics[1] ?? '0x0').toString(),
-        caller: DEV,
-        destination: DEV,
-        l2Block: '1',
-        l1Block: '1',
-        timestamp: '1',
-        valueWei: BigInt(log.data).toString(),
-        data: '0x',
-      };
-    },
   };
-
-  c.bridge = {
-    isSpent: async (p) => {
-      c.bridgeCalls++;
-      return c.spent.has(p);
-    },
-    releaseRequest: async (w) => {
-      c.bridgeCalls++;
-      return c.confirmed ? { to: OUTBOX, data: word(BigInt(w.position)), valueWei: 0n } : null;
-    },
-    toCoreRequest: (valueWei) => ({ to: TO_CORE, data: '0x', valueWei }),
-  };
-
   return c;
 }
 
-export function makeCollector(c: Chains, over: Partial<CollectorDeps> = {}): Collector {
+export const SETTINGS: CollectorSettings = {
+  devAddress: DEV,
+  payoutAddress: PAYOUT,
+  minClaimWei: HYPE,
+  everyMs: 5 * 60_000,
+  maxSlippagePct: 1,
+  maxOrderUsd: 2000,
+};
+
+export function makeCollector(c: Chains, over: Partial<Omit<CollectorDeps, 'settings'>> & { settings?: Partial<CollectorSettings> } = {}): Collector {
+  const { settings, ...rest } = over;
   return new Collector({
     db: c.db,
     clock: c.clock,
     log: silentLogger,
     isKilled: () => c.killed,
-    settings: c.settings,
     live: true,
-    elysium: c.elysium,
-    hyperevm: c.hyperevm,
+    elysium: c.wallet,
+    relayWallet: c.wallet,
     fees: c.fees,
-    bridge: c.bridge,
-    core: c.core,
+    relay: c.relay,
+    payout: c.payout,
+    referencePx: () => c.px,
     poolFacts: () => c.facts,
-    ...over,
+    ...rest,
+    settings: { ...SETTINGS, ...settings },
   });
 }
 
-export const stageOf = (c: Chains, id = 1): string =>
-  c.db.get<{ stage: string; status: string }>('SELECT stage, status FROM collections WHERE id = ?', id)?.stage ?? 'none';
+export const TICK_MS = 30_000;
 
-export const statusOf = (c: Chains, id = 1): string =>
-  c.db.get<{ status: string }>('SELECT status FROM collections WHERE id = ?', id)?.status ?? 'none';
-
-/**
- * Runs the collector until the batch is finished or `limit` passes are used,
- * moving the clock on between passes. `restart` builds a fresh collector on
- * the same database before every pass, as a crash and restart would.
- */
-export async function runToEnd(c: Chains, opts: { restart?: boolean; limit?: number; stepMs?: number } = {}): Promise<number> {
-  let collector = makeCollector(c);
-  const limit = opts.limit ?? 400;
-  for (let pass = 1; pass <= limit; pass++) {
-    if (opts.restart) collector = makeCollector(c);
+/** Runs the collector the way the keeper does, a pass every 30 seconds, until nothing is in flight. */
+export async function runToEnd(c: Chains, collector: Collector, maxTicks = 60): Promise<number> {
+  for (let i = 1; i <= maxTicks; i++) {
     await collector.tick();
-    const status = statusOf(c);
-    if (status === 'done' || status === 'empty' || status === 'stuck') return pass;
-    // The bridge takes about a day: jump most of it once, then move in small steps.
-    const stage = stageOf(c);
-    c.clock.advance(stage === 'bridge' && !c.confirmed ? 21 * 3_600_000 : (opts.stepMs ?? 31_000));
-    if (stage === 'bridge') c.confirmed = true;
+    if (i > 1 && collector.batches('active').length === 0) return i;
+    c.clock.advance(TICK_MS);
   }
-  return limit;
+  return maxTicks;
 }
+
+export interface BatchView {
+  id: number;
+  status: string;
+  stage: string;
+  error: string | null;
+  claimed_wei: string | null;
+  usdc_micro: number | null;
+}
+
+export const batchOf = (c: Chains, id = 1): BatchView | undefined => c.db.get<BatchView>('SELECT * FROM fee_batches WHERE id = ?', id);
+
+export interface TransferView {
+  seq: number;
+  status: string;
+  amount_wei: string;
+  out_micro: number;
+  note: string | null;
+  request_id: string;
+}
+
+export const transfersOf = (c: Chains, id = 1): TransferView[] =>
+  c.db.all<TransferView>('SELECT seq, status, amount_wei, out_micro, note, request_id FROM fee_transfers WHERE batch_id = ? ORDER BY seq', id);

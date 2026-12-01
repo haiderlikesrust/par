@@ -214,7 +214,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
   }
   if (collector) {
     log.info('fee collector on', {
-      mode: cfg.mode === 'live' ? 'LIVE: claims, bridges, sells and forwards' : 'rehearsal: reads and reports, signs nothing',
+      mode: cfg.mode === 'live' ? 'LIVE: claims the fees and sends them through Relay to the payout wallet' : 'rehearsal: reads and reports, signs nothing',
       dev: cfg.collector.devAddress,
       everyMinutes: cfg.collector.everyMinutes,
       minClaimHype: cfg.collector.minClaimHype,

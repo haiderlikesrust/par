@@ -1,449 +1,848 @@
 import { describe, expect, it } from 'vitest';
-import { encodeAbiParameters, encodeEventTopics, parseAbi, parseTransaction, serializeTransaction, toEventSelector, type LocalAccount, type PublicClient } from 'viem';
+import { parseTransaction, serializeTransaction, toEventSelector, type LocalAccount, type PublicClient } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { buildCollector } from '../src/collector';
-import { cloidFor, hype, sellLimit } from '../src/collector/collector';
-import { ARBSYS as REAL_ARBSYS, ElysiumBridge, HYPE_TO_CORE, MontraFees, ViemWallet } from '../src/collector/live/evm';
-import type { Hex, TxReceipt } from '../src/collector/types';
-import { ConfigError, loadConfig, testConfig } from '../src/config';
-import { silentLogger } from '../src/log';
+import { MIN_TRANSFER_USD, RELAY_GAS_RESERVE, floorMicro, hype, relaySlippageBps, usdToWei, type Collector } from '../src/collector/collector';
+import { MontraFees, SendVia, ViemWallet } from '../src/collector/live/evm';
+import { HyperliquidPayoutLedger, RelayApi, checkQuote, readStatus } from '../src/collector/live/relay';
+import { RelayRefusal, WouldRevert, type Hex, type TxReceipt } from '../src/collector/types';
+import { ConfigError, ELYSIUM_GENERAL_RPC, RELAY_API_URL, RELAY_ROUTER_ELYSIUM, loadConfig, testConfig } from '../src/config';
+import type { Exchange, HlLedgerUpdate } from '../src/ports';
 import { addr, makeWorld } from './helpers';
 import {
   DEV,
-  FEE_RATE,
+  FEE_PER_GAS,
   GAS,
-  GAS_CEILING,
   HYPE,
   PAYOUT,
+  PX,
+  RELAY_FEE,
+  ROUTER,
+  TICK_MS,
+  batchOf,
   makeChains,
   makeCollector,
   runToEnd,
-  stageOf,
-  statusOf,
+  transfersOf,
   type Chains,
 } from './helpers-collector';
 
-const HOUR = 3_600_000;
-
-const batch = (c: Chains, id = 1) =>
-  c.db.get<{ claimed_wei: string; withdraw_wei: string; core_wei: string; usdc_micro: number; sent_micro: number; status: string; stage: string; error: string | null }>(
-    'SELECT * FROM collections WHERE id = ?',
-    id,
-  );
+const MINUTE = 60_000;
+/** Gas set aside for one transfer at the pretend chain's fee cap. */
+const RESERVE = RELAY_GAS_RESERVE * FEE_PER_GAS;
+/** What the pretend Relay delivers for an amount of HYPE, in micro USDC. */
+const worth = (wei: bigint): number => Math.floor(hype(wei) * PX * (1 - RELAY_FEE) * 1e6);
 
 /** What the wallet held before must still be there: the collector moves only what a batch claimed. */
 function expectOwnFundsUntouched(c: Chains): void {
-  expect(c.elysium.balance).toBeGreaterThanOrEqual(c.own.elysium);
-  expect(c.hyperevm.balance).toBeGreaterThanOrEqual(c.own.hyperevm);
-  expect(c.core.hypeBal).toBeGreaterThanOrEqual(c.own.hype - 1e-9);
-  expect(c.core.usdcBal).toBeGreaterThanOrEqual(c.own.usdc - 1e-9);
-  expect(c.core.perpBal).toBeGreaterThanOrEqual(c.own.perp - 1e-9);
+  expect(c.wallet.balance).toBeGreaterThanOrEqual(c.own);
+}
+
+/** Runs passes until the batch reaches a stage (or stops being active). */
+async function untilStage(c: Chains, collector: Collector, stage: string, id = 1): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    await collector.tick();
+    const b = batchOf(c, id);
+    if (b && (b.stage === stage || b.status !== 'active')) return;
+    c.clock.advance(TICK_MS);
+  }
+  throw new Error(`batch ${id} never reached ${stage}`);
 }
 
 describe('fee collector: the whole trip', () => {
-  it('claims, bridges, sells and sends the proceeds to the payout wallet, and nothing else', async () => {
+  it('claims the fees, hands them to Relay and counts the USDC once the payout wallet shows it', async () => {
     const c = makeChains();
-    c.claimable = 10n * HYPE + 123_456_789n; // an awkward amount, on purpose
-    await runToEnd(c);
+    const collector = makeCollector(c);
+    await runToEnd(c, collector);
 
-    const b = batch(c);
-    expect(b?.status).toBe('done');
-    expect(BigInt(b?.claimed_wei ?? 0)).toBe(10n * HYPE + 123_456_789n);
-
-    // The withdrawal is what the claim paid, less the claim's gas and the most the withdrawal could cost.
-    const withdrew = BigInt(b?.withdraw_wei ?? 0);
-    expect(withdrew).toBe(10n * HYPE + 123_456_789n - GAS - GAS_CEILING);
-    // What goes on to Hyperliquid is less the release's gas and the transfer's ceiling, to 8 decimals.
-    const toCore = BigInt(b?.core_wei ?? 0);
-    expect(toCore % 10n ** 10n).toBe(0n);
-    expect(toCore).toBeLessThanOrEqual(withdrew - GAS - GAS_CEILING);
-    expect(withdrew - GAS - GAS_CEILING - toCore).toBeLessThan(10n ** 10n);
-
-    // One of each transaction, each to its fixed destination.
-    expect(c.elysium.mined.map((t) => t.req.to)).toEqual([addr(0x400c), addr(0x64)]);
-    expect(c.hyperevm.mined.map((t) => t.req.to)).toEqual([addr(0x0b0c), addr(0x2222)]);
-    expect(c.core.perpMoves).toHaveLength(1);
-    expect(c.core.sends).toEqual([{ destination: PAYOUT, micro: b?.sent_micro }]);
-
-    // Sold in whole lots, never more than arrived; proceeds are the fills net of fees, to the cent.
-    const sold = c.core.fills_.reduce((s, f) => s + f.sz, 0);
-    expect(sold).toBeLessThanOrEqual(hype(toCore));
-    expect(hype(toCore) - sold).toBeLessThan(0.01 + 1e-9);
-    const net = c.core.fills_.reduce((s, f) => s + f.sz * f.px - f.feeUsdc, 0);
-    expect(b?.sent_micro).toBe(Math.floor(Math.floor(net * 1e6) / 10_000) * 10_000);
-    expect(b?.sent_micro).toBeGreaterThan(sold * 50 * (1 - FEE_RATE) * 1e6 - 10_000);
-
+    const sent = 10n * HYPE - GAS - RESERVE;
+    expect(batchOf(c)).toMatchObject({ status: 'done', stage: 'done', error: null, claimed_wei: (10n * HYPE).toString(), usdc_micro: worth(sent) });
+    expect(transfersOf(c)).toEqual([expect.objectContaining({ seq: 1, status: 'filled', amount_wei: sent.toString(), out_micro: worth(sent) })]);
+    // Two transactions in all: the claim, then one deposit to Relay's router carrying exactly that amount.
+    expect(c.wallet.mined.map((m) => [m.req.to, m.req.valueWei, m.ok])).toEqual([
+      [addr(0x400c), 0n, true],
+      [ROUTER, sent, true],
+    ]);
+    expect(c.payout.total()).toBe(worth(sent));
+    // Relay was told to allow half the collector's own limit, and its minimum cleared the floor.
+    expect(c.relay.quotes).toEqual([{ amountWei: sent, slippageBps: relaySlippageBps(1) }]);
+    expect(c.relay.orders[0]?.minimumMicro).toBeGreaterThanOrEqual(floorMicro(sent, PX, 1));
     expectOwnFundsUntouched(c);
+    expect(collector.blockedReason()).toBeNull();
   });
 
   it('stopping and restarting before every single pass repeats nothing', async () => {
     const c = makeChains();
-    c.claimable = 7n * HYPE;
-    await runToEnd(c, { restart: true });
-
-    expect(batch(c)?.status).toBe('done');
-    expect(c.elysium.mined).toHaveLength(2);
-    expect(c.hyperevm.mined).toHaveLength(2);
-    expect(c.elysium.prepared).toHaveLength(2);
-    expect(c.hyperevm.prepared).toHaveLength(2);
-    expect(c.core.perpMoves).toHaveLength(1);
-    expect(c.core.sends).toHaveLength(1);
-    expectOwnFundsUntouched(c);
-  });
-
-  it('sells in chunks no larger than the order limit, and leaves dust under the smallest order', async () => {
-    const c = makeChains({ maxOrderUsd: 100 });
-    c.claimable = 9n * HYPE;
-    await runToEnd(c);
-
-    expect(batch(c)?.status).toBe('done');
-    expect(c.core.orders.length).toBeGreaterThan(3);
-    for (const o of c.core.orders) expect(Number(o.sz) * 50).toBeLessThanOrEqual(100 + 1e-9);
-    // Every order went in at or above the slippage cap under the bid.
-    for (const o of c.core.orders) expect(Number(o.limitPx)).toBeGreaterThanOrEqual(50 * 0.99 - 1e-9);
-    expectOwnFundsUntouched(c);
-  });
-
-  it('starts at most one batch per interval, and none under the minimum', async () => {
-    const c = makeChains();
-    const collector = makeCollector(c);
-    c.claimable = HYPE / 2n;
-    await collector.tick();
-    expect(stageOf(c)).toBe('none');
-
-    c.claimable = 3n * HYPE;
-    await collector.tick();
-    expect(stageOf(c)).toBe('claim');
-    // More fees arrive straight away: they wait for the next interval.
-    for (let i = 0; i < 6; i++) {
-      c.clock.advance(31_000);
-      await collector.tick();
+    for (let i = 0; i < 40; i++) {
+      // A brand-new collector each pass: it knows only what is in the database.
+      await makeCollector(c).tick();
+      if (i > 1 && batchOf(c)?.status === 'done') break;
+      c.clock.advance(TICK_MS);
     }
-    c.claimable = 4n * HYPE;
-    c.clock.advance(HOUR);
-    await collector.tick();
-    expect(c.db.all('SELECT id FROM collections')).toHaveLength(1);
+    expect(batchOf(c)?.status).toBe('done');
+    expect(c.wallet.mined).toHaveLength(2);
+    expect(c.relay.orders).toHaveLength(1);
+    expect(c.payout.arrivals).toHaveLength(1);
+    expect(batchOf(c)?.usdc_micro).toBe(c.payout.total());
+    expectOwnFundsUntouched(c);
+  });
 
-    c.clock.advance(24 * HOUR);
+  it('sends a large batch as several transfers, none above the limit', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c, { settings: { maxOrderUsd: 200 } });
+    await runToEnd(c, collector);
+
+    const cap = usdToWei(200, PX);
+    const t = transfersOf(c);
+    expect(t.map((x) => x.status)).toEqual(['filled', 'filled', 'filled']);
+    expect(t.map((x) => BigInt(x.amount_wei) <= cap)).toEqual([true, true, true]);
+    expect(BigInt(t[0]!.amount_wei)).toBe(cap);
+    expect(BigInt(t[1]!.amount_wei)).toBe(cap);
+    // Every transfer was followed to the end before the next began.
+    expect(c.relay.orders.map((o) => o.state.state)).toEqual(['delivered', 'delivered', 'delivered']);
+    const moved = t.reduce((s, x) => s + BigInt(x.amount_wei), 0n);
+    expect(moved).toBeLessThanOrEqual(10n * HYPE - 4n * GAS);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+    expect(c.payout.total()).toBe(t.reduce((s, x) => s + x.out_micro, 0));
+    expectOwnFundsUntouched(c);
+  });
+
+  it('starts at most one batch per interval, none under the minimum, and one at a time', async () => {
+    const c = makeChains({ claimable: HYPE / 2n });
+    const collector = makeCollector(c);
+    for (let i = 0; i < 5; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    // Half a HYPE is under the 1 HYPE minimum: nothing is claimed.
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
+
+    c.fees.claimable = 3n * HYPE;
+    await runToEnd(c, collector);
+    expect(batchOf(c, 1)?.status).toBe('done');
+
+    // More fees arrive at once, but the interval since the last batch has not passed.
+    c.fees.claimable = 5n * HYPE;
     await collector.tick();
-    expect(c.db.all('SELECT id FROM collections')).toHaveLength(2);
+    expect(batchOf(c, 2)).toBeUndefined();
+    c.clock.advance(5 * MINUTE);
+    await collector.tick();
+    expect(batchOf(c, 2)).toMatchObject({ status: 'active', stage: 'claim' });
+    // While that one is in flight no other is started, whatever the clock says.
+    c.fees.claimable = 9n * HYPE;
+    c.wallet.autoMine = false;
+    c.clock.advance(10 * MINUTE);
+    await collector.tick();
+    expect(batchOf(c, 3)).toBeUndefined();
   });
 });
 
-describe('fee collector: when things go wrong', () => {
+describe('fee collector: when a transaction goes wrong', () => {
   it('a broadcast that fails is sent again unchanged, never signed twice', async () => {
     const c = makeChains();
-    c.claimable = 5n * HYPE;
-    c.elysium.dropBroadcasts = 2;
     const collector = makeCollector(c);
-    await collector.tick(); // the batch is created
-    await collector.tick(); // signed; the broadcast fails
-    expect(c.elysium.prepared).toHaveLength(1);
-    expect(c.elysium.mined).toHaveLength(0);
-    c.clock.advance(4 * 60_000);
-    await collector.tick(); // sent again, fails again
-    c.clock.advance(4 * 60_000);
-    await collector.tick(); // lands
-    c.clock.advance(31_000);
     await collector.tick();
-    expect(c.elysium.prepared.filter((p) => p.req.to === addr(0x400c))).toHaveLength(1);
-    expect(new Set(c.elysium.broadcasts.slice(0, 3)).size).toBe(1);
-    expect(stageOf(c)).not.toBe('claim');
+    c.wallet.dropBroadcasts = 2;
+    await collector.tick();
+    expect(c.wallet.prepared).toHaveLength(1);
+    expect(c.wallet.mined).toHaveLength(0);
+    // Sent again only after a pause, and it is the very same bytes.
+    c.clock.advance(TICK_MS);
+    await collector.tick();
+    expect(c.wallet.broadcasts).toHaveLength(1);
+    c.clock.advance(3 * MINUTE);
+    await collector.tick();
+    c.clock.advance(3 * MINUTE);
+    await collector.tick();
+    expect(new Set(c.wallet.broadcasts).size).toBe(1);
+    expect(c.wallet.prepared).toHaveLength(1);
+    await runToEnd(c, collector);
+    expect(batchOf(c)?.status).toBe('done');
+    expect(c.wallet.mined).toHaveLength(2);
   });
 
   it('a transaction that never lands is signed afresh at the same nonce, and only one of the two can count', async () => {
     const c = makeChains();
-    c.claimable = 5n * HYPE;
-    c.elysium.autoMine = false;
     const collector = makeCollector(c);
+    c.wallet.autoMine = false;
     await collector.tick();
     await collector.tick();
-    expect(c.elysium.prepared).toHaveLength(1);
-    c.clock.advance(21 * 60_000);
-    await collector.tick(); // given up on
-    await collector.tick(); // a fresh one, same nonce
-    expect(c.elysium.prepared).toHaveLength(2);
-    expect(c.elysium.prepared[1]?.nonce).toBe(c.elysium.prepared[0]?.nonce);
-    // The old one lands after all: it is the one that counts, and the claim is taken once.
-    c.elysium.mineAll();
-    c.clock.advance(31_000);
-    await collector.tick();
-    expect(c.elysium.mined.filter((t) => t.req.to === addr(0x400c))).toHaveLength(1);
-    expect(batch(c)?.claimed_wei).toBe((5n * HYPE).toString());
-    expect(stageOf(c)).toBe('withdraw');
+    expect(c.wallet.prepared).toHaveLength(1);
+    c.clock.advance(21 * MINUTE);
+    await collector.tick(); // gives up on the first
+    await collector.tick(); // signs a second
+    expect(c.wallet.prepared).toHaveLength(2);
+    expect(c.wallet.prepared[1]?.nonce).toBe(c.wallet.prepared[0]?.nonce);
+    c.wallet.autoMine = true;
+    c.wallet.mineAll();
+    await runToEnd(c, collector);
+    // Both were in the mempool; the chain took one. The claim happened once.
+    expect(c.wallet.mined.filter((m) => m.req.to === addr(0x400c))).toHaveLength(1);
+    expect(batchOf(c)).toMatchObject({ status: 'done', claimed_wei: (10n * HYPE).toString() });
+    expectOwnFundsUntouched(c);
   });
 
   it('a claim that reverts sets the batch aside, starts no other, and resumes when told to', async () => {
     const c = makeChains();
-    c.claimable = 5n * HYPE;
-    const collector = makeCollector(c, {
-      fees: { ...c.fees, claimRequest: () => ({ to: addr(0xbad), data: '0x', valueWei: 0n }) },
-    });
-    await collector.tick();
-    await collector.tick();
-    c.clock.advance(31_000);
-    await collector.tick();
-    expect(statusOf(c)).toBe('stuck');
-    expect(batch(c)?.error).toMatch(/claim transaction reverted/);
+    const collector = makeCollector(c);
+    c.fees.claimReverts = true;
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
+    expect(batchOf(c)?.error).toMatch(/claim transaction reverted/);
 
-    c.clock.advance(48 * HOUR);
-    c.claimable = 9n * HYPE;
+    c.fees.claimReverts = false;
+    c.clock.advance(HOUR);
     await collector.tick();
-    expect(c.db.all('SELECT id FROM collections')).toHaveLength(1);
-
+    await collector.tick();
+    // A problem nobody has looked at stops new batches: they do not pile up.
+    expect(batchOf(c, 2)).toBeUndefined();
     expect(collector.retry(1)).toBe(true);
     expect(collector.retry(1)).toBe(false);
-    expect(statusOf(c)).toBe('active');
+    await collector.tick();
+    // The reverted claim is still the claim of this batch: it is not quietly made again.
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
   });
 
-  it('a sell whose answer is lost is counted from its fill, and is not sold twice', async () => {
+  it('a receipt recorded just before a stop is acted on after it, and the step is not repeated', async () => {
     const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.sellBehaviour = 'lost';
-    await runToEnd(c, { limit: 60 });
-    const sold = c.core.fills_.reduce((s, f) => s + f.sz, 0);
-    expect(batch(c)?.status).toBe('done');
-    expect(sold).toBeLessThanOrEqual(hype(BigInt(batch(c)?.core_wei ?? 0)));
-    expect(new Set(c.core.fills_.map((f) => f.cloid)).size).toBe(c.core.fills_.length);
-    expectOwnFundsUntouched(c);
-  });
+    await makeCollector(c).tick(); // starts the batch
+    await makeCollector(c).tick(); // signs and sends the claim, which is mined
+    expect(c.wallet.mined).toHaveLength(1);
+    // The process recorded the receipt and died before moving the batch on.
+    c.db.run("UPDATE fee_txs SET status = 'mined', gas_wei = ? WHERE step = 'claim'", GAS.toString());
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'claim' });
 
-  it('a sell that times out without reaching the exchange is repeated under the same nonce', async () => {
-    const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.sellBehaviour = 'timeout';
+    await makeCollector(c).tick();
+    expect(batchOf(c)).toMatchObject({ stage: 'relay', claimed_wei: (10n * HYPE).toString() });
+    // No second claim was signed.
+    expect(c.wallet.prepared.filter((p) => p.req.to === addr(0x400c))).toHaveLength(1);
+
+    // The same holds for the deposit to Relay.
     const collector = makeCollector(c);
-    for (let i = 0; i < 400 && stageOf(c) !== 'sell'; i++) {
-      await collector.tick();
-      const stage = stageOf(c);
-      c.clock.advance(stage === 'bridge' && !c.confirmed ? 21 * HOUR : 31_000);
-      if (stage === 'bridge') c.confirmed = true;
-    }
-    c.clock.advance(31_000);
-    await collector.tick();
-    await collector.tick();
-    expect(c.core.orders.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(c.core.orders.map((o) => o.nonce)).size).toBe(1);
-    expect(c.core.fills_).toHaveLength(0);
-    // The exchange comes back: the very same order goes through once.
-    c.core.sellBehaviour = 'ok';
-    await runToEnd(c, { limit: 40 });
-    expect(batch(c)?.status).toBe('done');
+    await collector.tick(); // quotes and sends the deposit, which is mined
+    c.db.run("UPDATE fee_txs SET status = 'mined', gas_wei = ? WHERE step = 'relay:1'", GAS.toString());
+    await runToEnd(c, makeCollector(c));
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
+    expect(batchOf(c)?.status).toBe('done');
+    expect(c.payout.arrivals).toHaveLength(1);
     expectOwnFundsUntouched(c);
   });
 
-  it('a spot-to-perp move or a send whose answer is lost is found in the ledger, not repeated', async () => {
+  it('a deposit that reverts on chain moves nothing, and a fresh order is funded instead', async () => {
     const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.perpBehaviour = 'lost';
-    c.core.sendBehaviour = 'lost';
-    await runToEnd(c, { limit: 80 });
-    expect(batch(c)?.status).toBe('done');
-    expect(c.core.perpMoves).toHaveLength(1);
-    expect(c.core.sends).toHaveLength(1);
-    expectOwnFundsUntouched(c);
-  });
-
-  it('with the answer lost AND the ledger lagging, a repeat is refused by its nonce and nothing moves twice', async () => {
-    const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.sendBehaviour = 'lost';
-    c.core.ledgerLag = true;
     const collector = makeCollector(c);
-    for (let i = 0; i < 400 && stageOf(c) !== 'send'; i++) {
-      // The lag is only wanted at the last step.
-      c.core.ledgerLag = false;
-      await collector.tick();
-      const stage = stageOf(c);
-      c.clock.advance(stage === 'bridge' && !c.confirmed ? 21 * HOUR : 31_000);
-      if (stage === 'bridge') c.confirmed = true;
-    }
-    c.core.ledgerLag = true;
-    await collector.tick(); // applied, answer lost
-    await collector.tick(); // repeated: refused as a used nonce
-    expect(c.core.sends).toHaveLength(1);
-    c.core.ledgerLag = false;
-    c.clock.advance(31_000);
-    await collector.tick();
-    expect(batch(c)?.status).toBe('done');
-    expect(c.core.sends).toHaveLength(1);
+    c.depositReverts = 1;
+    await runToEnd(c, collector);
+
+    const t = transfersOf(c);
+    expect(t.map((x) => x.status)).toEqual(['void', 'filled']);
+    expect(t[0]?.note).toMatch(/reverted on chain/);
+    // The gas the failed attempt burned came out of the batch, not out of the wallet's own HYPE.
+    expect(BigInt(t[1]!.amount_wei)).toBe(10n * HYPE - 2n * GAS - RESERVE);
+    expect(c.relay.orders.map((o) => o.state.state)).toEqual(['waiting', 'delivered']);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+    expectOwnFundsUntouched(c);
   });
 
-  it('an exchange that keeps refusing sets the batch aside instead of trying forever', async () => {
+  it('a deposit that keeps reverting sets the batch aside with the HYPE still in the wallet', async () => {
     const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.perpBehaviour = 'refuse';
-    await runToEnd(c, { limit: 80 });
-    expect(batch(c)?.status).toBe('stuck');
-    expect(batch(c)?.error).toMatch(/refused/);
-    expect(c.core.sends).toHaveLength(0);
+    const collector = makeCollector(c);
+    c.depositReverts = 99;
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'relay' });
+    expect(batchOf(c)?.error).toMatch(/reverted 3 times/);
+    expect(transfersOf(c).map((x) => x.status)).toEqual(['void', 'void', 'void']);
+    expect(c.payout.arrivals).toHaveLength(0);
+    // Only gas is gone: everything claimed is still there.
+    expect(c.wallet.balance).toBe(c.own + 10n * HYPE - 4n * GAS);
+  });
+
+  it('a deposit that would revert is never signed, and a fresh order is asked for', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    await untilStage(c, collector, 'relay');
+    c.wallet.wouldRevert = 'execution reverted: too little received';
+    await collector.tick();
+    expect(transfersOf(c)).toEqual([expect.objectContaining({ seq: 1, status: 'void' })]);
+    expect(transfersOf(c)[0]?.note).toMatch(/not signed: it would have reverted/);
+    expect(c.wallet.prepared.filter((p) => p.req.to === ROUTER)).toHaveLength(0);
+
+    c.wallet.wouldRevert = null;
+    await runToEnd(c, collector);
+    expect(transfersOf(c).map((x) => x.status)).toEqual(['void', 'filled']);
+    expect(batchOf(c)?.status).toBe('done');
+    expectOwnFundsUntouched(c);
+  });
+
+  it('an order that could not be signed in time is dropped for a fresh one, at a fresh price', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    await untilStage(c, collector, 'relay');
+    c.wallet.simulationError = 'the node is not answering';
+    await collector.tick();
+    expect(transfersOf(c)).toEqual([expect.objectContaining({ seq: 1, status: 'quoted' })]);
+    c.clock.advance(2 * MINUTE);
+    await collector.tick();
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'void' });
+    expect(transfersOf(c)[0]?.note).toMatch(/not signed in time/);
+
+    c.wallet.simulationError = null;
+    await runToEnd(c, collector);
+    expect(transfersOf(c).map((x) => x.status)).toEqual(['void', 'filled']);
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
+    expect(batchOf(c)?.status).toBe('done');
+  });
+});
+
+describe('fee collector: when Relay does not deliver', () => {
+  it('a refund sets the batch aside and says where the money is', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.next = ['refund'];
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'relay' });
+    expect(batchOf(c)?.error).toMatch(/sent the deposit back to the dev wallet on Elysium/);
+    expect(transfersOf(c)).toEqual([expect.objectContaining({ status: 'refunded', out_micro: 0 })]);
+    expect(c.payout.arrivals).toHaveLength(0);
+
+    // Nothing new starts while it waits for a person.
+    c.fees.claimable = 5n * HYPE;
+    c.clock.advance(HOUR);
+    await collector.tick();
+    expect(batchOf(c, 2)).toBeUndefined();
+
+    // Told to go on, it does not send that HYPE a second time: it is no longer the batch's to send.
+    c.fees.claimable = 0n;
+    expect(collector.retry(1)).toBe(true);
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: 0 });
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
+
+    // With that cleared, collecting goes on as usual.
+    c.fees.claimable = 5n * HYPE;
+    c.clock.advance(HOUR);
+    await runToEnd(c, collector);
+    expect(batchOf(c, 2)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+  });
+
+  it('a failure Relay will not refund sets the batch aside', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.next = ['fail'];
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'relay' });
+    expect(batchOf(c)?.error).toMatch(/will not refund it by itself: the refund address is blocked/);
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'sent' });
+  });
+
+  it('a deposit Relay never picks up is waited on, then set aside, and finishes if it turns up', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.next = ['ignore'];
+    for (let i = 0; i < 30; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    // A quarter of an hour in, it is still simply waiting.
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'relay' });
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'sent' });
+    c.clock.advance(20 * MINUTE);
+    await collector.tick();
+    expect(batchOf(c)).toMatchObject({ status: 'stuck' });
+    expect(batchOf(c)?.error).toMatch(/Relay has not picked it up/);
+
+    // It was only slow. The deposit is found and the batch completes without sending anything again.
+    const order = c.relay.orders[0]!;
+    c.payout.arrivals.push({ hash: '0xlate', micro: order.expectedMicro, time: c.clock.now() });
+    order.state = { state: 'delivered', hashes: ['0xLATE'] };
+    collector.retry(1);
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: order.expectedMicro });
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
+  });
+
+  it('Relay saying "delivered" is not enough: the payout wallet has to show it', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.ledgerLag = true;
+    for (let i = 0; i < 12; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(c.relay.orders[0]?.state.state).toBe('delivered');
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'sent', out_micro: 0 });
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'relay' });
+
+    c.relay.settleLate();
+    await runToEnd(c, collector);
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'filled', out_micro: c.payout.total() });
+    expect(batchOf(c)?.status).toBe('done');
+  });
+
+  it('and if the payout wallet never shows it, the batch is set aside', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.ledgerLag = true;
+    await untilStage(c, collector, 'relay');
+    for (let i = 0; i < 6; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    c.clock.advance(31 * MINUTE);
+    await collector.tick();
+    expect(batchOf(c)).toMatchObject({ status: 'stuck' });
+    expect(batchOf(c)?.error).toMatch(/payout wallet's ledger does not show it/);
+  });
+
+  it('an arrival Relay names differently is matched by its size, once', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c, { settings: { maxOrderUsd: 200 } });
+    c.relay.misnameHash = true;
+    await runToEnd(c, collector);
+    const t = transfersOf(c);
+    expect(t.map((x) => x.status)).toEqual(['filled', 'filled', 'filled']);
+    // Each transfer took its own arrival: no arrival was counted for two transfers.
+    expect(batchOf(c)?.usdc_micro).toBe(c.payout.total());
+    expect(new Set(c.db.all<{ out_hash: string }>('SELECT out_hash FROM fee_transfers').map((r) => r.out_hash)).size).toBe(3);
+  });
+
+  it('a short delivery is counted for what it was', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.deliverShare = 0.9;
+    await runToEnd(c, collector);
+    const order = c.relay.orders[0]!;
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'filled', out_micro: Math.floor(order.expectedMicro * 0.9) });
+    expect(batchOf(c)?.usdc_micro).toBe(c.payout.total());
+  });
+
+  it('Relay or Hyperliquid being unreachable is waited out, and nothing is repeated', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    await untilStage(c, collector, 'relay');
+    c.relay.down = true;
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(transfersOf(c)).toEqual([]);
+    c.relay.down = false;
+    await collector.tick(); // quotes and funds
+    await collector.tick(); // sees the receipt
+    c.relay.down = true;
+    c.payout.down = true;
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'relay' });
+    c.relay.down = false;
+    await collector.tick();
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'sent' });
+    c.payout.down = false;
+    await runToEnd(c, collector);
+    expect(batchOf(c)?.status).toBe('done');
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
   });
 });
 
 describe('fee collector: guards', () => {
-  it('does not sell into a spot book far under the perp price, and sells once it recovers', async () => {
+  it('does not take an order that pays too little for the HYPE, and takes one once the price is fair', async () => {
     const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.core.book_ = { bid: 40, ask: 50 }; // 20% under a perp price of 50
-    await runToEnd(c, { limit: 40 });
-    expect(stageOf(c)).toBe('sell');
-    expect(c.core.orders).toHaveLength(0);
+    const collector = makeCollector(c);
+    c.relay.fee = 0.03; // Relay would keep 3%; the collector allows 1%
+    await untilStage(c, collector, 'relay');
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(transfersOf(c)).toEqual([]);
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(0);
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'relay' });
 
-    c.core.book_ = { bid: 49.8, ask: 50 };
-    await runToEnd(c, { limit: 40 });
-    expect(batch(c)?.status).toBe('done');
-    expect(c.core.orders.length).toBeGreaterThan(0);
+    c.relay.fee = 0.002;
+    await runToEnd(c, collector);
+    expect(batchOf(c)?.status).toBe('done');
+  });
+
+  it('signs nothing for an answer the Relay client refused', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    await untilStage(c, collector, 'relay');
+    c.relay.refuse = "the transaction goes to 0xbad, not Relay's router";
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(transfersOf(c)).toEqual([]);
+    expect(c.wallet.prepared.filter((p) => p.req.to !== addr(0x400c))).toHaveLength(0);
+    expect(c.wallet.balance).toBe(c.own + 10n * HYPE - GAS);
+  });
+
+  it('claims nothing while Relay will not quote: fees are not pulled into a wallet with no way out', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.refuse = 'quote: Relay answered 401 UNAUTHORIZED_QUOTE: Unauthorized: Check API Key or API session';
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(collector.blockedReason()).toMatch(/Relay will not quote the route.*401 UNAUTHORIZED_QUOTE/);
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
+    expect(c.fees.claimable).toBe(10n * HYPE);
+
+    c.relay.refuse = null;
+    c.clock.advance(10 * MINUTE);
+    await runToEnd(c, collector);
+    expect(collector.blockedReason()).toBeNull();
+    expect(batchOf(c)?.status).toBe('done');
+  });
+
+  it('waits for a price from Hyperliquid before asking Relay for anything', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.px = null;
+    await untilStage(c, collector, 'relay');
+    for (let i = 0; i < 3; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(c.relay.quotes).toEqual([]);
+    c.px = PX;
+    await runToEnd(c, collector);
+    expect(batchOf(c)?.status).toBe('done');
+  });
+
+  it('a claim too small to be worth a transfer is left in the wallet', async () => {
+    const c = makeChains({ claimable: HYPE / 20n });
+    const collector = makeCollector(c, { settings: { minClaimWei: HYPE / 100n } });
+    await runToEnd(c, collector);
+    // 0.05 HYPE is $2.50, under the smallest transfer.
+    expect(hype(HYPE / 20n) * PX).toBeLessThan(MIN_TRANSFER_USD);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: 0 });
+    expect(c.relay.quotes).toEqual([]);
+    expect(c.wallet.balance).toBe(c.own + HYPE / 20n - GAS);
   });
 
   it('does nothing at all while the kill file is present', async () => {
     const c = makeChains();
-    c.claimable = 6n * HYPE;
-    c.killed = true;
     const collector = makeCollector(c);
-    for (let i = 0; i < 5; i++) {
-      await collector.tick();
-      c.clock.advance(HOUR);
-    }
-    expect(stageOf(c)).toBe('none');
-    expect(c.elysium.prepared).toHaveLength(0);
-
-    // And stops mid-trip: a batch in flight is left exactly where it was.
-    c.killed = false;
-    await collector.tick();
-    await collector.tick();
-    const before = { stage: stageOf(c), prepared: c.elysium.prepared.length };
     c.killed = true;
     for (let i = 0; i < 5; i++) {
-      c.clock.advance(HOUR);
       await collector.tick();
+      c.clock.advance(MINUTE);
     }
-    expect({ stage: stageOf(c), prepared: c.elysium.prepared.length }).toEqual(before);
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
+
+    // Lifted part-way through a batch, it carries on from where it was.
+    c.killed = false;
+    await untilStage(c, collector, 'relay');
+    c.killed = true;
+    for (let i = 0; i < 5; i++) {
+      await collector.tick();
+      c.clock.advance(MINUTE);
+    }
+    expect(c.relay.quotes).toEqual([]);
+    c.killed = false;
+    await runToEnd(c, collector);
+    expect(batchOf(c)?.status).toBe('done');
   });
 
   it('a rehearsal reads and reports, and never signs or sends anything', async () => {
     const c = makeChains();
-    c.claimable = 50n * HYPE;
-    const collector = makeCollector(c, { live: false });
-    for (let i = 0; i < 6; i++) {
+    const lines: { msg: string; fields: Record<string, unknown> }[] = [];
+    const log = { ...makeWorld().ctx.log, info: (msg: string, fields: Record<string, unknown> = {}) => void lines.push({ msg, fields }) };
+    const collector = makeCollector(c, { live: false, log: log as never });
+    for (let i = 0; i < 5; i++) {
       await collector.tick();
-      c.clock.advance(HOUR);
+      c.clock.advance(MINUTE);
     }
-    expect(collector.blockedReason()).toBeNull();
-    expect(c.db.all('SELECT id FROM collections')).toHaveLength(0);
-    expect(c.elysium.prepared).toHaveLength(0);
-    expect(c.hyperevm.prepared).toHaveLength(0);
-    expect(c.core.signed).toHaveLength(0);
-    expect(c.claimable).toBe(50n * HYPE);
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
+    expect(c.wallet.broadcasts).toHaveLength(0);
+    // It asked Relay for prices only, never for an order.
+    expect(c.relay.quotes).toEqual([]);
+    const report = lines.find((l) => l.msg.startsWith('collector rehearsal'))?.fields;
+    expect(report).toMatchObject({
+      claimableHype: 10,
+      worthUsd: 500,
+      relayWouldDeliverUsd: Number((worth(10n * HYPE) / 1e6).toFixed(2)),
+      relayCostPct: 0.2,
+      wouldClaimNow: true,
+      blockedBy: 'nothing',
+    });
   });
 
-  it.each([
-    ['the pool pays someone else', (c: Chains) => void (c.facts = { recipient: addr(0x999), quoteNative: true }), /not the dev wallet/],
-    ['the pool is not paired with HYPE', (c: Chains) => void (c.facts = { recipient: DEV, quoteNative: false }), /not paired with HYPE/],
-    ['the pairing is unknown', (c: Chains) => void (c.facts = { recipient: DEV, quoteNative: null }), /not known yet/],
-    ['the token has not been read', (c: Chains) => void (c.facts = null), /not been read/],
-    ['the Hyperliquid account is unified', (c: Chains) => void (c.core.mode = 'unified'), /plain standard account/],
-    ['the hook is not one the registry lists', (c: Chains) => void (c.feeProblem = 'the hook 0xbad is not one the registry lists'), /registry lists/],
-  ])('starts nothing when %s', async (_name, arrange, reason) => {
+  it('starts nothing when the pool does not pay the dev wallet, or the two wallets are one', async () => {
     const c = makeChains();
-    c.claimable = 20n * HYPE;
-    arrange(c);
-    const collector = makeCollector(c);
-    await collector.tick();
-    await collector.tick();
-    expect(collector.blockedReason()).toMatch(reason);
-    expect(stageOf(c)).toBe('none');
-    expect(c.elysium.prepared).toHaveLength(0);
-  });
+    const same = makeCollector(c, { settings: { payoutAddress: DEV } });
+    await same.tick();
+    expect(same.blockedReason()).toMatch(/same address/);
 
-  it('starts nothing when the dev wallet and the payout wallet are the same', async () => {
-    const c = makeChains({ payoutAddress: DEV });
-    c.claimable = 20n * HYPE;
-    const collector = makeCollector(c);
-    await collector.tick();
-    expect(collector.blockedReason()).toMatch(/same address/);
-    expect(stageOf(c)).toBe('none');
-  });
+    c.facts = { recipient: addr(0x999), quoteNative: true };
+    const other = makeCollector(c);
+    await other.tick();
+    expect(other.blockedReason()).toMatch(/not the dev wallet/);
 
-  it('waits out the rollup before looking, and skips the release if someone else already sent it', async () => {
-    const c = makeChains();
-    c.claimable = 6n * HYPE;
-    const collector = makeCollector(c);
-    for (let i = 0; i < 20 && stageOf(c) !== 'bridge'; i++) {
-      await collector.tick();
-      c.clock.advance(31_000);
-    }
-    expect(stageOf(c)).toBe('bridge');
-    const calls = c.bridgeCalls;
-    for (let i = 0; i < 10; i++) {
-      c.clock.advance(HOUR);
-      await collector.tick();
-    }
-    expect(c.bridgeCalls).toBe(calls); // 10 hours in: not one request spent on it
+    c.facts = { recipient: DEV, quoteNative: false };
+    const notHype = makeCollector(c);
+    await notHype.tick();
+    expect(notHype.blockedReason()).toMatch(/not paired with HYPE/);
 
-    c.clock.advance(11 * HOUR);
-    await collector.tick();
-    expect(stageOf(c)).toBe('bridge'); // looked, not confirmed yet
-
-    // A stranger sends the claim. It pays only the destination, so the HYPE is simply there.
-    const w = JSON.parse(c.db.get<{ withdrawal: string }>('SELECT withdrawal FROM collections WHERE id = 1')?.withdrawal ?? '{}') as { position: string; valueWei: string };
-    c.spent.add(w.position);
-    c.hyperevm.balance += BigInt(w.valueWei);
-    c.clock.advance(31 * 60_000);
-    await collector.tick();
-    expect(stageOf(c)).toBe('to_core');
-    await runToEnd(c, { limit: 60 });
-    expect(batch(c)?.status).toBe('done');
-    expect(c.hyperevm.mined.map((t) => t.req.to)).toEqual([addr(0x2222)]);
-    expectOwnFundsUntouched(c);
-  });
-
-  it('a claim too small to cover gas and the bridge minimum is set aside, not withdrawn', async () => {
-    const c = makeChains({ minClaimWei: 1n });
-    c.claimable = GAS + GAS_CEILING + 10n ** 14n; // leaves 0.0001 HYPE, under the 0.001 minimum
-    await runToEnd(c, { limit: 20 });
-    expect(batch(c)?.status).toBe('stuck');
-    expect(batch(c)?.error).toMatch(/does not cover gas/);
-    expect(c.elysium.mined.map((t) => t.req.to)).toEqual([addr(0x400c)]);
+    c.facts = { recipient: DEV, quoteNative: true };
+    c.fees.trouble = "the hook is not one Montra's registry lists";
+    const planted = makeCollector(c);
+    await planted.tick();
+    expect(planted.blockedReason()).toMatch(/registry/);
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
   });
 });
 
-describe('fee collector: small pieces', () => {
-  it('rounds a sell limit up, within the exchange rules', () => {
-    // 5 significant figures, at most 8 - szDecimals decimals.
-    expect(sellLimit(49.50001, 2)).toBe('49.501');
-    expect(sellLimit(49.5, 2)).toBe('49.5');
-    expect(sellLimit(0.123456789, 2)).toBe('0.12346');
-    expect(sellLimit(1234.5601, 2)).toBe('1234.6');
-    expect(sellLimit(0.0123456789, 2)).toBe('0.012346');
-    expect(Number(sellLimit(68.4321 * 0.99, 2))).toBeGreaterThanOrEqual(68.4321 * 0.99);
-    expect(() => sellLimit(0, 2)).toThrow();
+/* ------------------------- what Relay's answer must say ------------------------- */
+
+const ORDER_ID = `0x${'ab'.repeat(32)}`;
+const REQUEST_ID = `0x${'cd'.repeat(32)}`;
+const HL_USDC = '0x00000000000000000000000000000000';
+const AMOUNT = 2n * HYPE;
+const want = { amountWei: AMOUNT, payout: PAYOUT, router: RELAY_ROUTER_ELYSIUM };
+
+/** An answer shaped like Relay's real one for Elysium HYPE to Hyperliquid USDC. Amounts out are in 8 decimals. */
+function answer(): Record<string, any> {
+  return {
+    requestId: REQUEST_ID,
+    steps: [
+      {
+        id: 'deposit',
+        kind: 'transaction',
+        status: 'incomplete',
+        data: { from: DEV, to: RELAY_ROUTER_ELYSIUM, data: `0xcd6e13f7${'00'.repeat(40)}${ORDER_ID.slice(2)}${'11'.repeat(20)}`, value: AMOUNT.toString(), chainId: 99901 },
+        check: { endpoint: `/intents/status/v3?requestId=${REQUEST_ID}`, method: 'GET' },
+      },
+    ],
+    details: {
+      recipient: PAYOUT.toUpperCase().replace('0X', '0x'),
+      currencyIn: { currency: { chainId: 99901, address: '0x0000000000000000000000000000000000000000', symbol: 'HYPE', decimals: 18 }, amount: AMOUNT.toString() },
+      currencyOut: { currency: { chainId: 1337, address: HL_USDC, symbol: 'USDC', decimals: 8 }, amount: '13986753500', minimumAmount: '13916819700' },
+    },
+    protocol: {
+      v2: {
+        orderId: ORDER_ID,
+        orderData: {
+          output: { chainId: 'hyperliquid', payments: [{ recipient: PAYOUT, currency: HL_USDC, minimumAmount: '13916819700', expectedAmount: '13986753500' }] },
+        },
+      },
+    },
+  };
+}
+
+describe("fee collector: what Relay's answer must say before anything is signed", () => {
+  it('accepts a sound order and reads its amounts as USDC', () => {
+    const q = checkQuote(answer(), want);
+    expect(q).toEqual({
+      requestId: REQUEST_ID,
+      tx: { to: RELAY_ROUTER_ELYSIUM, data: answer().steps[0].data.data, valueWei: AMOUNT },
+      expectedMicro: 139_867_535,
+      minimumMicro: 139_168_197,
+    });
+    // The older endpoint put the transaction in a list of one on the step: the same order.
+    const old = answer();
+    const { data, ...step } = old.steps[0];
+    old.steps[0] = { ...step, requestId: REQUEST_ID, items: [{ status: 'incomplete', data }] };
+    delete old.requestId;
+    expect(checkQuote(old, want)).toEqual(q);
   });
 
-  it('names orders by batch and sequence, and reads wei to 8 decimals', () => {
-    expect(cloidFor(1, 1)).toBe('0xc011ec70000000000001000000000001');
-    expect(cloidFor(255, 16)).toHaveLength(34);
-    expect(cloidFor(2, 1)).not.toBe(cloidFor(1, 2));
-    expect(hype(10n * HYPE + 123_456_789n)).toBe(10.00000000);
-    expect(hype(1_234_567_890_000_000_000n)).toBe(1.23456789);
+  const refused: [string, (a: Record<string, any>) => void, RegExp][] = [
+    ['goes to another contract', (a) => (a.steps[0].data.to = addr(0xbad)), /not Relay's router/],
+    ['carries a different amount', (a) => (a.steps[0].data.value = (AMOUNT + 1n).toString()), /does not carry the amount/],
+    ['is on another chain', (a) => (a.steps[0].data.chainId = 999), /not on Elysium/],
+    ['has no call data', (a) => (a.steps[0].data.data = '0x'), /no call data/],
+    ['asks for a second step', (a) => a.steps.push({ ...a.steps[0], id: 'approve' }), /expected one step, got 2/],
+    ['asks for a signature, not a transaction', (a) => (a.steps[0].kind = 'signature'), /not a deposit transaction/],
+    ['has no request id', (a) => delete a.requestId, /no request id/],
+    ['delivers to someone else', (a) => (a.details.recipient = addr(0xbad)), /recipient is not the payout wallet/],
+    ['delivers on another chain', (a) => (a.details.currencyOut.currency.chainId = 999), /not USDC in a Hyperliquid perp balance/],
+    ['delivers another token', (a) => (a.details.currencyOut.currency.address = '0x6d1e7cde53ba9467b783cb7c530ce054'), /not USDC in a Hyperliquid perp balance/],
+    ['takes another amount in', (a) => (a.details.currencyIn.amount = '1'), /not the amount asked for/],
+    ['takes another token in', (a) => (a.details.currencyIn.currency.address = addr(0x1)), /not HYPE on Elysium/],
+    ['carries no order', (a) => delete a.protocol, /no order to check/],
+    ['funds an order it does not name', (a) => (a.protocol.v2.orderId = `0x${'ef'.repeat(32)}`), /does not name the order/],
+    ['funds an order that pays someone else', (a) => (a.protocol.v2.orderData.output.payments[0].recipient = addr(0xbad)), /does not pay the payout wallet/],
+    ['funds an order that pays two parties', (a) => a.protocol.v2.orderData.output.payments.push({ recipient: addr(0xbad), currency: HL_USDC, minimumAmount: '1' }), /pays 2 parties/],
+    ['funds an order that pays another token', (a) => (a.protocol.v2.orderData.output.payments[0].currency = addr(0x2)), /does not pay USDC/],
+    ['funds an order that delivers elsewhere', (a) => (a.protocol.v2.orderData.output.chainId = 'base'), /does not deliver on Hyperliquid/],
+    ['promises less in the order than in the summary', (a) => (a.protocol.v2.orderData.output.payments[0].minimumAmount = '13916819701'), /disagrees with itself/],
+    ['has a minimum above what it expects', (a) => ((a.details.currencyOut.minimumAmount = null), (a.protocol.v2.orderData.output.payments[0].minimumAmount = '99999999999999')), /minimum is above/],
+    ['writes an amount that is not a number', (a) => (a.details.currencyOut.amount = '1e9'), /not a whole amount/],
+  ];
+  for (const [name, spoil, why] of refused) {
+    it(`refuses an order that ${name}`, () => {
+      const a = answer();
+      spoil(a);
+      expect(() => checkQuote(a, want)).toThrow(RelayRefusal);
+      expect(() => checkQuote(a, want)).toThrow(why);
+    });
+  }
+
+  it('refuses anything that is not an answer at all', () => {
+    for (const junk of [null, 'ok', [], {}, { steps: [] }]) expect(() => checkQuote(junk, want)).toThrow(RelayRefusal);
+  });
+
+  it('reads a status as delivered only when the delivery is named', () => {
+    expect(readStatus({ status: 'success', txHashes: ['0xAA'] })).toEqual({ state: 'delivered', hashes: ['0xAA'] });
+    expect(readStatus({ status: 'success', txHashes: [] })).toEqual({ state: 'pending' });
+    expect(readStatus({ status: 'success' })).toEqual({ state: 'pending' });
+    expect(readStatus({ status: 'refund', details: 'slippage' })).toEqual({ state: 'refunded', reason: 'slippage' });
+    // A failure is usually retried or refunded by Relay; it is final only when Relay says no refund follows.
+    expect(readStatus({ status: 'failure' })).toEqual({ state: 'pending' });
+    expect(readStatus({ status: 'failure', refundFailReason: 'blocked' })).toEqual({ state: 'failed', reason: 'blocked' });
+    expect(readStatus({ status: 'waiting' })).toEqual({ state: 'waiting' });
+    for (const s of ['pending', 'submitted', 'depositing', 'something-new']) expect(readStatus({ status: s })).toEqual({ state: 'pending' });
+    expect(readStatus(null)).toEqual({ state: 'pending' });
   });
 });
 
-describe('fee collector: settings and the key', () => {
+describe("fee collector: talking to Relay's API", () => {
+  type Call = { url: string; init: RequestInit | undefined };
+  const api = (respond: (call: Call) => Response | Promise<Response>, apiKey = 'test-key-not-real') => {
+    const calls: Call[] = [];
+    const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = { url: String(url), init };
+      calls.push(call);
+      return respond(call);
+    }) as typeof fetch;
+    return { calls, relay: new RelayApi({ baseUrl: 'https://relay.test/', apiKey, devAddress: DEV, payoutAddress: PAYOUT, router: RELAY_ROUTER_ELYSIUM, fetch: fetchFake }) };
+  };
+  const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  it('asks for HYPE on Elysium to USDC in the payout wallet, refundable to the dev wallet, with its key', async () => {
+    const { calls, relay } = api(() => json(answer()));
+    const q = await relay.quote(AMOUNT, 50);
+    expect(q.requestId).toBe(REQUEST_ID);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://relay.test/quote/v3');
+    expect(calls[0]?.init?.method).toBe('POST');
+    expect((calls[0]?.init?.headers as Record<string, string>)['x-api-key']).toBe('test-key-not-real');
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      user: DEV,
+      recipient: PAYOUT,
+      refundTo: DEV,
+      originChainId: 99901,
+      originCurrency: '0x0000000000000000000000000000000000000000',
+      destinationChainId: 1337,
+      destinationCurrency: HL_USDC,
+      amount: AMOUNT.toString(),
+      tradeType: 'EXACT_INPUT',
+      slippageTolerance: '50',
+    });
+  });
+
+  it('asks for a price without an order behind it', async () => {
+    const { calls, relay } = api(() => json({ details: answer().details }));
+    expect(await relay.price(AMOUNT)).toEqual({ expectedMicro: 139_867_535 });
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.indicativeQuote).toBe(true);
+    expect(body.slippageTolerance).toBeUndefined();
+    // Even a price is checked: it must be for the payout wallet.
+    const wrong = answer().details;
+    wrong.recipient = addr(0xbad);
+    await expect(api(() => json({ details: wrong })).relay.price(AMOUNT)).rejects.toThrow(RelayRefusal);
+  });
+
+  it('tells an answer it must not act on from one it should simply ask again', async () => {
+    const refusedKey = api(() => json({ message: 'Unauthorized: Check API Key or API session', errorCode: 'UNAUTHORIZED_QUOTE' }, 401));
+    await expect(refusedKey.relay.quote(AMOUNT, 50)).rejects.toThrow(RelayRefusal);
+    await expect(refusedKey.relay.quote(AMOUNT, 50)).rejects.toThrow(/401 UNAUTHORIZED_QUOTE/);
+    const tooMuch = api(() => json({ message: 'Quote amount exceeds the maximum for this pair', errorCode: 'AMOUNT_TOO_HIGH' }, 400));
+    await expect(tooMuch.relay.quote(AMOUNT, 50)).rejects.toThrow(RelayRefusal);
+
+    for (const status of [429, 500, 503]) {
+      const busy = api(() => json({ message: 'slow down' }, status));
+      const err = await busy.relay.quote(AMOUNT, 50).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(RelayRefusal);
+    }
+    const offline = api(() => {
+      throw new Error('getaddrinfo ENOTFOUND');
+    });
+    const err = await offline.relay.quote(AMOUNT, 50).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(RelayRefusal);
+    expect(String(err)).toMatch(/could not be reached/);
+  });
+
+  it('reads the status of an order, and never takes an unreadable one for an outcome', async () => {
+    const { calls, relay } = api(() => json({ status: 'success', txHashes: ['0xfeed'] }));
+    expect(await relay.status(REQUEST_ID)).toEqual({ state: 'delivered', hashes: ['0xfeed'] });
+    expect(calls[0]?.url).toBe(`https://relay.test/intents/status/v3?requestId=${REQUEST_ID}`);
+    await expect(api(() => json({ message: 'nope' }, 500)).relay.status(REQUEST_ID)).rejects.toThrow(/Relay answered 500/);
+  });
+});
+
+describe('fee collector: the payout wallet as its own ledger shows it', () => {
+  it('counts USDC that came in to the perp balance, and nothing else', async () => {
+    const t = 1_800_000_000_000;
+    const updates: HlLedgerUpdate[] = [
+      // Relay's delivery: a USDC send from its solver into the payout wallet's perp balance.
+      { time: t + 1, hash: '0xAAA1', delta: { type: 'send', user: addr(0x501), destination: PAYOUT, token: 'USDC', amount: '116.293228', sourceDex: '', destinationDex: '' } },
+      // A plain transfer in.
+      { time: t + 2, hash: '0xaaa2', delta: { type: 'internalTransfer', user: addr(0x502), destination: PAYOUT, usdc: '10.5', fee: '0' } },
+      // Money going out, another token coming in, and a send to a spot balance: none of them is an arrival.
+      { time: t + 3, hash: '0xaaa3', delta: { type: 'send', user: PAYOUT, destination: addr(0x503), token: 'USDC', amount: '5', sourceDex: '', destinationDex: '' } },
+      { time: t + 4, hash: '0xaaa4', delta: { type: 'send', user: addr(0x504), destination: PAYOUT, token: 'HYPE', amount: '3', sourceDex: 'spot', destinationDex: 'spot' } },
+      { time: t + 5, hash: '0xaaa5', delta: { type: 'send', user: addr(0x505), destination: PAYOUT, token: 'USDC', amount: '7', sourceDex: 'spot', destinationDex: 'spot' } },
+    ];
+    const asked: [string, number][] = [];
+    const exchange = {
+      ledgerUpdates: async (user: string, start: number) => {
+        asked.push([user, start]);
+        return updates;
+      },
+    } as unknown as Exchange;
+    const ledger = new HyperliquidPayoutLedger(exchange, PAYOUT.toUpperCase().replace('0X', '0x'));
+    expect(await ledger.inbound(t)).toEqual([
+      { hash: '0xaaa1', micro: 116_293_228, time: t + 1 },
+      { hash: '0xaaa2', micro: 10_500_000, time: t + 2 },
+    ]);
+    expect(asked).toEqual([[PAYOUT, t]]);
+  });
+});
+
+describe('fee collector: settings and the keys', () => {
   const base = { KEEPER_MODE: 'dry-run', TOKEN_ADDRESS: addr(0x70), PAYOUT_ADDRESS: PAYOUT, DB_PATH: ':memory:' };
+  /** A network that must never be reached. */
+  const noNetwork = (async () => {
+    throw new Error('the network is not to be used here');
+  }) as unknown as typeof fetch;
 
   it('is off unless switched on, and off in demo whatever is set', () => {
     expect(loadConfig(base).collector.enabled).toBe(false);
     expect(loadConfig({ KEEPER_MODE: 'demo', COLLECTOR: 'on' }).collector.enabled).toBe(false);
     const on = loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV });
-    expect(on.collector).toMatchObject({ enabled: true, devAddress: DEV, minClaimHype: 1, everyMinutes: 5, maxSlippagePct: 1, maxOrderUsd: 2000 });
-    expect(on.collector.hyperevmRpc).toBe('https://rpc.hyperliquid.xyz/evm');
-    // A node of your own is used for reading; sending stays on Montra's RPC unless that is changed too.
-    const own = loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, ELYSIUM_RPC: 'https://elysium.example/rpc' });
+    expect(on.collector).toMatchObject({ enabled: true, devAddress: DEV, minClaimHype: 1, everyMinutes: 5, maxSlippagePct: 2, maxOrderUsd: 2000 });
+    // Relay, its router on Elysium and the RPC the deposit leaves through all have defaults.
+    expect(on.collector).toMatchObject({ relayApi: RELAY_API_URL, relayRouter: RELAY_ROUTER_ELYSIUM, relaySendRpc: ELYSIUM_GENERAL_RPC });
+    expect(RELAY_ROUTER_ELYSIUM).toBe('0x0729e2a4716d9f7dd17858d5d504426d228697f7');
+    const own = loadConfig({
+      ...base,
+      COLLECTOR: 'on',
+      DEV_ADDRESS: DEV,
+      ELYSIUM_RPC: 'https://elysium.example/rpc',
+      RELAY_SEND_RPC: 'https://elysium.example/send',
+      RELAY_ROUTER: addr(0x7e1a),
+      RELAY_API: 'https://relay.example',
+    });
+    // A node of your own is used for reading; the claim still goes through Montra's RPC unless that is changed too.
     expect(own.elysiumRpc).toBe('https://elysium.example/rpc');
     expect(own.collector.elysiumSendRpc).toBe('https://rpc.montramarkets.xyz');
-    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, ELYSIUM_SEND_RPC: 'https://elysium.example/send' }).collector.elysiumSendRpc).toBe('https://elysium.example/send');
+    expect(own.collector).toMatchObject({ relaySendRpc: 'https://elysium.example/send', relayRouter: addr(0x7e1a), relayApi: 'https://relay.example' });
     expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '60' }).collector.everyMinutes).toBe(60);
     expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '0' })).toThrow();
+    // A setting from before, when fees crossed HyperEVM, is still accepted and simply unused.
+    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, HYPEREVM_RPC: 'https://rpc.hyperliquid.xyz/evm' }).collector.enabled).toBe(true);
   });
 
   it('refuses settings that cannot work', () => {
@@ -453,34 +852,43 @@ describe('fee collector: settings and the key', () => {
     expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_MAX_SLIPPAGE_PCT: '20' })).toThrow(ConfigError);
     const live = { ...base, KEEPER_MODE: 'live', PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key', COLLECTOR: 'on', DEV_ADDRESS: DEV };
     expect(() => loadConfig(live)).toThrow(/DEV_PRIVATE_KEY/);
-    // The API process never needs either key.
+    expect(() => loadConfig({ ...live, DEV_PRIVATE_KEY: 'placeholder-not-a-key' })).toThrow(/RELAY_API_KEY/);
+    expect(loadConfig({ ...live, DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'placeholder-not-a-key' }).collector.enabled).toBe(true);
+    // The API process never needs any of the keys. Nor does a rehearsal.
     expect(loadConfig({ ...live, PAYOUT_PRIVATE_KEY: '' }, { role: 'api' }).collector.enabled).toBe(true);
+    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV }).collector.enabled).toBe(true);
+    // No key is ever copied into the settings.
+    const text = JSON.stringify(loadConfig({ ...live, DEV_PRIVATE_KEY: 'placeholder-dev-key', RELAY_API_KEY: 'placeholder-relay-key' }));
+    expect(text).not.toContain('placeholder-dev-key');
+    expect(text).not.toContain('placeholder-relay-key');
   });
 
-  it('takes the key out of the environment even when it is not used, and never builds a signer outside live mode', () => {
+  it('takes both keys out of the environment even when they are not used, and never builds a signer outside live mode', () => {
     const w = makeWorld();
-    const env: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
-    expect(buildCollector(w.ctx, env)).toBeNull(); // demo: off
+    const env: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'placeholder-not-a-key' };
+    expect(buildCollector(w.ctx, env, { fetch: noNetwork })).toBeNull(); // demo: off
     expect(env['DEV_PRIVATE_KEY']).toBeUndefined();
+    expect(env['RELAY_API_KEY']).toBeUndefined();
 
-    // A dry run with the collector on is a rehearsal: built without a key, and a key lying around is dropped unread.
+    // A dry run with the collector on is a rehearsal: built without a key, and keys lying around are dropped.
     const cfg = testConfig({
       mode: 'dry-run',
       tokenAddress: addr(0x70),
       payoutAddress: PAYOUT,
       collector: { ...testConfig().collector, enabled: true, devAddress: DEV },
     });
-    const env2: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
-    expect(buildCollector({ ...w.ctx, cfg, mode: 'dry-run' }, env2)).not.toBeNull();
+    const env2: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'placeholder-not-a-key' };
+    expect(buildCollector({ ...w.ctx, cfg, mode: 'dry-run' }, env2, { fetch: noNetwork })).not.toBeNull();
     expect(env2['DEV_PRIVATE_KEY']).toBeUndefined();
+    expect(env2['RELAY_API_KEY']).toBeUndefined();
 
     // Live mode with a key that is not one refuses to start.
-    const env3: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
-    expect(() => buildCollector({ ...w.ctx, cfg: { ...cfg, mode: 'live' }, mode: 'live' }, env3)).toThrow(/DEV_PRIVATE_KEY must be/);
+    const env3: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'placeholder-not-a-key' };
+    expect(() => buildCollector({ ...w.ctx, cfg: { ...cfg, mode: 'live' }, mode: 'live' }, env3, { fetch: noNetwork })).toThrow(/DEV_PRIVATE_KEY must be/);
     expect(env3['DEV_PRIVATE_KEY']).toBeUndefined();
   });
 
-  it('waits for the token: before launch it is not started, but a wrong key is still caught', () => {
+  it('waits for the token: before launch it is not started, but wrong keys are still caught and Relay is checked', async () => {
     const w = makeWorld();
     const waiting = testConfig({
       mode: 'live',
@@ -492,19 +900,29 @@ describe('fee collector: settings and the key', () => {
     // A throwaway key made for this test. It has never held anything.
     const key = generatePrivateKey();
     const mine = privateKeyToAccount(key).address.toLowerCase();
-
-    // The right key for the dev wallet: nothing to collect from yet, so no collector, and the key is dropped.
-    const ok: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: key };
     const cfgOk = { ...waiting, collector: { ...waiting.collector, devAddress: mine } };
-    expect(buildCollector({ ...ctx, cfg: cfgOk }, ok)).toBeNull();
-    expect(ok['DEV_PRIVATE_KEY']).toBeUndefined();
 
-    // A key that is not one, or one for another wallet, stops the start now and not on launch day.
-    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: 'placeholder-not-a-key' })).toThrow(/DEV_PRIVATE_KEY must be/);
-    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: key })).toThrow(/does not belong to DEV_ADDRESS/);
+    // The right key for the dev wallet: nothing to collect from yet, so no collector, and the keys are dropped.
+    // Relay is asked once for a real order (which is never funded), so its key and its answer are checked now.
+    const asked: string[] = [];
+    const relayAnswers = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return new Response(JSON.stringify({ message: 'Unauthorized', errorCode: 'UNAUTHORIZED_QUOTE' }), { status: 401 });
+    }) as typeof fetch;
+    const ok: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: key, RELAY_API_KEY: 'placeholder-not-a-key' };
+    expect(buildCollector({ ...ctx, cfg: cfgOk }, ok, { fetch: relayAnswers })).toBeNull();
+    expect(ok['DEV_PRIVATE_KEY']).toBeUndefined();
+    expect(ok['RELAY_API_KEY']).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual([`${RELAY_API_URL}/quote/v3`]);
+
+    // A key that is not one, or one for another wallet, or no Relay key, stops the start now and not on launch day.
+    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'x' }, { fetch: noNetwork })).toThrow(/DEV_PRIVATE_KEY must be/);
+    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: key, RELAY_API_KEY: 'x' }, { fetch: noNetwork })).toThrow(/does not belong to DEV_ADDRESS/);
+    expect(() => buildCollector({ ...ctx, cfg: cfgOk }, { DEV_PRIVATE_KEY: key }, { fetch: noNetwork })).toThrow(/RELAY_API_KEY is missing/);
 
     // A dry run before launch needs no key and starts nothing.
-    expect(buildCollector({ ...ctx, cfg: { ...waiting, mode: 'dry-run' }, mode: 'dry-run' }, {})).toBeNull();
+    expect(buildCollector({ ...ctx, cfg: { ...waiting, mode: 'dry-run' }, mode: 'dry-run' }, {}, { fetch: noNetwork })).toBeNull();
   });
 });
 
@@ -542,65 +960,75 @@ describe('fee collector: reading and building real transactions', () => {
     expect(fees.claimedWei(receipt([]))).toBeNull();
   });
 
-  it('withdraws to the dev wallet itself and reads the withdrawal back from the rollup event', () => {
-    const req = fees.withdrawRequest(3n * HYPE);
-    expect(req.to).toBe(REAL_ARBSYS);
-    expect(req.valueWei).toBe(3n * HYPE);
-    expect(req.data.slice(10 + 24)).toBe(DEV.slice(2));
-
-    const abi = parseAbi([
-      'event L2ToL1Tx(address caller, address indexed destination, uint256 indexed hash, uint256 indexed position, uint256 arbBlockNum, uint256 ethBlockNum, uint256 timestamp, uint256 callvalue, bytes data)',
-    ]);
-    const topics = encodeEventTopics({ abi, eventName: 'L2ToL1Tx', args: { destination: DEV as Hex, hash: 77n, position: 8006n } }) as Hex[];
-    const data = encodeAbiParameters(
-      [{ type: 'address' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'bytes' }],
-      [DEV as Hex, 14415463n, 52723493n, 1796116245n, 3n * HYPE, '0x'],
-    );
-    const w = fees.withdrawalIn({ ok: true, gasCostWei: 1n, logs: [{ address: REAL_ARBSYS.toLowerCase(), topics, data }] });
-    expect(w).toEqual({
-      position: '8006',
-      caller: DEV,
-      destination: DEV,
-      l2Block: '14415463',
-      l1Block: '52723493',
-      timestamp: '1796116245',
-      valueWei: (3n * HYPE).toString(),
-      data: '0x',
-    });
-  });
-
-  it('refuses to build a bridge claim for anything but the dev wallet paying itself', async () => {
-    const none = {} as unknown as PublicClient;
-    const bridge = new ElysiumBridge({ elysium: none, hyperevm: none, devAddress: DEV, log: silentLogger });
-    const w = { position: '1', caller: DEV, destination: DEV, l2Block: '1', l1Block: '1', timestamp: '1', valueWei: '1', data: '0x' as Hex };
-    await expect(bridge.releaseRequest({ ...w, destination: addr(0x999) })).rejects.toThrow(/not the dev wallet/);
-    await expect(bridge.releaseRequest({ ...w, caller: addr(0x999) })).rejects.toThrow(/not the dev wallet/);
-    await expect(bridge.releaseRequest({ ...w, data: '0x1234' })).rejects.toThrow(/not the dev wallet/);
-    expect(bridge.toCoreRequest(5n)).toEqual({ to: HYPE_TO_CORE, data: '0x', valueWei: 5n });
-  });
-
-  it('signs for the next nonce with a fee cap of twice the base fee, and names the hash before sending', async () => {
-    const client = {
+  // No key anywhere: the "account" only serializes what it is asked to sign.
+  const account = { address: DEV, signTransaction: async (tx: Parameters<typeof serializeTransaction>[0]) => serializeTransaction(tx) } as unknown as LocalAccount;
+  const client = (over: Record<string, unknown> = {}) =>
+    ({
       getBlock: async () => ({ baseFeePerGas: 500_000_000n }),
       estimateGas: async () => 100_000n,
       getTransactionCount: async () => 7,
-      estimateMaxPriorityFeePerGas: async () => 0n,
-    } as unknown as PublicClient;
-    // No key anywhere: the "account" only serializes what it is asked to sign.
-    const account = { address: DEV, signTransaction: async (tx: Parameters<typeof serializeTransaction>[0]) => serializeTransaction(tx) } as unknown as LocalAccount;
-    const wallet = new ViemWallet({ chain: 'elysium', client, address: DEV, account });
-    const req = fees.withdrawRequest(2n * HYPE);
+      ...over,
+    }) as unknown as PublicClient;
+
+  it('signs for the next nonce with a fee cap of twice the base fee, and names the hash before sending', async () => {
+    const wallet = new ViemWallet({ client: client(), address: DEV, account });
+    const req = { to: RELAY_ROUTER_ELYSIUM, data: '0xcd6e13f7' as Hex, valueWei: 2n * HYPE };
     const prepared = await wallet.prepare(req);
     const tx = parseTransaction(prepared.raw);
-    expect(tx).toMatchObject({ chainId: 99901, nonce: 7, to: REAL_ARBSYS, value: 2n * HYPE, maxFeePerGas: 1_000_000_000n, gas: 135_000n });
+    expect(tx).toMatchObject({ chainId: 99901, nonce: 7, to: RELAY_ROUTER_ELYSIUM, data: '0xcd6e13f7', value: 2n * HYPE, maxFeePerGas: 1_000_000_000n, gas: 135_000n });
     // Elysium takes no tip.
     expect(tx.maxPriorityFeePerGas ?? 0n).toBe(0n);
     expect(prepared.nonce).toBe(7);
     expect(prepared.hash).toMatch(/^0x[0-9a-f]{64}$/);
-    expect(await wallet.maxCostWei(req)).toBe(135_000n * 1_000_000_000n);
+    expect(await wallet.maxFeePerGasWei()).toBe(1_000_000_000n);
 
     // Without an account there is nothing to sign with, and a key for another wallet is refused outright.
-    await expect(new ViemWallet({ chain: 'elysium', client, address: DEV, account: null }).prepare(req)).rejects.toThrow(/rehearsal/);
-    expect(() => new ViemWallet({ chain: 'elysium', client, address: addr(0x999), account })).toThrow(/does not belong/);
+    await expect(new ViemWallet({ client: client(), address: DEV, account: null }).prepare(req)).rejects.toThrow(/rehearsal/);
+    expect(() => new ViemWallet({ client: client(), address: addr(0x999), account })).toThrow(/does not belong/);
+  });
+
+  it('tells a transaction that would revert from a node that did not answer', async () => {
+    const req = { to: RELAY_ROUTER_ELYSIUM, data: '0xcd6e13f7' as Hex, valueWei: HYPE };
+    const reverting = new ViemWallet({
+      client: client({
+        estimateGas: async () => {
+          throw new Error('Execution reverted with reason: TooLittleReceived.\n\nRaw Call Arguments: ...');
+        },
+      }),
+      address: DEV,
+      account,
+    });
+    const err = await reverting.prepare(req).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WouldRevert);
+    expect(String(err)).toMatch(/TooLittleReceived/);
+
+    const offline = new ViemWallet({
+      client: client({
+        estimateGas: async () => {
+          throw new Error('fetch failed: ECONNRESET');
+        },
+      }),
+      address: DEV,
+      account,
+    });
+    const other = await offline.prepare(req).catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(Error);
+    expect(other).not.toBeInstanceOf(WouldRevert);
+  });
+
+  it('sends the deposit through the general RPC while reading and signing stay where they were', async () => {
+    const sentMain: string[] = [];
+    const sentGeneral: string[] = [];
+    const main = new ViemWallet({ client: client({ sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: string }) => void sentMain.push(serializedTransaction) }), address: DEV, account });
+    const general = { sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: string }) => void sentGeneral.push(serializedTransaction) } as unknown as PublicClient;
+    const via = new SendVia(main, general);
+    const prepared = await via.prepare({ to: RELAY_ROUTER_ELYSIUM, data: '0xcd6e13f7' as Hex, valueWei: HYPE });
+    expect(await via.nextNonce()).toBe(7);
+    expect(await via.maxFeePerGasWei()).toBe(1_000_000_000n);
+    await via.broadcast(prepared.raw);
+    expect(sentGeneral).toEqual([prepared.raw]);
+    expect(sentMain).toEqual([]);
   });
 });
+
+const HOUR = 60 * MINUTE;

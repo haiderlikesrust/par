@@ -71,10 +71,11 @@ describe('configuration', () => {
     expect(() => loadConfig({ ...ready, PAYOUT_PRIVATE_KEY: undefined })).toThrow(/PAYOUT_PRIVATE_KEY/);
     expect(() => loadConfig({ ...ready, WATCHLIST: addr(1) })).toThrow(/WATCHLIST/);
     // The fee collector may be switched on ahead of time. It is checked now and waits for the token.
-    const collecting = { ...ready, COLLECTOR: 'on', DEV_ADDRESS: addr(0xde), DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
+    const collecting = { ...ready, COLLECTOR: 'on', DEV_ADDRESS: addr(0xde), DEV_PRIVATE_KEY: 'placeholder-not-a-key', RELAY_API_KEY: 'placeholder-not-a-key' };
     expect(loadConfig(collecting)).toMatchObject({ tokenAddress: null, collector: { enabled: true, devAddress: addr(0xde) } });
     expect(() => loadConfig({ ...collecting, DEV_ADDRESS: undefined })).toThrow(/DEV_ADDRESS/);
     expect(() => loadConfig({ ...collecting, DEV_PRIVATE_KEY: undefined })).toThrow(/DEV_PRIVATE_KEY/);
+    expect(() => loadConfig({ ...collecting, RELAY_API_KEY: undefined })).toThrow(/RELAY_API_KEY/);
     expect(() => loadConfig({ ...collecting, DEV_ADDRESS: PAYOUT })).toThrow(/different wallets/);
     // A dry run is the same: nothing to watch yet.
     expect(loadConfig({ KEEPER_MODE: 'dry-run' })).toMatchObject({ mode: 'dry-run', tokenAddress: null, watchlist: [] });
@@ -180,11 +181,11 @@ describe('database files', () => {
     expect(tables).toEqual([
       'balance_checkpoints',
       'bucket_ledger',
-      'collection_orders',
-      'collection_txs',
-      'collections',
       'events',
+      'fee_batches',
       'fee_snapshots',
+      'fee_transfers',
+      'fee_txs',
       'holders',
       'liquidations',
       'meta_kv',

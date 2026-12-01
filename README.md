@@ -129,49 +129,62 @@ Only one keeper can run against a database at a time; a second one refuses to st
 
 ### Moving fees into the pool
 
-Creator fees accrue in HYPE on Elysium. Getting them to the payout wallet takes about a day because of the rollup's challenge period. The keeper can make the whole trip itself, or you can make it by hand. Either way the keeper notices the deposit and splits it 70/30 between the two pools, and the Shield page shows fees still unclaimed on Elysium separately, so nobody mistakes them for money already in the pool.
+Creator fees accrue in HYPE on Elysium. The pool is USDC on Hyperliquid. The keeper can move them itself, through [Relay](https://relay.link), in a couple of minutes, or you can move them by hand. Either way the keeper notices the deposit and splits it 70/30 between the two pools, and the Shield page shows fees still unclaimed on Elysium separately, so nobody mistakes them for money already in the pool.
 
 #### Automatic: the fee collector (`COLLECTOR=on`)
 
-The **dev wallet** (the wallet the pool pays on Montra) does every step and ends by sending USDC to the payout wallet:
+The **dev wallet** (the wallet the pool pays on Montra) signs two kinds of transaction, both on Elysium:
 
-1. **Claims** the creator fees on Elysium, It looks every `COLLECT_EVERY_MINUTES` (5 by default) and claims once at least `COLLECT_MIN_HYPE` is waiting, so on a quiet day it claims rarely and on a busy one often. Every claim is its own trip with its own gas, which is what the minimum is for.
-2. **Withdraws** that HYPE to itself on HyperEVM, and about a day later sends the claim on the rollup's outbox.
-3. **Moves** it to Hyperliquid and **sells** it for USDC, in orders of at most `COLLECT_MAX_ORDER_USD`, never more than `COLLECT_MAX_SLIPPAGE_PCT` under the best bid, and not at all while the spot bid is that far under HYPE's perp price.
-4. **Sends** the USDC to `PAYOUT_ADDRESS`.
+1. **It claims** the creator fees. It looks every `COLLECT_EVERY_MINUTES` (5 by default) and claims once at least `COLLECT_MIN_HYPE` is waiting, so on a quiet day it claims rarely and on a busy one often.
+2. **It hands the HYPE to Relay**, in transfers of at most `COLLECT_MAX_ORDER_USD`. Relay swaps it and delivers **USDC straight to `PAYOUT_ADDRESS`** on Hyperliquid, usually within seconds. Elysium's own bridge would take about a day; this is why the collector does not use it.
 
-What it is built to guarantee:
+A transfer counts as done only when the payout wallet's own Hyperliquid ledger shows the USDC. Relay saying "delivered" is not enough.
 
-- **It moves only what it claimed.** Each collection is a batch with exact amounts. Whatever else the dev wallet holds, on any of the three venues, is left alone; gas comes out of the batch.
-- **Three destinations, fixed in code:** the dev wallet itself (the withdrawal), Hyperliquid's system address (the hop to spot), and the payout wallet (the final send). Nothing in the settings can point it anywhere else.
-- **Nothing is repeated after a crash.** Every transaction and order is written to the database before it is sent, and each step first re-reads what really happened (a receipt, a fill, a ledger entry).
-- **The `KILL` file stops it**, mid-trip included. In `dry-run` it is a rehearsal: it logs what it would claim and what would block it, and signs nothing.
+**What is checked before anything is signed.** Relay is a third party: the collector asks its API for one transaction and signs it. Before signing, the answer must say all of this, or it is refused:
+
+- one step, a transaction on Elysium, to **Relay's router** (an address fixed in the code, not taken from the answer), carrying exactly the HYPE asked for;
+- delivery of USDC to the payout wallet on Hyperliquid, and nowhere else;
+- an order that pays the payout wallet and nobody else, which the transaction names;
+- an order that cannot deliver less than HYPE's price on Hyperliquid minus `COLLECT_MAX_SLIPPAGE_PCT` (2% by default).
+
+The transaction's data is Relay's and is not decoded. It can only spend the HYPE the transaction carries (no token approval is ever given), which is what `COLLECT_MAX_ORDER_USD` caps: a wrong answer from Relay can cost one transfer at most.
+
+What else it is built to guarantee:
+
+- **It moves only what it claimed.** Each collection is a batch with exact amounts. Whatever else the dev wallet holds is left alone; gas comes out of the batch.
+- **Nothing is repeated after a crash.** Every transaction is written to the database before it is sent, and each step first re-reads what really happened (a receipt, Relay's status, the payout ledger).
+- **Nothing is claimed that cannot be moved.** While Relay will not quote the route (a wrong key, the route closed), no claim is made, so fees stay in the pool on Elysium and not in a hot wallet.
+- **The `KILL` file stops it**, mid-trip included. In `dry-run` it is a rehearsal: it logs what it would claim, what Relay would pay for it and what would block it, and signs nothing.
 - **A problem a retry will not fix sets the batch aside** and stops new ones until you have looked. Start once with `COLLECTOR_RETRY=<batch id>` to put it back to work.
 
 What it needs:
 
 - A pool paired with **native HYPE** that pays `DEV_ADDRESS` directly (not a split, not the holders).
-- The dev wallet's Hyperliquid account in plain **standard** mode (not unified, not portfolio margin), and different from the payout wallet.
-- About 0.01 HYPE for gas on Elysium and on HyperEVM to start with. After that, gas comes out of what is collected.
+- A **Relay API key** in `RELAY_API_KEY`. It is free: create an App at [dashboard.relay.link](https://dashboard.relay.link) and copy its key. The key cannot move money.
+- About **0.1 HYPE** in the dev wallet on Elysium for gas to start with. After that, gas comes out of what is collected. The dev wallet needs nothing on HyperEVM or Hyperliquid.
+- The **payout wallet already active on Hyperliquid** (it has received USDC before). Hyperliquid charges $1 the first time money reaches a new account, and that would come out of the first transfer.
 - `NETWORK=mainnet`. Elysium has no test network.
 
-> **The risk, plainly.** `DEV_PRIVATE_KEY` is the key of the wallet that owns the fee stream. Montra lets that wallet hand the stream to another address in one transaction, with no confirmation step. Anyone who gets the key (a server break-in, a leaked `.env`, a backup) can take every future fee for good, not just what is in transit. If that is not acceptable, leave the collector off and move fees by hand.
+What it costs: Relay's fee and its swap, about 0.4 to 0.7% of each transfer in practice plus a few cents, against only gas on the rollup's own bridge.
+
+> **The risks, plainly.** `DEV_PRIVATE_KEY` is the key of the wallet that owns the fee stream. Montra lets that wallet hand the stream to another address in one transaction, with no confirmation step. Anyone who gets the key (a server break-in, a leaked `.env`, a backup) can take every future fee for good, not just what is in transit. And every transfer depends on Relay delivering: if it does not, Relay refunds the deposit to the dev wallet on Elysium, possibly as USDC and not HYPE, and the batch waits for you. If either is not acceptable, leave the collector off and move fees by hand.
 
 **First run.** None of this has been run with a real key or real funds, and there is no test network to try it on, so the first run is the test:
 
-1. Run `dry-run` with `COLLECTOR=on` and `DEV_ADDRESS` set. The "collector rehearsal" log line says what it would claim and names anything blocking it.
-2. Go live while only a little is claimable, with `COLLECT_MIN_HYPE` set just under it (a few dollars' worth is enough).
-3. Follow the batch in the log: `fees claimed` → `withdrawal started` → about a day → `HYPE released on HyperEVM` → `HYPE moved to Hyperliquid` → `HYPE sold` → `collection complete`. Then check the deposit on the Shield page.
+1. Start the keeper with `COLLECTOR=on` before the token exists. The log says `Relay check passed` if the key works and Relay's order for 1 HYPE is one the collector would sign, or `Relay check FAILED` with the reason.
+2. Go live while only a little is claimable, with `COLLECT_MIN_HYPE` set just under it (a few dollars' worth is enough, but more than $5).
+3. Follow the batch in the log: `fees claimed` → `transfer through Relay quoted` → `HYPE handed to Relay` → `USDC arrived in the payout wallet` → `collection complete`. Then check the deposit on the Shield page.
 4. Only after one batch has gone all the way through, raise `COLLECT_MIN_HYPE`.
 
-What was checked without a key, against the live chains: the claim simulated as a real pool's recipient, a real outbox claim simulated end to end, the HYPE/USDC market lookup, and every read. What could not be: any signed transaction or order.
+What was checked without a key, against the live services: Relay's real orders for this route pass the collector's checks, and the same orders with the recipient changed are refused; every read. What could not be: Relay's key-only endpoint, any signed transaction, and a real delivery.
+
+If the log says `collector is waiting: Relay offers too little for the HYPE`, the order could have delivered less than the limit allows. It keeps asking; raise `COLLECT_MAX_SLIPPAGE_PCT` if it never clears.
 
 #### By hand
 
 1. Claim the creator share on the token's Montra page.
-2. Withdraw the HYPE from Elysium to HyperEVM (about a day), then claim it on HyperEVM.
-3. Move the HYPE from HyperEVM to your Hyperliquid spot balance, and sell it for USDC.
-4. Transfer the USDC from spot to perps, then send it to the payout wallet.
+2. Move the HYPE out of Elysium: with Relay's own app (minutes, for a fee), or with the rollup's bridge to HyperEVM (about a day, gas only) and then on to Hyperliquid, where you sell it for USDC.
+3. Get the USDC into the payout wallet's perp balance on Hyperliquid.
 
 ## Testnet checklist (not verifiable without your wallet)
 
