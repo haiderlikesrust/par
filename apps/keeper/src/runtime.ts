@@ -70,7 +70,7 @@ interface Adapters {
  * Chooses adapters by mode. This is the only place a signer that can move
  * money is constructed, and only in live mode.
  */
-function buildAdapters(cfg: KeeperConfig, log: Logger): Adapters {
+function buildAdapters(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv): Adapters {
   if (cfg.mode === 'demo') {
     const exchange = new FakeExchange(systemClock);
     const chain = new FakeChain(systemClock);
@@ -81,7 +81,7 @@ function buildAdapters(cfg: KeeperConfig, log: Logger): Adapters {
 
   // The signer first: if the key is missing or wrong, nothing else is built.
   const signer: Signer =
-    cfg.mode === 'live' ? LiveSigner.fromEnv(cfg, log.child('signer')) : new DryRunSigner(log.child('signer'), cfg.payoutAddress);
+    cfg.mode === 'live' ? LiveSigner.fromEnv(cfg, log.child('signer'), env) : new DryRunSigner(log.child('signer'), cfg.payoutAddress);
   const exchange = new HyperliquidExchange({ apiUrl: cfg.hlApiUrl, wsUrl: cfg.hlWsUrl, clock: systemClock, log: log.child('hl') });
   const chain = cfg.tokenAddress
     ? new ElysiumChain({ rpcUrl: cfg.elysiumRpc, token: cfg.tokenAddress, hook: cfg.hookAddress, poolId: cfg.poolId, log: log.child('elysium') })
@@ -131,12 +131,17 @@ async function step(log: Logger, name: string, fn: () => Promise<unknown> | unkn
  * open sends, then the payout ledger, then the holder index, then wallets,
  * then the liquidation sweep.
  */
-export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<KeeperHandle> {
+/**
+ * `env` is where the keys are read from. Whoever reads a key removes it from
+ * `env`, so a caller that may have to try again (a keeper waiting for another
+ * to hand over the database) passes a fresh copy each time.
+ */
+export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJS.ProcessEnv = process.env): Promise<KeeperHandle> {
   const log = logger ?? createLogger(cfg.logLevel, 'keeper');
   const db = openDb(cfg.dbPath, cfg.mode);
   let adapters: Adapters;
   try {
-    adapters = buildAdapters(cfg, log);
+    adapters = buildAdapters(cfg, log, env);
   } catch (e) {
     db.close();
     throw e;
@@ -157,11 +162,21 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     isKilled: killFileCheck(cfg.killFile),
   };
   const jobs = buildJobs(ctx);
+  // The database first. A keeper that cannot have it yet is a standby: it must
+  // reach nothing outside (the collector asks Relay a question as it is built).
+  try {
+    jobs.housekeeping.acquireLease();
+  } catch (e) {
+    ctx.exchange.close();
+    db.close();
+    throw e;
+  }
   // Like the signer: if the dev wallet's key is missing or wrong, nothing is started.
   let collector: Collector | null;
   try {
-    collector = buildCollector(ctx);
+    collector = buildCollector(ctx, env);
   } catch (e) {
+    jobs.housekeeping.releaseLease();
     ctx.exchange.close();
     db.close();
     throw e;
@@ -186,14 +201,6 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     log.info('keeper stopped');
     resolveStopped();
   };
-
-  try {
-    jobs.housekeeping.acquireLease();
-  } catch (e) {
-    ctx.exchange.close();
-    db.close();
-    throw e;
-  }
 
   log.info('keeper starting', {
     mode: cfg.mode,

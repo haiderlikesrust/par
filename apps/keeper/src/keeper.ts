@@ -3,6 +3,7 @@ import { ConfigError, loadConfig } from './config';
 import { LeaseError } from './jobs/housekeeping';
 import { createLogger } from './log';
 import { startKeeper, type KeeperHandle } from './runtime';
+import { forOneStart, takeSecrets, type Secrets } from './secrets';
 import { errMsg, sleep } from './util';
 
 const STANDBY_RETRY_MS = 1_000;
@@ -41,6 +42,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const log = createLogger(cfg.logLevel, 'keeper');
+  // The keys leave the environment here, once. Each attempt at starting gets its own copy,
+  // because the first attempt may only find that another keeper still holds the database.
+  let secrets: Secrets | null = takeSecrets(process.env);
 
   let state: State = 'standby';
   let keeper: KeeperHandle | null = null;
@@ -65,7 +69,7 @@ async function main(): Promise<void> {
   let waitingSince: number | null = null;
   while (!closing && !keeper) {
     try {
-      keeper = await startKeeper(cfg, log);
+      keeper = await startKeeper(cfg, log, forOneStart(secrets ?? {}));
     } catch (e) {
       if (!(e instanceof LeaseError)) throw e;
       if (waitingSince === null) {
@@ -75,6 +79,8 @@ async function main(): Promise<void> {
       await sleep(STANDBY_RETRY_MS);
     }
   }
+  // Started or stopping: either way nothing will ask for the keys again.
+  secrets = null;
   if (!keeper) return;
 
   state = 'active';
