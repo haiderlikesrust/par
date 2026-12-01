@@ -4,11 +4,13 @@ Parry is three processes, built from one [`Dockerfile`](../Dockerfile) with thre
 
 | Dokploy application | Build stage | What it is | Domain | Port | Volume |
 |---|---|---|---|---|---|
-| `parry-web` | `web` | The Next.js site: landing, terminal, Shield, Queue, Docs | `useparry.trade` | 3000 | `parry-web-static` |
-| `parry-api` | `api` | The keeper's read-only API. Holds no key | `api.useparry.trade` | 8787 | `parry-data` |
-| `parry-keeper` | `keeper` | The worker that watches holders and sends rescues and refunds. Holds the payout key, opens no port | none | none | `parry-data` |
+| `web` | `web` | The Next.js site: landing, terminal, Shield, Queue, Docs | `useparry.trade` | 3000 | `parry-web-static` |
+| `api` | `api` | The keeper's read-only API. Holds no key | `api.useparry.trade` | 8787 | `parry-data` |
+| `keeper` | `keeper` | The worker that watches holders and sends rescues and refunds. Holds the payout key, opens no port | none | none | `parry-data` |
 
-The keeper and the API share one SQLite file on the `parry-data` volume. There is no separate database service.
+All three live in the Dokploy project `parry` (Dokploy shows them as `parry-web-…`, `parry-api-…` and `parry-keeper-…`). The keeper and the API share one SQLite file on the `parry-data` volume. There is no separate database service.
+
+This is the setup that is running now. The steps below are how it was built, for when it has to be rebuilt or copied.
 
 ## Why Applications and not a Compose service
 
@@ -30,12 +32,14 @@ Point DNS at the server (three `A` records to the VPS's IP): `useparry.trade`, `
 
 ## Set up
 
-Create the three applications in one Dokploy project. Do `parry-keeper` first: it creates the database the API reads.
+Create the three applications in one Dokploy project. Do the keeper first: it creates the database the API reads.
 
-### 1. `parry-keeper`
+**Where the code comes from.** The repository is public, so each application uses the **Git** provider with the URL `https://github.com/haiderlikesrust/par.git` and branch `main`. That needs no access to be granted. To use the **GitHub** provider instead (which deploys on every push without a webhook), first give Dokploy's GitHub app access to the `par` repository in GitHub's settings.
 
-- **Create Service → Application**, name `parry-keeper`.
-- **General:** provider GitHub, repository `haiderlikesrust/par`, branch `main`.
+### 1. `keeper`
+
+- **Create Service → Application**, name `keeper`.
+- **General → Provider:** the **Git** tab, repository URL and branch as above.
 - **Build Type:** Dockerfile. **Docker File** `Dockerfile`, **Docker Context Path** `.`, **Docker Build Stage** `keeper`.
 - **Environment:** paste [`deploy/dokploy.keeper.env.example`](../deploy/dokploy.keeper.env.example). For the first deploy leave `KEEPER_MODE=demo`: a public preview with sample data, labelled "Demo data", that needs no keys.
 - **Advanced → Volumes:** add a **Volume Mount**, volume name `parry-data`, mount path `/app/apps/keeper/data`.
@@ -43,9 +47,9 @@ Create the three applications in one Dokploy project. Do `parry-keeper` first: i
 - Apply the zero-downtime settings below with the **keeper** health check, then **Deploy**.
 - The log should end with `keeper running`.
 
-### 2. `parry-api`
+### 2. `api`
 
-- **Create Service → Application**, name `parry-api`, same repository and branch.
+- **Create Service → Application**, name `api`, same repository and branch.
 - **Build Type:** Dockerfile, **Docker Build Stage** `api`.
 - **Environment:** paste [`deploy/dokploy.api.env.example`](../deploy/dokploy.api.env.example). `KEEPER_MODE` and `NETWORK` must match the keeper's. **Never put `PAYOUT_PRIVATE_KEY` here.**
 - **Advanced → Volumes:** the same **Volume Mount**: volume name `parry-data`, mount path `/app/apps/keeper/data`.
@@ -53,9 +57,9 @@ Create the three applications in one Dokploy project. Do `parry-keeper` first: i
 - Apply the zero-downtime settings with the **API** health check, then **Deploy**.
 - Check `https://api.useparry.trade/v1/health`. It should show `"ok": true`.
 
-### 3. `parry-web`
+### 3. `web`
 
-- **Create Service → Application**, name `parry-web`, same repository and branch.
+- **Create Service → Application**, name `web`, same repository and branch.
 - **Build Type:** Dockerfile, **Docker Build Stage** `web`.
 - **Environment:** nothing. The site's settings are public and are baked in when it is built; the defaults in the `Dockerfile` already point at `useparry.trade` and `api.useparry.trade`. To change one, add it under **Build-time Arguments** (for example `NEXT_PUBLIC_HL_NETWORK=testnet`).
 - **Advanced → Volumes:** a **Volume Mount**, volume name `parry-web-static`, mount path `/app/apps/web/.next/static`.
@@ -68,15 +72,24 @@ Create the three applications in one Dokploy project. Do `parry-keeper` first: i
 In **Advanced → Cluster Settings**:
 
 - **Replicas:** `1`. A second keeper would only sit in standby, and one website and one API are plenty.
-- **Swarm Settings → Update Config:**
+- **Swarm Settings → Update Config** and **Rollback Config.** Newer Dokploy versions show these as a form, older ones as JSON. The values are the same:
+
+  | Field | Update Config | Rollback Config |
+  |---|---|---|
+  | Parallelism | `1` | `1` |
+  | Delay | `0` | `0` |
+  | Failure Action | Rollback | Pause |
+  | Monitor | `60000000000` | `60000000000` |
+  | Max Failure Ratio | `0` | `0` |
+  | Order | **Start First** | **Start First** |
+
   ```json
   { "Parallelism": 1, "Delay": 0, "FailureAction": "rollback", "Monitor": 60000000000, "MaxFailureRatio": 0, "Order": "start-first" }
   ```
-- **Swarm Settings → Rollback Config:**
   ```json
   { "Parallelism": 1, "Delay": 0, "FailureAction": "pause", "Monitor": 60000000000, "MaxFailureRatio": 0, "Order": "start-first" }
   ```
-- **Swarm Settings → Health Check:** the same check that is built into each image. Paste it anyway, so an update never starts without one.
+- **Swarm Settings → Health Check:** optional. Each image already carries its own health check, and Swarm uses it. These are the same checks, if you want them visible in Dokploy too.
 
   Website:
   ```json
@@ -95,7 +108,12 @@ Durations in these fields are in nanoseconds (5000000000 is 5 seconds).
 
 ### Autodeploy (optional)
 
-Turn on **Autodeploy** in each application so every push to `main` deploys all three the same way.
+With the **Git** provider a push does not deploy by itself. Either:
+
+- add each application's **Webhook URL** (on its **Deployments** tab) as a webhook in the GitHub repository, for push events; or
+- switch the three applications to the **GitHub** provider, after giving Dokploy's GitHub app access to the repository.
+
+Until then, deploy by pressing **Deploy** on each application.
 
 ## Check an update yourself
 
