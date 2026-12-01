@@ -44,7 +44,12 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): 
     return hook && poolId ? { hook, poolId } : null;
   };
 
+  // Reading (fees waiting, bridge proofs) goes to the configured Elysium node.
+  // Sending goes through the RPC that relays into Elysium's inbox, which is
+  // Montra's unless told otherwise; the dev wallet's nonce and receipts are
+  // read from that same RPC so they always agree with what it accepted.
   const elysium = publicClient('elysium', cfg.elysiumRpc);
+  const elysiumSend = c.elysiumSendRpc === cfg.elysiumRpc ? elysium : publicClient('elysium', c.elysiumSendRpc);
   const hyperevm = publicClient('hyperevm', c.hyperevmRpc);
   const clog = log.child('collector');
 
@@ -62,7 +67,7 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): 
       maxSlippagePct: c.maxSlippagePct,
       maxOrderUsd: c.maxOrderUsd,
     },
-    elysium: new ViemWallet({ chain: 'elysium', client: elysium, address: devAddress, account }),
+    elysium: new ViemWallet({ chain: 'elysium', client: elysiumSend, address: devAddress, account }),
     hyperevm: new ViemWallet({ chain: 'hyperevm', client: hyperevm, address: devAddress, account }),
     fees: new MontraFees({ pool, devAddress, elysium, claimable: async () => (pool() && ctx.chain ? ctx.chain.creatorClaimable() : null) }),
     bridge: new ElysiumBridge({ elysium, hyperevm, devAddress, log: clog }),

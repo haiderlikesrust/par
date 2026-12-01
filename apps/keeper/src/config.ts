@@ -14,6 +14,8 @@ import type { LogLevel } from './log';
 
 /** Montra's website. A token's page there is `<site>/token/<address>`. */
 const MONTRA_SITE = 'https://montramarkets.xyz';
+/** Montra's public Elysium RPC: reads anything, and relays Montra's own transactions. */
+const MONTRA_RPC = 'https://rpc.montramarkets.xyz';
 
 const address = z
   .string()
@@ -54,7 +56,7 @@ const EnvSchema = z.object({
   TOKEN_ADDRESS: opt(address),
   POOL_ID: opt(hex32),
   HOOK_ADDRESS: opt(address),
-  ELYSIUM_RPC: z.preprocess(blank, z.string().url().default('https://rpc.montramarkets.xyz')),
+  ELYSIUM_RPC: z.preprocess(blank, z.string().url().default(MONTRA_RPC)),
   MONTRA_API: z.preprocess(blank, z.string().url().default('https://api.montramarkets.xyz')),
   INDEX_FROM_BLOCK: opt(z.coerce.number().int().min(0)),
   INDEX_LAG_BLOCKS: z.preprocess(blank, z.coerce.number().int().min(0).max(1000).default(3)),
@@ -87,6 +89,10 @@ const EnvSchema = z.object({
   COLLECTOR: z.preprocess(blank, z.enum(['off', 'on']).default('off')),
   DEV_ADDRESS: opt(address),
   HYPEREVM_RPC: opt(z.string().url()),
+  // Where the collector SENDS on Elysium. Montra's RPC is the one that relays a
+  // signed transaction into Elysium's inbox, so this stays on it by default even
+  // when ELYSIUM_RPC (used for reading) points at a node of your own.
+  ELYSIUM_SEND_RPC: z.preprocess(blank, z.string().url().default(MONTRA_RPC)),
   COLLECT_MIN_HYPE: z.preprocess(blank, z.coerce.number().min(0.05).default(1)),
   COLLECT_EVERY_MINUTES: z.preprocess(blank, z.coerce.number().min(1).default(5)),
   COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(1)),
@@ -106,6 +112,8 @@ export interface CollectorConfig {
   /** The wallet the pool pays. Its key, in live mode, comes from DEV_PRIVATE_KEY and is never stored here. */
   devAddress: string | null;
   hyperevmRpc: string;
+  /** The Elysium RPC the dev wallet sends through. Reading uses `elysiumRpc`. */
+  elysiumSendRpc: string;
   /** A claim smaller than this is left to grow. */
   minClaimHype: number;
   /** The shortest gap between two claims, in minutes. */
@@ -293,6 +301,7 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       enabled: collecting,
       devAddress: e.DEV_ADDRESS ?? null,
       hyperevmRpc: e.HYPEREVM_RPC ?? 'https://rpc.hyperliquid.xyz/evm',
+      elysiumSendRpc: e.ELYSIUM_SEND_RPC,
       minClaimHype: e.COLLECT_MIN_HYPE,
       everyMinutes: e.COLLECT_EVERY_MINUTES,
       maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,

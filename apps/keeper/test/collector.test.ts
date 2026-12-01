@@ -436,6 +436,11 @@ describe('fee collector: settings and the key', () => {
     const on = loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV });
     expect(on.collector).toMatchObject({ enabled: true, devAddress: DEV, minClaimHype: 1, everyMinutes: 5, maxSlippagePct: 1, maxOrderUsd: 2000 });
     expect(on.collector.hyperevmRpc).toBe('https://rpc.hyperliquid.xyz/evm');
+    // A node of your own is used for reading; sending stays on Montra's RPC unless that is changed too.
+    const own = loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, ELYSIUM_RPC: 'https://elysium.example/rpc' });
+    expect(own.elysiumRpc).toBe('https://elysium.example/rpc');
+    expect(own.collector.elysiumSendRpc).toBe('https://rpc.montramarkets.xyz');
+    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, ELYSIUM_SEND_RPC: 'https://elysium.example/send' }).collector.elysiumSendRpc).toBe('https://elysium.example/send');
     expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '60' }).collector.everyMinutes).toBe(60);
     expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '0' })).toThrow();
   });
