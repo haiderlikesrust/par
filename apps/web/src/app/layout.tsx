@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Archivo, Geist, Geist_Mono } from 'next/font/google';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
+import { LaunchBanner } from '@/components/layout/LaunchBanner';
 import { Providers } from './providers';
 import './globals.css';
 
@@ -41,6 +42,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="flex min-h-full flex-col">
         <Providers>
           <Header />
+          {/* Reading the path suspends on routes with dynamic params, so it sits in its own boundary. */}
+          <Suspense fallback={null}>
+            <LaunchBanner />
+          </Suspense>
           {/* Leaves room for the phone tab bar. */}
           <div className="flex flex-1 flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
             {children}

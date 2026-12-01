@@ -2,20 +2,24 @@
 
 import { Pill } from '@/components/ui/primitives';
 import { IS_TESTNET } from '@/lib/env';
-import { useKeeperHealth } from '@/lib/keeper';
+import { useKeeperHealth, usePrelaunch } from '@/lib/keeper';
 
 /**
  * Says plainly when the Shield numbers are not real money: sample data in
  * demo mode, a rehearsal in dry-run, or nothing at all if the keeper is down.
+ * Before the token has an address it says that instead: the numbers are real,
+ * but there is nothing to cover yet.
  */
 export function ModeBadge() {
   const { data, isError } = useKeeperHealth();
+  const prelaunch = usePrelaunch();
 
   return (
     <span className="hidden items-center gap-2 sm:flex">
       {IS_TESTNET && <Pill tone="warn">Testnet</Pill>}
       {isError && <Pill tone="down">Shield offline</Pill>}
       {data?.mode === 'demo' && <Pill tone="warn">Demo data</Pill>}
+      {prelaunch && <Pill tone="warn">Token not launched</Pill>}
       {data?.mode === 'dry-run' && <Pill tone="warn">Dry run</Pill>}
       {data?.mode === 'live' && data.paused && <Pill tone="down">Shield paused</Pill>}
     </span>

@@ -22,6 +22,7 @@ export type ReasonCode =
   | 'UNSUPPORTED_ACCOUNT_MODE'
   | 'ISOLATED_ONLY'
   | 'STALE_DATA'
+  | 'NOT_LAUNCHED'
   | 'PAUSED';
 
 /* ------------------------------ tier and age ------------------------------ */

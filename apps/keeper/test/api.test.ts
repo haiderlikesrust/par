@@ -16,7 +16,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../src/api/app';
 import { HintWriter, openReadOnly, type Store } from '../src/db';
-import { addr, flush } from './helpers';
+import { KV } from '../src/core/coverage';
+import { PAYOUT, addr, flush, fund, makeWorld } from './helpers';
 import { makeDemoWorld, type DemoWorld } from './helpers-demo';
 
 /* The shared response types, restated as strict schemas: an extra or a missing field fails. */
@@ -38,6 +39,7 @@ const reason = z.enum([
   'UNSUPPORTED_ACCOUNT_MODE',
   'ISOLATED_ONLY',
   'STALE_DATA',
+  'NOT_LAUNCHED',
   'PAUSED',
 ]);
 const envelope = { mode: z.enum(['demo', 'dry-run', 'live']), asOf: z.number().int() };
@@ -564,5 +566,77 @@ describe('read API in demo mode', () => {
       expect(text).not.toMatch(/Infinity|NaN/);
       expect(schemas.wallet.safeParse(JSON.parse(text)).success, address).toBe(true);
     }
+  });
+});
+
+describe('read API before the token launches', () => {
+  // Live mode with everything in place except TOKEN_ADDRESS: no holder index, no supply, no price.
+  const prelaunch = () => {
+    const w = makeWorld({ cfg: { mode: 'live', tokenAddress: null, buyUrl: null }, noChain: true });
+    w.db.kvDel(KV.supply);
+    w.db.kvDel(KV.avgPrice);
+    w.jobs.housekeeping.acquireLease();
+    const app = createApp({ cfg: w.cfg, db: () => w.db, hint: () => undefined, clock: w.clock });
+    const get = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+      const res = await app.request(path);
+      expect(res.status, path).toBe(200);
+      const parsed = schema.safeParse(await res.json());
+      if (!parsed.success) throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
+      return parsed.data;
+    };
+    return { w, get };
+  };
+
+  it('is up, in live mode, with no sample figures anywhere', async () => {
+    const { w, get } = prelaunch();
+    expect(await get('/v1/health', schemas.health)).toMatchObject({ mode: 'live', ok: true, paused: false, indexerBlock: null });
+
+    const t = await get('/v1/token', schemas.token);
+    expect(t).toMatchObject({
+      mode: 'live',
+      configured: false,
+      address: null,
+      buyUrl: null,
+      priceUsd: null,
+      marketCapUsd: null,
+      volume24hUsd: null,
+      change24hPct: null,
+      holders: null,
+      // The fee the token launches with, so the site never says "0%".
+      feePct: 3,
+    });
+    expect(t.tiers.map((x) => [x.minTokens, x.minUsd, x.holders])).toEqual([[null, null, 0], [null, null, 0], [null, null, 0]]);
+
+    const p = await get('/v1/pool', schemas.pool);
+    expect(p.protection.balanceUsd + p.refund.balanceUsd).toBe(0);
+    expect(p.totals).toEqual({ inflowUsd: 0, rescues: 0, rescuedUsd: 0, refundedUsd: 0, walletsRescued: 0, holdersCovered: 0, holdersWatched: 0 });
+    expect(p.unclaimedFees).toBeNull();
+    expect((await get('/v1/rescues', schemas.rescues)).items).toEqual([]);
+    expect((await get('/v1/queue', schemas.queue)).items).toEqual([]);
+    expect((await get('/v1/activity', schemas.activity)).items).toEqual([]);
+
+    const c = await get('/v1/config', schemas.config);
+    expect(c).toMatchObject({ mode: 'live', tokenAddress: null, payoutAddress: PAYOUT });
+    w.db.close();
+  });
+
+  it('tells a wallet the token is not out, not that data is late', async () => {
+    const { w, get } = prelaunch();
+    const v = await get(`/v1/wallet/${addr(0x77)}`, schemas.wallet);
+    expect(v).toMatchObject({ status: 'unknown', reason: 'NOT_LAUNCHED', tier: null, balanceTier: null, bag: { tokens: 0, sharePct: 0 } });
+    w.db.close();
+  });
+
+  it('shows money that really reached the payout wallet, and never an old token card', async () => {
+    const { w, get } = prelaunch();
+    await fund(w, 1_000);
+    const p = await get('/v1/pool', schemas.pool);
+    expect(p.protection.balanceUsd).toBe(700);
+    expect(p.refund.balanceUsd).toBe(300);
+    // A card saved by an earlier run with a token must not come back as this token's price.
+    w.db.kvSetJson(KV.tokenCard, { symbol: 'OLD', name: 'Old', priceUsd: 9, marketCapUsd: 9, volume24hUsd: 9, change24hPct: 9, holders: 9, totalFeePips: 10_000 });
+    w.clock.advance(60_000);
+    expect(await get('/v1/token', schemas.token)).toMatchObject({ symbol: 'PARRY', name: 'Parry', priceUsd: null, holders: null, feePct: 3 });
+    w.db.close();
   });
 });

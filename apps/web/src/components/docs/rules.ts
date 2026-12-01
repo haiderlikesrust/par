@@ -14,6 +14,8 @@ export interface Rules {
   /** `live`: read from the keeper. Otherwise the built-in rule set is shown. */
   status: 'live' | 'loading' | 'offline';
   mode: KeeperMode | null;
+  /** The keeper is set up for real, but the token has no address yet. */
+  prelaunch: boolean;
   network: Network;
   payoutAddress: string | null;
   tokenAddress: string | null;
@@ -80,11 +82,13 @@ export function useRules(): Rules {
     return {
       status: live ? 'live' : isError ? 'offline' : 'loading',
       mode: live?.mode ?? null,
+      prelaunch: !!live && live.mode !== 'demo' && !live.tokenAddress,
       network: live?.network ?? NETWORK,
       payoutAddress: live?.payoutAddress ?? null,
       tokenAddress: live?.tokenAddress ?? null,
       buyUrl: token?.configured ? token.buyUrl : null,
-      feePct: token?.feePct ?? 3,
+      // Before launch the pool has not reported a fee, so the planned one is quoted.
+      feePct: token?.feePct || 3,
       tiers,
       unifiedAccounts: live?.unifiedAccounts ?? 'cover',
       cfg,

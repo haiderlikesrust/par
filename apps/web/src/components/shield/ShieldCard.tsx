@@ -5,7 +5,7 @@ import type { WalletResponse } from '@parry/shared';
 import { Pill, Skeleton, TierPill } from '@/components/ui/primitives';
 import { fmtDuration, fmtPct, fmtUsd } from '@/lib/format';
 import type { AccountRisk } from '@/lib/hl/account';
-import { REASON_TEXT, STATUS_LABEL, STATUS_TONE, allowanceText, rescuesText } from '@/lib/shield';
+import { REASON_TEXT, allowanceText, rescuesText, statusPill } from '@/lib/shield';
 import { HealthMeter } from './HealthMeter';
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -59,8 +59,8 @@ export function ShieldCard({
         <div className="flex items-center gap-1.5">
           {shield?.tier && <TierPill tier={shield.tier} />}
           {address && shield && !shieldError && (
-            <Pill tone={unsupported ? 'neutral' : STATUS_TONE[shield.status]} dot>
-              {unsupported ? 'Not covered' : STATUS_LABEL[shield.status]}
+            <Pill tone={unsupported ? 'neutral' : statusPill(shield).tone} dot>
+              {unsupported ? 'Not covered' : statusPill(shield).label}
             </Pill>
           )}
         </div>

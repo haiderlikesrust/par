@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { encodeAbiParameters, encodeEventTopics, parseAbi, parseTransaction, serializeTransaction, toEventSelector, type LocalAccount, type PublicClient } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { buildCollector } from '../src/collector';
 import { cloidFor, hype, sellLimit } from '../src/collector/collector';
 import { ARBSYS as REAL_ARBSYS, ElysiumBridge, HYPE_TO_CORE, MontraFees, ViemWallet } from '../src/collector/live/evm';
@@ -477,6 +478,33 @@ describe('fee collector: settings and the key', () => {
     const env3: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
     expect(() => buildCollector({ ...w.ctx, cfg: { ...cfg, mode: 'live' }, mode: 'live' }, env3)).toThrow(/DEV_PRIVATE_KEY must be/);
     expect(env3['DEV_PRIVATE_KEY']).toBeUndefined();
+  });
+
+  it('waits for the token: before launch it is not started, but a wrong key is still caught', () => {
+    const w = makeWorld();
+    const waiting = testConfig({
+      mode: 'live',
+      tokenAddress: null,
+      payoutAddress: PAYOUT,
+      collector: { ...testConfig().collector, enabled: true, devAddress: DEV },
+    });
+    const ctx = { ...w.ctx, cfg: waiting, mode: 'live' as const };
+    // A throwaway key made for this test. It has never held anything.
+    const key = generatePrivateKey();
+    const mine = privateKeyToAccount(key).address.toLowerCase();
+
+    // The right key for the dev wallet: nothing to collect from yet, so no collector, and the key is dropped.
+    const ok: NodeJS.ProcessEnv = { DEV_PRIVATE_KEY: key };
+    const cfgOk = { ...waiting, collector: { ...waiting.collector, devAddress: mine } };
+    expect(buildCollector({ ...ctx, cfg: cfgOk }, ok)).toBeNull();
+    expect(ok['DEV_PRIVATE_KEY']).toBeUndefined();
+
+    // A key that is not one, or one for another wallet, stops the start now and not on launch day.
+    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: 'placeholder-not-a-key' })).toThrow(/DEV_PRIVATE_KEY must be/);
+    expect(() => buildCollector(ctx, { DEV_PRIVATE_KEY: key })).toThrow(/does not belong to DEV_ADDRESS/);
+
+    // A dry run before launch needs no key and starts nothing.
+    expect(buildCollector({ ...ctx, cfg: { ...waiting, mode: 'dry-run' }, mode: 'dry-run' }, {})).toBeNull();
   });
 });
 

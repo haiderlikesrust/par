@@ -161,7 +161,11 @@ export function QueueView() {
         ) : isError ? (
           <Empty title="The queue is unavailable right now">The Shield service did not answer. This page retries on its own.</Empty>
         ) : waiting.length === 0 ? (
-          <Empty title="Nobody is waiting">Every queued refund has been paid.</Empty>
+          <Empty title="Nobody is waiting">
+            {s && s.settled === 0
+              ? 'No liquidation has been queued yet. The first one shows here.'
+              : 'Every queued refund has been paid.'}
+          </Empty>
         ) : (
           <Table items={waiting} mine={mine} />
         )}

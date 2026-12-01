@@ -158,6 +158,9 @@ function RulesStatus({ r }: { r: Rules }) {
       {r.mode === 'demo' && (
         <span className="text-warn">Demo data: pool figures are samples, and no real funds are involved yet.</span>
       )}
+      {r.prelaunch && (
+        <span className="text-warn">$PARRY has not launched yet: these are the rules it starts with.</span>
+      )}
       {r.mode === 'dry-run' && <span className="text-warn">Dry run: the keeper is watching but not sending.</span>}
     </p>
   );

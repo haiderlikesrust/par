@@ -18,6 +18,7 @@ const FACTS = [
 export function TokenSection() {
   const { data, isLoading } = useToken();
   const live = !!data?.configured;
+  const prelaunch = !!data && data.mode !== 'demo' && !data.configured;
   const price =
     data?.priceUsd == null
       ? '—'
@@ -36,7 +37,8 @@ export function TokenSection() {
     { label: 'Market cap', value: fmtUsdCompact(data?.marketCapUsd) },
     { label: '24h volume', value: fmtUsdCompact(data?.volume24hUsd) },
     { label: 'Holders', value: data?.holders == null ? '—' : data.holders.toLocaleString('en-US') },
-    { label: 'Pool fee', value: `${data?.feePct ?? 3}%` },
+    // Before launch the pool has not reported a fee, so the planned one is shown.
+    { label: 'Pool fee', value: `${data?.feePct || 3}%` },
   ];
 
   return (
@@ -97,7 +99,9 @@ export function TokenSection() {
                 {shortAddr(data.address)} ↗
               </a>
             ) : (
-              <span className="text-xs text-warn">Not launched yet · sample figures</span>
+              <span className="text-xs text-warn">
+                {data?.mode === 'demo' ? 'Not launched yet · sample figures' : 'Not launched yet'}
+              </span>
             )}
           </div>
           <dl className="grid grid-cols-2 gap-px bg-ink-700 sm:grid-cols-3">
@@ -111,8 +115,9 @@ export function TokenSection() {
             ))}
           </dl>
           <p className="border-t border-ink-700 px-5 py-4 text-xs leading-relaxed text-fog-500">
-            Prices are set by trading alone and can fall to almost nothing. Only the address
-            shown here, once launched, is the real $PARRY.
+            {prelaunch
+              ? '$PARRY is not trading yet, so it has no contract address and no price. Any token using this name today is not Parry. The real address will be shown here at launch.'
+              : 'Prices are set by trading alone and can fall to almost nothing. Only the address shown here, once launched, is the real $PARRY.'}
           </p>
         </div>
       </div>

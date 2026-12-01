@@ -7,7 +7,7 @@ import { Empty, Pill, Skeleton, TierPill } from '@/components/ui/primitives';
 import { cx, fmtCompact, fmtDuration, fmtPct, fmtUsd, shortAddr, timeAgo } from '@/lib/format';
 import { useAccountRisk } from '@/lib/hl/account';
 import { useShieldConfig, useToken, useWalletShield } from '@/lib/keeper';
-import { REASON_TEXT, STATUS_LABEL, STATUS_TONE, allowanceText, rescuesText } from '@/lib/shield';
+import { REASON_TEXT, allowanceText, rescuesText, statusPill } from '@/lib/shield';
 import { HealthMeter } from './HealthMeter';
 
 function Metric({ label, children, sub }: { label: string; children: React.ReactNode; sub?: React.ReactNode }) {
@@ -21,6 +21,7 @@ function Metric({ label, children, sub }: { label: string; children: React.React
 }
 
 function headline(w: WalletResponse): string {
+  if (w.reason === 'NOT_LAUNCHED') return '$PARRY has not launched yet.';
   switch (w.status) {
     case 'shielded':
       return 'You are shielded.';
@@ -59,6 +60,7 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
   const unsupported = risk.data?.mode === 'unsupported';
   const shielded = w?.status === 'shielded' && !unsupported;
 
+  const notLaunched = w?.reason === 'NOT_LAUNCHED';
   const holdsTier = !!(w?.tier ?? w?.balanceTier);
   const perPosition = w?.rescueAllowance?.perPosition ?? null;
   const budget = w?.budget.weeklyUsd ?? null;
@@ -84,8 +86,8 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <Pill tone={unsupported ? 'neutral' : STATUS_TONE[w.status]} dot>
-                {unsupported ? 'Not covered' : STATUS_LABEL[w.status]}
+              <Pill tone={unsupported ? 'neutral' : statusPill(w).tone} dot>
+                {unsupported ? 'Not covered' : statusPill(w).label}
               </Pill>
               <TierPill tier={w.tier ?? w.balanceTier} />
               <span className="num ml-auto text-xs text-fog-500">
@@ -94,7 +96,11 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
             </div>
             <h2 className="display mt-5 text-3xl text-fog-100 sm:text-4xl">{headline(w)}</h2>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-fog-400">
-              {unsupported ? REASON_TEXT.UNSUPPORTED_ACCOUNT_MODE : REASON_TEXT[w.reason]}
+              {unsupported
+                ? REASON_TEXT.UNSUPPORTED_ACCOUNT_MODE
+                : notLaunched
+                  ? 'No wallet holds a tier yet, so nothing is covered. Cover starts once the token is live and this wallet holds enough of it. The margin health on this page is already live from Hyperliquid.'
+                  : REASON_TEXT[w.reason]}
             </p>
 
             <dl className="mt-7 grid grid-cols-2 gap-x-6 gap-y-6 border-t border-ink-700 pt-6 sm:grid-cols-4">
@@ -148,7 +154,9 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
                   ? perPosition == null
                     ? 'Your tier has no limit on rescues: a position is topped up for as long as the pool can pay.'
                     : `Your tier rescues each position up to ${perPosition} times. After that it is left to the refund queue.`
-                  : 'Hold enough $PARRY to reach Bronze and cover starts at once.'}
+                  : notLaunched
+                    ? 'The tiers open when the token launches. There is nothing to buy or hold until then.'
+                    : 'Hold enough $PARRY to reach Bronze and cover starts at once.'}
                 {budget == null && holdsTier && ' There is no weekly or monthly dollar limit.'}
                 {w.budget.usedUsd > 0 && ` Received in the last 7 days: ${fmtUsd(w.budget.usedUsd)}.`}
                 {next && next.minTokens != null && (

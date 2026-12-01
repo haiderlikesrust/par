@@ -114,6 +114,16 @@ export function useToken() {
   });
 }
 
+/**
+ * True while the keeper is set up for real but the token has no address yet.
+ * Nothing shown then is sample data, and nothing can be covered: the pool,
+ * the tiers and the queue all start with the token.
+ */
+export function usePrelaunch(): boolean {
+  const { data } = useToken();
+  return !!data && data.mode !== 'demo' && !data.configured;
+}
+
 /** Asks the keeper to look at a known holder sooner. Best effort. */
 export function hintKeeper(address: string): void {
   void fetch(`${KEEPER_URL}/v1/hint`, {

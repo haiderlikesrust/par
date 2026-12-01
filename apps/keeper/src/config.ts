@@ -212,22 +212,21 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   const mode = e.KEEPER_MODE;
   const testnet = e.NETWORK === 'testnet';
 
+  // No TOKEN_ADDRESS is not a mistake: it is the time before the token
+  // launches. The keeper and the API still run, with no holders to watch and
+  // nothing to send, and the site says the token is not out yet.
   const problems: string[] = [];
   if (mode === 'live') {
-    if (!e.TOKEN_ADDRESS) problems.push('live mode needs TOKEN_ADDRESS');
     if (!e.PAYOUT_ADDRESS) problems.push('live mode needs PAYOUT_ADDRESS');
     if (role === 'keeper' && !(env.PAYOUT_PRIVATE_KEY ?? '').trim()) {
       problems.push('live mode needs PAYOUT_PRIVATE_KEY');
     }
     if (e.WATCHLIST.length > 0) problems.push('WATCHLIST is for dry-run only and is refused in live mode');
   }
-  if (mode === 'dry-run' && !e.TOKEN_ADDRESS && e.WATCHLIST.length === 0) {
-    problems.push('dry-run needs TOKEN_ADDRESS or a WATCHLIST');
-  }
   const collecting = e.COLLECTOR === 'on' && mode !== 'demo';
   if (collecting) {
+    // Everything but the token is checked now, so launch day is one setting.
     if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Elysium has no test network');
-    if (!e.TOKEN_ADDRESS) problems.push('the fee collector needs TOKEN_ADDRESS');
     if (!e.PAYOUT_ADDRESS) problems.push('the fee collector needs PAYOUT_ADDRESS');
     if (!e.DEV_ADDRESS) problems.push('the fee collector needs DEV_ADDRESS, the wallet the pool pays');
     if (e.DEV_ADDRESS && e.DEV_ADDRESS === e.PAYOUT_ADDRESS) problems.push('DEV_ADDRESS and PAYOUT_ADDRESS must be different wallets');

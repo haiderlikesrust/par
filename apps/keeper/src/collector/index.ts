@@ -25,7 +25,7 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): 
   const { cfg, log } = ctx;
   const c = cfg.collector;
   if (!c.enabled || cfg.mode === 'demo') return null;
-  if (!c.devAddress || !cfg.payoutAddress || !cfg.tokenAddress) return null;
+  if (!c.devAddress || !cfg.payoutAddress) return null;
   const devAddress = norm(c.devAddress);
   const live = cfg.mode === 'live';
 
@@ -35,6 +35,9 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): 
     account = privateKeyToAccount(key as Hex);
     if (norm(account.address) !== devAddress) throw new Error('DEV_PRIVATE_KEY does not belong to DEV_ADDRESS');
   }
+  // Before the token launches there is no pool to claim from. The key above
+  // is still checked, so a wrong one is found now and not on launch day.
+  if (!cfg.tokenAddress) return null;
 
   const card = (): (TokenCard & { quoteNative?: boolean | null }) | null => ctx.db.kvJson<TokenCard>(KV.tokenCard);
   const pool = (): { hook: string; poolId: string } | null => {

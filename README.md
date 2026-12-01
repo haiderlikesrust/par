@@ -84,7 +84,9 @@ Set `KEEPER_MODE` in `.env` (copy [`.env.example`](.env.example)).
 | --- | --- | --- |
 | `demo` (default) | Sample data, no network, no keys | Nothing |
 | `dry-run` | Watches real accounts and records what it *would* send. Sends nothing | `TOKEN_ADDRESS`, or a `WATCHLIST` of addresses to practise on |
-| `live` | Sends real USDC | `TOKEN_ADDRESS`, `PAYOUT_ADDRESS`, `PAYOUT_PRIVATE_KEY` |
+| `live` | Sends real USDC | `PAYOUT_ADDRESS`, `PAYOUT_PRIVATE_KEY`, and `TOKEN_ADDRESS` once the token exists |
+
+**Before the token launches.** Leave `TOKEN_ADDRESS` empty in `dry-run` or `live` and the keeper and the API still run. There are no holders, so nothing is watched and nothing is sent. The site shows no sample data: every figure is real (and zero until money reaches the payout wallet), and a banner on every page says `$PARRY` has not launched yet. The rest of the settings are still checked at start, including both keys and the fee collector's, so launch day is one change: set `TOKEN_ADDRESS` in the keeper and the API and restart both.
 
 In `live`, run the two processes separately so the signing key never shares a process with the public API:
 
@@ -204,7 +206,7 @@ Trading uses a Hyperliquid API wallet ("agent") generated in the user's browser 
 
 - **Numbers are live.** Every figure that comes from the protection rules is read from the keeper's `/v1/config`, so changing `PARRY_CONFIG` changes the page with no edit. If the keeper is unreachable the page falls back to the built-in defaults and says so.
 - **Some prose is hand-written.** How often accounts are polled, the causes of a pause, the Montra fee shares and the terminal's feature list describe behaviour that is fixed in code. If you change that behaviour, update the text in `apps/web/src/components/docs/sections/`.
-- **The payout wallet and token address** appear on the page by themselves once the keeper runs outside demo mode with `PAYOUT_ADDRESS` and `TOKEN_ADDRESS` set.
+- **The payout wallet and token address** appear on the page by themselves once the keeper runs outside demo mode with `PAYOUT_ADDRESS` and `TOKEN_ADDRESS` set. Until the token has an address the page says it has not launched yet.
 
 ## Promo video
 

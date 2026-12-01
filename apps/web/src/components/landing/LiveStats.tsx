@@ -3,10 +3,11 @@
 import { ModeNote } from '@/components/layout/ModeBadge';
 import { Skeleton } from '@/components/ui/primitives';
 import { fmtUsdCompact } from '@/lib/format';
-import { usePool } from '@/lib/keeper';
+import { usePool, usePrelaunch } from '@/lib/keeper';
 
 export function LiveStats() {
   const { data, isLoading, isError } = usePool();
+  const prelaunch = usePrelaunch();
 
   const stats: { label: string; value: string; sub: string }[] = [
     {
@@ -46,6 +47,11 @@ export function LiveStats() {
           ))}
         </dl>
         <ModeNote className="border-t border-ink-700 py-3 text-xs text-warn" />
+        {prelaunch && (
+          <p className="border-t border-ink-700 py-3 text-xs text-fog-400" role="status">
+            These are real figures, not samples. They start to move when $PARRY launches and its fees reach the pool.
+          </p>
+        )}
       </div>
     </section>
   );

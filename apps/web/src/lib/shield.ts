@@ -20,6 +20,8 @@ export const REASON_TEXT: Record<ReasonCode, string> = {
   UNSUPPORTED_ACCOUNT_MODE: 'Portfolio-margin accounts are not covered yet. Standard and unified accounts are.',
   ISOLATED_ONLY: 'Isolated positions cannot be topped up by anyone but you. Switch to cross to be shielded.',
   STALE_DATA: 'Waiting for fresh data from Hyperliquid.',
+  NOT_LAUNCHED:
+    '$PARRY has not launched yet, so no wallet holds a tier. Cover starts once the token is live and this wallet holds enough of it.',
   PAUSED: 'The Shield is paused. Transfers resume once it is switched back on.',
 };
 
@@ -40,6 +42,15 @@ export const STATUS_TONE: Record<ShieldStatus, 'lime' | 'warn' | 'neutral' | 'do
   unsupported: 'neutral',
   unknown: 'neutral',
 };
+
+/** The pill for a wallet's cover. Before the token exists it says so, not "Unknown". */
+export function statusPill(w: { status: ShieldStatus; reason: ReasonCode }): {
+  label: string;
+  tone: 'lime' | 'warn' | 'neutral' | 'down';
+} {
+  if (w.reason === 'NOT_LAUNCHED') return { label: 'Not live yet', tone: 'warn' };
+  return { label: STATUS_LABEL[w.status], tone: STATUS_TONE[w.status] };
+}
 
 /** "Immediately", or the waiting period and ramp in words. */
 export function coverStartText(minHoldHours: number, rampDays: number): string {

@@ -511,6 +511,7 @@ const STATUS_ROWS: { code: ReasonCode; name: string; todo: string }[] = [
   { code: 'POOL_EMPTY', name: 'Pool empty', todo: 'Manage the position yourself until fees refill the pool.' },
   { code: 'DAILY_CAP', name: 'Daily cap reached', todo: 'Manage the position yourself. The cap resets at midnight UTC.' },
   { code: 'STALE_DATA', name: 'Waiting for data', todo: 'Usually clears in seconds.' },
+  { code: 'NOT_LAUNCHED', name: 'Token not launched', todo: 'Nothing yet. Cover starts when $PARRY is live and you hold a tier.' },
   { code: 'PAUSED', name: 'Shield paused', todo: 'Manage the position yourself until transfers resume.' },
 ];
 

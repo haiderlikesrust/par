@@ -205,6 +205,13 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger): Promise<K
     signer: ctx.signer.dryRun ? 'dry-run (never signs)' : cfg.mode === 'live' ? 'LIVE' : 'fake',
   });
   if (ctx.isKilled()) log.warn('kill file present: nothing will be sent', { file: cfg.killFile });
+  const prelaunch = cfg.mode !== 'demo' && !cfg.tokenAddress;
+  if (prelaunch) {
+    log.warn('token not launched yet: no TOKEN_ADDRESS, so there are no holders to watch and nothing will be sent', {
+      next: 'set TOKEN_ADDRESS in the keeper and the API when the token is live, then redeploy both',
+    });
+    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS is set');
+  }
   if (collector) {
     log.info('fee collector on', {
       mode: cfg.mode === 'live' ? 'LIVE: claims, bridges, sells and forwards' : 'rehearsal: reads and reports, signs nothing',

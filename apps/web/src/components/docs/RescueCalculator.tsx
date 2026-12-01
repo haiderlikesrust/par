@@ -62,13 +62,18 @@ export function RescueCalculator({ r }: { r: Rules }) {
 
   const market = options.find((o) => o.key === choice) ?? options[0]!;
   const notional = parseUsd(sizeText);
-  const livePool = pool?.protection.balanceUsd ?? null;
+  const realPool = pool?.protection.balanceUsd ?? null;
+  // Before launch the pool is empty, and a calculator that can only answer
+  // "the pool cannot pay" teaches nothing, so it starts from an example.
+  const livePool = r.prelaunch && realPool === 0 ? null : realPool;
   const poolUsd = poolText != null ? parseUsd(poolText) : (livePool ?? FALLBACK_POOL_USD);
   const poolHint =
     poolText != null
       ? 'Your figure'
       : livePool == null
-        ? 'Example figure'
+        ? r.prelaunch
+          ? 'Example figure: the real pool is empty until launch'
+          : 'Example figure'
         : pool?.mode === 'live'
           ? 'Live balance'
           : 'Sample balance';

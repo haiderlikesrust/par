@@ -51,6 +51,8 @@ export interface ViewEnv {
 }
 
 const HEARTBEAT_FRESH_MS = 30_000;
+/** The fee tier $PARRY launches with on Montra, shown until the pool itself reports one. */
+const PLANNED_FEE_PCT = 3;
 const SERIES_DAYS = 30;
 
 const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
@@ -70,6 +72,7 @@ const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
   'UNSUPPORTED_ACCOUNT_MODE',
   'ISOLATED_ONLY',
   'STALE_DATA',
+  'NOT_LAUNCHED',
   'PAUSED',
 ]);
 
@@ -341,7 +344,8 @@ export function activityView(env: ViewEnv, now: number, limit: number): Activity
 
 export function tokenView(env: ViewEnv, now: number): TokenResponse {
   const { db, cfg } = env;
-  const card = db.kvJson<TokenCard>(KV.tokenCard);
+  // Before launch there is no token, so nothing saved earlier is shown as its price.
+  const card = cfg.mode === 'demo' || cfg.tokenAddress ? db.kvJson<TokenCard>(KV.tokenCard) : null;
   return {
     ...envelope(env, now),
     configured: cfg.tokenAddress !== null,
@@ -354,7 +358,7 @@ export function tokenView(env: ViewEnv, now: number): TokenResponse {
     change24hPct: card?.change24hPct ?? null,
     holders: card?.holders ?? null,
     // Fee pips are hundredths of a basis point: 10000 pips is 1%.
-    feePct: (card?.totalFeePips ?? 0) / 10_000,
+    feePct: card?.totalFeePips ? card.totalFeePips / 10_000 : PLANNED_FEE_PCT,
     buyUrl: cfg.buyUrl,
     tiers: tierViews(env),
   };
@@ -373,9 +377,9 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
   let status: ShieldStatus;
   let reason: ReasonCode;
   if (supply === null && !cov.standIn) {
-    // No holder index to judge by (token not configured yet).
+    // No holder index to judge by: the token is not out yet, or the index is still catching up.
     status = 'unknown';
-    reason = 'STALE_DATA';
+    reason = cfg.tokenAddress ? 'STALE_DATA' : 'NOT_LAUNCHED';
   } else if (!c.tier && !c.balanceTier) {
     status = 'not-holder';
     reason = 'NOT_HOLDER';

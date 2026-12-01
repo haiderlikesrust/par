@@ -56,14 +56,33 @@ describe('configuration', () => {
   it('dry-run works with only a watchlist', () => {
     const cfg = loadConfig({ KEEPER_MODE: 'dry-run', WATCHLIST: ` ${addr(1).toUpperCase().replace('0X', '0x')}, ${addr(2)} ,`, WATCHLIST_TIER: 'gold' });
     expect(cfg).toMatchObject({ mode: 'dry-run', tokenAddress: null, payoutAddress: null, watchlist: [addr(1), addr(2)], watchlistTier: 'gold' });
-    expect(() => loadConfig({ KEEPER_MODE: 'dry-run' })).toThrow(/TOKEN_ADDRESS or a WATCHLIST/);
     expect(() => loadConfig({ KEEPER_MODE: 'dry-run', WATCHLIST: '0x123' })).toThrow(ConfigError);
   });
 
-  it('live refuses to start without a token, a payout address and a key, and refuses a watchlist', () => {
+  it('runs before the token launches: no TOKEN_ADDRESS is a state, not a mistake', () => {
+    // Everything for live mode except the token. The keeper and the API both start.
+    const ready = { KEEPER_MODE: 'live', PAYOUT_ADDRESS: PAYOUT, PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key' };
+    const cfg = loadConfig(ready);
+    expect(cfg).toMatchObject({ mode: 'live', tokenAddress: null, poolId: null, hookAddress: null, buyUrl: null, payoutAddress: PAYOUT, watchlist: [] });
+    expect(cfg.dbPath).toMatch(/parry-live\.sqlite$/);
+    expect(loadConfig({ ...ready, PAYOUT_PRIVATE_KEY: undefined }, { role: 'api' })).toMatchObject({ mode: 'live', tokenAddress: null });
+    // The rest of live mode is still checked, so launch day is one setting.
+    expect(() => loadConfig({ ...ready, PAYOUT_ADDRESS: undefined })).toThrow(/PAYOUT_ADDRESS/);
+    expect(() => loadConfig({ ...ready, PAYOUT_PRIVATE_KEY: undefined })).toThrow(/PAYOUT_PRIVATE_KEY/);
+    expect(() => loadConfig({ ...ready, WATCHLIST: addr(1) })).toThrow(/WATCHLIST/);
+    // The fee collector may be switched on ahead of time. It is checked now and waits for the token.
+    const collecting = { ...ready, COLLECTOR: 'on', DEV_ADDRESS: addr(0xde), DEV_PRIVATE_KEY: 'placeholder-not-a-key' };
+    expect(loadConfig(collecting)).toMatchObject({ tokenAddress: null, collector: { enabled: true, devAddress: addr(0xde) } });
+    expect(() => loadConfig({ ...collecting, DEV_ADDRESS: undefined })).toThrow(/DEV_ADDRESS/);
+    expect(() => loadConfig({ ...collecting, DEV_PRIVATE_KEY: undefined })).toThrow(/DEV_PRIVATE_KEY/);
+    expect(() => loadConfig({ ...collecting, DEV_ADDRESS: PAYOUT })).toThrow(/different wallets/);
+    // A dry run is the same: nothing to watch yet.
+    expect(loadConfig({ KEEPER_MODE: 'dry-run' })).toMatchObject({ mode: 'dry-run', tokenAddress: null, watchlist: [] });
+  });
+
+  it('live refuses to start without a payout address and a key, and refuses a watchlist', () => {
     const full = { KEEPER_MODE: 'live', TOKEN_ADDRESS: TOKEN, PAYOUT_ADDRESS: PAYOUT, PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key' };
     expect(loadConfig(full)).toMatchObject({ mode: 'live', tokenAddress: TOKEN, payoutAddress: PAYOUT });
-    expect(() => loadConfig({ ...full, TOKEN_ADDRESS: undefined })).toThrow(/TOKEN_ADDRESS/);
     expect(() => loadConfig({ ...full, PAYOUT_ADDRESS: undefined })).toThrow(/PAYOUT_ADDRESS/);
     expect(() => loadConfig({ ...full, PAYOUT_PRIVATE_KEY: undefined })).toThrow(/PAYOUT_PRIVATE_KEY/);
     expect(() => loadConfig({ ...full, PAYOUT_PRIVATE_KEY: '   ' })).toThrow(/PAYOUT_PRIVATE_KEY/);

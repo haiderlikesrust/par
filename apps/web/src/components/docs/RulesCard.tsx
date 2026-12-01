@@ -51,7 +51,9 @@ export function RulesCard({ r, className }: { r: Rules; className?: string }) {
 
       <dl className="divide-y divide-ink-700/70 px-4">
         <Row label="Mode">
-          {r.mode ? (
+          {r.prelaunch ? (
+            <span className="text-warn">Waiting for launch</span>
+          ) : r.mode ? (
             <span className={r.mode === 'live' ? 'text-lime' : 'text-warn'}>{MODE_TEXT[r.mode]}</span>
           ) : (
             <span className="text-fog-500">—</span>
@@ -105,7 +107,9 @@ export function RulesCard({ r, className }: { r: Rules; className?: string }) {
           ? 'The numbers on this page are the built-in rule set. The keeper may be running different ones.'
           : r.mode === 'demo'
             ? 'The rules are read from the keeper. Pool figures are samples: no real funds are involved until the token launches.'
-            : 'Every number on this page is read from the keeper’s configuration, so it matches what the keeper is doing.'}
+            : r.prelaunch
+              ? 'The rules are read from the keeper and the pool figure is real. Nothing is covered until the token launches.'
+              : 'Every number on this page is read from the keeper’s configuration, so it matches what the keeper is doing.'}
       </p>
     </div>
   );

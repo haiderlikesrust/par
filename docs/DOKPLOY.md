@@ -129,6 +129,8 @@ For the keeper, watch the new container's log. It shows `standby: another keeper
 
 The first deploy is the demo. To run with real money, follow the launch checklist in the [README](../README.md), then in Dokploy:
 
+**Before the token exists.** You can leave the demo behind as soon as the wallets are ready. Set `KEEPER_MODE=live` (or `dry-run`) and everything else in **both** `parry-keeper` and `parry-api`, leave `TOKEN_ADDRESS` empty, and redeploy both. The site then shows no sample data, only real figures, with a banner saying `$PARRY` has not launched yet. The keeper log says `token not launched yet`. On launch day, set `TOKEN_ADDRESS` in both and redeploy: nothing else changes.
+
 1. In **both** `parry-keeper` and `parry-api`, set `KEEPER_MODE=dry-run`, `TOKEN_ADDRESS` and `PAYOUT_ADDRESS`, and redeploy. The pool details and the site's Buy link follow from the token address. Let it watch for a day or two. Each mode keeps its own database file, so the demo's sample data never mixes with real data.
 2. Add `PAYOUT_PRIVATE_KEY` to `parry-keeper` **only**. It is a runtime variable; never put it in Build-time Arguments.
 3. Set `KEEPER_MODE=live` in both and redeploy.
