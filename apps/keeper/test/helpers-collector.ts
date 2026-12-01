@@ -164,7 +164,9 @@ export class FakeRelay implements Relay {
   /** When true the status says delivered before the ledger shows anything; `settleLate` then writes it. */
   ledgerLag = false;
   readonly orders: Order[] = [];
-  readonly prices: bigint[] = [];
+  /** Orders asked for only to see whether Relay would take a transfer. Never funded. */
+  readonly probes: { amountWei: bigint; slippageBps: number }[] = [];
+  /** Orders asked for in order to fund them. */
   readonly quotes: { amountWei: bigint; slippageBps: number }[] = [];
   readonly statusCalls: string[] = [];
   private readonly late: (() => void)[] = [];
@@ -180,11 +182,19 @@ export class FakeRelay implements Relay {
     return Math.floor((Number(amountWei / 10n ** 10n) / 1e8) * PX * (1 - this.fee) * 1e6);
   }
 
-  async price(amountWei: bigint): Promise<{ expectedMicro: number }> {
+  /** An order asked for to see whether Relay would take a transfer. It is answered like any other and never kept. */
+  async probe(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
     if (this.down) throw new Error('Relay could not be reached');
     if (this.refuse) throw new RelayRefusal(this.refuse);
-    this.prices.push(amountWei);
-    return { expectedMicro: this.worthMicro(amountWei) };
+    this.probes.push({ amountWei, slippageBps });
+    const n = this.probes.length;
+    const expectedMicro = this.worthMicro(amountWei);
+    return {
+      requestId: `0x${'9'.repeat(8)}${n.toString(16).padStart(56, '0')}` as Hex,
+      tx: { to: ROUTER, data: `0x0bad${n.toString(16).padStart(8, '0')}` as Hex, valueWei: amountWei },
+      expectedMicro,
+      minimumMicro: Math.floor(expectedMicro * (1 - slippageBps / 10_000)),
+    };
   }
 
   async quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {

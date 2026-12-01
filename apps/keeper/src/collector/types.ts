@@ -110,13 +110,18 @@ export type RelayState =
 
 /** Relay's API. Nothing here signs: it only asks and reads. */
 export interface Relay {
-  /** A price with no order behind it. Throws if the route is closed or the key is refused. */
-  price(amountWei: bigint): Promise<{ expectedMicro: number }>;
   /**
    * An order to fund. Throws `RelayRefusal` when the answer is not one the
    * collector will sign, and an ordinary error when Relay could not be reached.
    */
   quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote>;
+  /**
+   * The same question as `quote`, asked the same way and checked the same way,
+   * to learn whether Relay would take a transfer right now. The order it
+   * answers with is never funded. Asked before fees are claimed, so a wrong
+   * key or a closed route is found while the fees are still in the pool.
+   */
+  probe(amountWei: bigint, slippageBps: number): Promise<RelayQuote>;
   status(requestId: string): Promise<RelayState>;
 }
 

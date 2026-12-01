@@ -67,7 +67,8 @@ export function Queue({ r }: { r: Rules }) {
         The top-ups come off because they were the pool’s money, and the loss already includes them. Lose{' '}
         <N>$300</N> after the pool added <N>$65</N>, and <N>$235</N> of it was yours: that is what joins the queue.
         The entry on the Queue page shows both figures, the loss and what is owed. Each top-up is only ever taken
-        off once.
+        off once, and only off a loss on cross margin: a top-up cannot reach an isolated position, so it is never
+        taken off one.
       </P>
       <P>
         One more adjustment applies. When Hyperliquid closes a position by selling it into the order book, the loss is

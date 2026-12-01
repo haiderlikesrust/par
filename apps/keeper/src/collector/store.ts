@@ -63,6 +63,9 @@ type BatchPatch = Partial<Pick<BatchRow, 'claimed_wei' | 'usdc_micro'>>;
 
 const PATCHABLE = new Set(['claimed_wei', 'usdc_micro']);
 
+/** How the note of a transfer whose deposit reverted on chain begins. Such transfers are counted by it. */
+export const REVERTED_NOTE = 'reverted on chain';
+
 /** Everything the collector remembers. Each write is one statement or one transaction. */
 export class CollectorStore {
   private readonly db: Store;
@@ -121,9 +124,58 @@ export class CollectorStore {
     this.db.run("UPDATE fee_batches SET status = 'stuck', error = ?, ts_updated = ? WHERE id = ?", error.slice(0, 500), now, id);
   }
 
-  /** Puts a stuck batch back to work at the stage it stopped in. Returns false if it was not stuck. */
-  unstick(id: number, now: number): boolean {
-    return this.db.run("UPDATE fee_batches SET status = 'active', error = NULL, ts_updated = ? WHERE id = ? AND status = 'stuck'", now, id).changes > 0;
+  /**
+   * Puts a stuck batch back to work at the stage it stopped in, with what
+   * failed on chain no longer held against it. Returns false if it was not stuck.
+   *
+   * A reverted claim otherwise stays the claim of its batch for good (a
+   * transaction that reached a block is read again, never made again), and
+   * reverted deposits stay counted towards the limit, so the batch would be
+   * set aside again on the very next pass. Both are put to one side here:
+   * still on file, their gas still on the batch's bill, no longer in the way.
+   */
+  retry(id: number, now: number): boolean {
+    return this.db.tx(() => {
+      const changed = this.db.run("UPDATE fee_batches SET status = 'active', error = NULL, ts_updated = ? WHERE id = ? AND status = 'stuck'", now, id).changes > 0;
+      if (!changed) return false;
+      this.db.run("UPDATE fee_txs SET step = 'claim:retired', ts_updated = ? WHERE batch_id = ? AND step = 'claim' AND status = 'reverted'", now, id);
+      this.db.run(
+        `UPDATE fee_transfers SET note = 'before a retry: ' || note, ts_updated = ?
+         WHERE batch_id = ? AND status = 'void' AND note LIKE '${REVERTED_NOTE}%'`,
+        now,
+        id,
+      );
+      return true;
+    });
+  }
+
+  /**
+   * Ends a batch that will go no further, so the next one can start. Returns
+   * false unless the batch was stuck or still in flight.
+   *
+   * Nothing is moved and nothing is undone. Whatever the batch had not
+   * finished stays where it is: HYPE in the dev wallet, or a deposit with
+   * Relay. An order never funded is voided; one that was funded keeps its
+   * status, with a note that it was no longer followed.
+   */
+  close(id: number, now: number): boolean {
+    return this.db.tx(() => {
+      const batch = this.get(id);
+      if (!batch || (batch.status !== 'stuck' && batch.status !== 'active')) return false;
+      this.db.run("UPDATE fee_transfers SET status = 'void', note = ?, ts_updated = ? WHERE batch_id = ? AND status = 'quoted'", 'the batch was closed by hand before this was funded', now, id);
+      this.db.run("UPDATE fee_transfers SET note = ?, ts_updated = ? WHERE batch_id = ? AND status = 'sent'", 'the batch was closed by hand: this deposit was no longer followed', now, id);
+      const delivered = this.transfers(id).reduce((sum, t) => sum + t.out_micro, 0);
+      const was = batch.error ? `closed by hand; it had stopped at ${batch.error}` : `closed by hand at the ${batch.stage} stage`;
+      this.db.run(
+        "UPDATE fee_batches SET status = 'done', stage = 'done', usdc_micro = ?, error = ?, ts_stage = ?, ts_updated = ? WHERE id = ?",
+        delivered,
+        was.slice(0, 500),
+        now,
+        now,
+        id,
+      );
+      return true;
+    });
   }
 
   /* ------------------------------ transactions ---------------------------- */

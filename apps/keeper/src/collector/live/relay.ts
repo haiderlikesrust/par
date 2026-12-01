@@ -35,7 +35,7 @@ interface Expect {
   router: string;
 }
 
-/** The part every answer has, with or without an order: who is paid, in what, and how much. */
+/** Who is paid, in what, and how much. */
 function checkDetails(j: Json, want: Expect): { expected: bigint; minimum: bigint | null } {
   const details = obj(j['details']) ?? refuse('the answer has no details');
   if (norm(str(details['recipient'])) !== norm(want.payout)) refuse('the recipient is not the payout wallet');
@@ -201,15 +201,18 @@ export class RelayApi implements Relay {
     return this.read(res, 'quote');
   }
 
-  async price(amountWei: bigint): Promise<{ expectedMicro: number }> {
-    const j = obj(await this.ask({ ...this.body(amountWei), indicativeQuote: true })) ?? refuse('the answer is not an object');
-    const { expected } = checkDetails(j, { amountWei, payout: this.o.payoutAddress, router: this.o.router });
-    return { expectedMicro: usdcMicro(expected) };
-  }
-
   async quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
     const answer = await this.ask({ ...this.body(amountWei), slippageTolerance: String(Math.round(slippageBps)) });
     return checkQuote(answer, { amountWei, payout: this.o.payoutAddress, router: this.o.router });
+  }
+
+  /**
+   * Deliberately the very same request as `quote`. Relay has a lighter way to
+   * ask for a price alone, but a check is only worth something if it goes down
+   * the road the money will take.
+   */
+  probe(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
+    return this.quote(amountWei, slippageBps);
   }
 
   async status(requestId: string): Promise<RelayState> {

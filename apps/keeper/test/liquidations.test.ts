@@ -336,6 +336,39 @@ describe('liquidation detector', () => {
       expect(offsets()).toEqual([]);
     });
 
+    it('are never taken off an isolated loss: they could not have been part of it', async () => {
+      const a = await topUp(50, 5 * HOUR);
+      // The cross position that was rescued is still open. A separate isolated position is liquidated,
+      // and half an hour later the cross one is too.
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - HOUR, 200, '0xi1', { dir: 'Liquidated Isolated Long' }));
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(w.clock.now() - 30 * MINUTE, 120, '0xi2'));
+      await w.jobs.liquidations.check(HOLDER);
+
+      expect(liqs().map((l) => [l.hl_hash, l.lev_type, l.eligible, l.reason_code])).toEqual([
+        ['0xi1', 'isolated', 1, 'OK'],
+        ['0xi2', 'cross', 1, 'OK'],
+      ]);
+      // The isolated loss is owed whole. The top-up was still there to come off the loss on cross margin.
+      expect(queue().map((q) => [q.loss, q.owed])).toEqual([
+        [toMicro(200), toMicro(200)],
+        [toMicro(120), toMicro(70)],
+      ]);
+      expect(offsets().map((o) => [o.send_id, o.amount])).toEqual([[a, toMicro(50)]]);
+    });
+
+    it('come off only the cross-margin part when one liquidation closes both kinds', async () => {
+      const a = await topUp(50, 5 * HOUR);
+      const t = w.clock.now() - HOUR;
+      // One episode: $30 lost on cross margin, $200 on an isolated position.
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(t, 30, '0xm1'));
+      w.exchange.pushLiquidationFill(HOLDER, btcLiq(t, 200, '0xm1', { coin: 'ETH', dir: 'Liquidated Isolated Long' }));
+      await w.jobs.liquidations.check(HOLDER);
+
+      // No more than the $30 can have been pool money, however large the top-up was.
+      expect(queue()[0]).toMatchObject({ loss: toMicro(230), owed: toMicro(200) });
+      expect(offsets().map((o) => [o.send_id, o.amount])).toEqual([[a, toMicro(30)]]);
+    });
+
     it('never belong to another wallet', async () => {
       const other = addr(0x4010);
       addHolder(w, other, 600_000);

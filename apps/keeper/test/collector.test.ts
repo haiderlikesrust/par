@@ -183,7 +183,7 @@ describe('fee collector: when a transaction goes wrong', () => {
     expectOwnFundsUntouched(c);
   });
 
-  it('a claim that reverts sets the batch aside, starts no other, and resumes when told to', async () => {
+  it('a claim that reverts sets the batch aside, starts no other, and is made again only when told to', async () => {
     const c = makeChains();
     const collector = makeCollector(c);
     c.fees.claimReverts = true;
@@ -191,17 +191,49 @@ describe('fee collector: when a transaction goes wrong', () => {
     expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
     expect(batchOf(c)?.error).toMatch(/claim transaction reverted/);
 
-    c.fees.claimReverts = false;
     c.clock.advance(HOUR);
     await collector.tick();
     await collector.tick();
     // A problem nobody has looked at stops new batches: they do not pile up.
     expect(batchOf(c, 2)).toBeUndefined();
+    // And the claim is not quietly made again.
+    expect(c.wallet.prepared).toHaveLength(1);
+
+    // Told to go on while the cause is still there: one more claim, which reverts too, and it waits again.
     expect(collector.retry(1)).toBe(true);
     expect(collector.retry(1)).toBe(false);
-    await collector.tick();
-    // The reverted claim is still the claim of this batch: it is not quietly made again.
+    await runToEnd(c, collector);
     expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
+    expect(c.wallet.prepared).toHaveLength(2);
+
+    // With the cause gone, a retry makes the claim afresh and the batch runs to the end.
+    c.fees.claimReverts = false;
+    expect(collector.retry(1)).toBe(true);
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'done', error: null, claimed_wei: (10n * HYPE).toString(), usdc_micro: c.payout.total() });
+    expect(c.wallet.mined.filter((m) => m.req.to === addr(0x400c)).map((m) => m.ok)).toEqual([false, false, true]);
+    // The gas of all three claims came out of the batch, not out of the wallet's own HYPE.
+    expect(BigInt(transfersOf(c)[0]!.amount_wei)).toBe(10n * HYPE - 3n * GAS - RESERVE);
+    expectOwnFundsUntouched(c);
+  });
+
+  it('a claim that reverted is left alone across restarts: only a retry makes it again', async () => {
+    const c = makeChains();
+    c.fees.claimReverts = true;
+    await runToEnd(c, makeCollector(c));
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
+    c.fees.claimReverts = false;
+    for (let i = 0; i < 4; i++) {
+      await makeCollector(c).tick();
+      c.clock.advance(HOUR);
+    }
+    expect(c.wallet.prepared).toHaveLength(1);
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'claim' });
+
+    const collector = makeCollector(c);
+    expect(collector.retry(1)).toBe(true);
+    await runToEnd(c, collector);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
   });
 
   it('a receipt recorded just before a stop is acted on after it, and the step is not repeated', async () => {
@@ -256,6 +288,19 @@ describe('fee collector: when a transaction goes wrong', () => {
     expect(c.payout.arrivals).toHaveLength(0);
     // Only gas is gone: everything claimed is still there.
     expect(c.wallet.balance).toBe(c.own + 10n * HYPE - 4n * GAS);
+
+    // Told to go on, it gets three fresh tries: it is not set aside again at once for the old ones.
+    c.depositReverts = 1;
+    expect(collector.retry(1)).toBe(true);
+    await runToEnd(c, collector);
+    const t = transfersOf(c);
+    expect(t.map((x) => x.status)).toEqual(['void', 'void', 'void', 'void', 'filled']);
+    expect(t.slice(0, 3).every((x) => /^before a retry: reverted on chain/.test(x.note ?? ''))).toBe(true);
+    expect(t[3]?.note).toMatch(/^reverted on chain/);
+    // What all four failed deposits burned in gas still came out of the batch.
+    expect(BigInt(t[4]!.amount_wei)).toBe(10n * HYPE - 5n * GAS - RESERVE);
+    expect(batchOf(c)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+    expectOwnFundsUntouched(c);
   });
 
   it('a deposit that would revert is never signed, and a fresh order is asked for', async () => {
@@ -334,6 +379,64 @@ describe('fee collector: when Relay does not deliver', () => {
     expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'relay' });
     expect(batchOf(c)?.error).toMatch(/will not refund it by itself: the refund address is blocked/);
     expect(transfersOf(c)[0]).toMatchObject({ status: 'sent' });
+
+    // Trying again cannot help here: Relay's answer is final, so the batch is set aside again.
+    expect(collector.retry(1)).toBe(true);
+    await collector.tick();
+    expect(batchOf(c)).toMatchObject({ status: 'stuck', stage: 'relay' });
+    c.fees.claimable = 5n * HYPE;
+    c.clock.advance(HOUR);
+    await collector.tick();
+    expect(batchOf(c, 2)).toBeUndefined();
+
+    // A person who has dealt with it closes the batch. That moves nothing and keeps the record of what happened.
+    const balance = c.wallet.balance;
+    expect(collector.close(1)).toBe(true);
+    expect(collector.close(1)).toBe(false);
+    expect(batchOf(c)).toMatchObject({ status: 'done', stage: 'done', usdc_micro: 0 });
+    expect(batchOf(c)?.error).toMatch(/closed by hand; it had stopped at relay: Relay failed/);
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'sent', out_micro: 0 });
+    expect(transfersOf(c)[0]?.note).toMatch(/closed by hand: this deposit was no longer followed/);
+    expect(c.wallet.balance).toBe(balance);
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER)).toHaveLength(1);
+
+    // And collecting goes on with the next batch.
+    await runToEnd(c, collector);
+    expect(batchOf(c, 2)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+    expect(c.payout.arrivals).toHaveLength(1);
+  });
+
+  it('a batch still waiting can be closed by hand too, and a finished one cannot', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    await untilStage(c, collector, 'relay');
+    // An order is on file but could not be signed: the claimed HYPE waits in the dev wallet.
+    c.wallet.simulationError = 'the node is not answering';
+    await collector.tick();
+    expect(transfersOf(c)).toEqual([expect.objectContaining({ seq: 1, status: 'quoted' })]);
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'relay' });
+
+    expect(collector.close(1)).toBe(true);
+    expect(batchOf(c)).toMatchObject({ status: 'done', stage: 'done', usdc_micro: 0 });
+    expect(batchOf(c)?.error).toMatch(/closed by hand at the relay stage/);
+    expect(transfersOf(c)[0]).toMatchObject({ status: 'void' });
+    expect(transfersOf(c)[0]?.note).toMatch(/closed by hand before this was funded/);
+    // The HYPE is where it was, for the owner to move.
+    const left = c.own + 10n * HYPE - GAS;
+    expect(c.wallet.balance).toBe(left);
+    expect(collector.close(1)).toBe(false);
+    expect(collector.close(99)).toBe(false);
+    expect(collector.retry(1)).toBe(false);
+
+    // The next batch moves only what it claimed itself: the closed batch's HYPE is not swept up with it.
+    c.wallet.simulationError = null;
+    c.fees.claimable = 3n * HYPE;
+    c.clock.advance(HOUR);
+    await runToEnd(c, collector);
+    expect(batchOf(c, 2)).toMatchObject({ status: 'done', usdc_micro: c.payout.total() });
+    expect(c.wallet.mined.filter((m) => m.req.to === ROUTER).map((m) => m.req.valueWei)).toEqual([3n * HYPE - GAS - RESERVE]);
+    expect(c.wallet.balance).toBeGreaterThanOrEqual(left);
+    expect(collector.close(2)).toBe(false);
   });
 
   it('a deposit Relay never picks up is waited on, then set aside, and finishes if it turns up', async () => {
@@ -451,8 +554,8 @@ describe('fee collector: guards', () => {
   it('does not take an order that pays too little for the HYPE, and takes one once the price is fair', async () => {
     const c = makeChains();
     const collector = makeCollector(c);
-    c.relay.fee = 0.03; // Relay would keep 3%; the collector allows 1%
     await untilStage(c, collector, 'relay');
+    c.relay.fee = 0.03; // Relay would now keep 3%; the collector allows 1%
     for (let i = 0; i < 4; i++) {
       await collector.tick();
       c.clock.advance(TICK_MS);
@@ -500,11 +603,59 @@ describe('fee collector: guards', () => {
     expect(batchOf(c)?.status).toBe('done');
   });
 
-  it('waits for a price from Hyperliquid before asking Relay for anything', async () => {
+  it('claims nothing while Relay offers too little: the price is checked while the fees are still in the pool', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c);
+    c.relay.fee = 0.03; // Relay would keep 3%; the collector allows 1%
+    for (let i = 0; i < 4; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    expect(collector.blockedReason()).toMatch(/Relay offers too little for the HYPE/);
+    expect(batchOf(c)).toBeUndefined();
+    expect(c.wallet.prepared).toHaveLength(0);
+    expect(c.fees.claimable).toBe(10n * HYPE);
+    // Asked once, not on every pass: each ask leaves an order with Relay. And never for an order to fund.
+    expect(c.relay.probes).toEqual([{ amountWei: 10n * HYPE, slippageBps: relaySlippageBps(1) }]);
+    expect(c.relay.quotes).toEqual([]);
+
+    c.relay.fee = RELAY_FEE;
+    c.clock.advance(5 * MINUTE);
+    await runToEnd(c, collector);
+    expect(collector.blockedReason()).toBeNull();
+    expect(batchOf(c)?.status).toBe('done');
+  });
+
+  it('asks about one transfer, not the whole of a large claim, before claiming it', async () => {
+    const c = makeChains();
+    const collector = makeCollector(c, { settings: { maxOrderUsd: 200 } });
+    await collector.tick();
+    expect(c.relay.probes).toEqual([{ amountWei: usdToWei(200, PX), slippageBps: relaySlippageBps(1) }]);
+    expect(batchOf(c)).toMatchObject({ status: 'active', stage: 'claim' });
+    // While nothing is waiting to be claimed, Relay is not asked at all.
+    await runToEnd(c, collector);
+    c.clock.advance(HOUR);
+    await collector.tick();
+    expect(c.relay.probes).toHaveLength(1);
+  });
+
+  it('waits for a price from Hyperliquid before claiming, and before asking Relay for anything', async () => {
     const c = makeChains();
     const collector = makeCollector(c);
     c.px = null;
+    for (let i = 0; i < 3; i++) {
+      await collector.tick();
+      c.clock.advance(TICK_MS);
+    }
+    // With nothing to hold Relay's offer against, the fees stay in the pool and Relay is not asked.
+    expect(batchOf(c)).toBeUndefined();
+    expect(collector.blockedReason()).toMatch(/price on Hyperliquid is not known/);
+    expect(c.relay.probes).toEqual([]);
+
+    c.px = PX;
     await untilStage(c, collector, 'relay');
+    // The price goes missing with the HYPE already claimed: no order is asked for until it is back.
+    c.px = null;
     for (let i = 0; i < 3; i++) {
       await collector.tick();
       c.clock.advance(TICK_MS);
@@ -563,17 +714,27 @@ describe('fee collector: guards', () => {
     expect(batchOf(c)).toBeUndefined();
     expect(c.wallet.prepared).toHaveLength(0);
     expect(c.wallet.broadcasts).toHaveLength(0);
-    // It asked Relay for prices only, never for an order.
+    // It asked Relay what a live run asks before claiming, once, and never for an order to fund.
+    expect(c.relay.probes).toEqual([{ amountWei: 10n * HYPE, slippageBps: relaySlippageBps(1) }]);
     expect(c.relay.quotes).toEqual([]);
-    const report = lines.find((l) => l.msg.startsWith('collector rehearsal'))?.fields;
-    expect(report).toMatchObject({
+    const reports = (): Record<string, unknown>[] => lines.filter((l) => l.msg.startsWith('collector rehearsal')).map((l) => l.fields);
+    expect(reports()[0]).toMatchObject({
       claimableHype: 10,
       worthUsd: 500,
+      firstTransferHype: 10,
       relayWouldDeliverUsd: Number((worth(10n * HYPE) / 1e6).toFixed(2)),
       relayCostPct: 0.2,
       wouldClaimNow: true,
       blockedBy: 'nothing',
     });
+
+    // What would stop a live run is what the rehearsal reports: here, a key Relay does not accept.
+    c.relay.refuse = 'quote: Relay answered 401 UNAUTHORIZED_QUOTE: Unauthorized: Check API Key or API session';
+    c.clock.advance(HOUR);
+    await collector.tick();
+    expect(reports()[1]).toMatchObject({ wouldClaimNow: false, relayWouldDeliverUsd: 'no quote' });
+    expect(String(reports()[1]?.['blockedBy'])).toMatch(/Relay will not quote the route.*401 UNAUTHORIZED_QUOTE/);
+    expect(c.wallet.prepared).toHaveLength(0);
   });
 
   it('starts nothing when the pool does not pay the dev wallet, or the two wallets are one', async () => {
@@ -741,16 +902,26 @@ describe("fee collector: talking to Relay's API", () => {
     });
   });
 
-  it('asks for a price without an order behind it', async () => {
-    const { calls, relay } = api(() => json({ details: answer().details }));
-    expect(await relay.price(AMOUNT)).toEqual({ expectedMicro: 139_867_535 });
-    const body = JSON.parse(String(calls[0]?.init?.body));
-    expect(body.indicativeQuote).toBe(true);
-    expect(body.slippageTolerance).toBeUndefined();
-    // Even a price is checked: it must be for the payout wallet.
-    const wrong = answer().details;
-    wrong.recipient = addr(0xbad);
-    await expect(api(() => json({ details: wrong })).relay.price(AMOUNT)).rejects.toThrow(RelayRefusal);
+  it('checks the route with the very request a transfer uses, held to the same rules', async () => {
+    const { calls, relay } = api(() => json(answer()));
+    const quoted = await relay.quote(AMOUNT, 50);
+    const probed = await relay.probe(AMOUNT, 50);
+    expect(probed).toEqual(quoted);
+    // Same address, same key, same body: not a lighter question that Relay might answer differently.
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.url).toBe(calls[0]?.url);
+    expect(calls[1]?.init?.headers).toEqual(calls[0]?.init?.headers);
+    expect(calls[1]?.init?.body).toBe(calls[0]?.init?.body);
+    expect(JSON.parse(String(calls[1]?.init?.body)).indicativeQuote).toBeUndefined();
+
+    // An answer a transfer would refuse fails the check too, as does a key Relay turns away.
+    const wrong = answer();
+    wrong.details.recipient = addr(0xbad);
+    await expect(api(() => json(wrong)).relay.probe(AMOUNT, 50)).rejects.toThrow(RelayRefusal);
+    const noOrder = api(() => json({ details: answer().details }));
+    await expect(noOrder.relay.probe(AMOUNT, 50)).rejects.toThrow(RelayRefusal);
+    const refusedKey = api(() => json({ message: 'Unauthorized: Check API Key or API session', errorCode: 'UNAUTHORIZED_QUOTE' }, 401));
+    await expect(refusedKey.relay.probe(AMOUNT, 50)).rejects.toThrow(/401 UNAUTHORIZED_QUOTE/);
   });
 
   it('tells an answer it must not act on from one it should simply ask again', async () => {
@@ -843,6 +1014,10 @@ describe('fee collector: settings and the keys', () => {
     expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECT_EVERY_MINUTES: '0' })).toThrow();
     // A setting from before, when fees crossed HyperEVM, is still accepted and simply unused.
     expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, HYPEREVM_RPC: 'https://rpc.hyperliquid.xyz/evm' }).collector.enabled).toBe(true);
+    // The two things an owner can tell it about a batch they have looked at: try again, or end it. Neither by default.
+    expect(on.collector).toMatchObject({ retryBatch: null, closeBatch: null });
+    expect(loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECTOR_RETRY: '3', COLLECTOR_CLOSE: '4' }).collector).toMatchObject({ retryBatch: 3, closeBatch: 4 });
+    expect(() => loadConfig({ ...base, COLLECTOR: 'on', DEV_ADDRESS: DEV, COLLECTOR_CLOSE: 'all' })).toThrow();
   });
 
   it('refuses settings that cannot work', () => {

@@ -58,7 +58,7 @@ All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared
 | Covered | Cross-margin positions in major markets, on standard and unified accounts |
 | Not covered | Isolated positions (Hyperliquid lets no third party add margin), portfolio-margin accounts, HIP-3 markets, sub-accounts |
 | Self-inflicted risk | Collateral withdrawn in the last 24h is subtracted from a top-up. Withdrawing within 72h after a rescue suspends cover for 30 days |
-| Refund owed | The liquidation loss at mark price, less any top-ups the pool sent that wallet in the 7 days before (each top-up is taken off once) |
+| Refund owed | The liquidation loss at mark price, less any top-ups the pool sent that wallet in the 7 days before (each top-up is taken off once, and only off a loss on cross margin) |
 | Fee split | 70% protection pool, 30% refund pool |
 | Safety stops | The keeper pauses on stale data or an accounting mismatch |
 
@@ -153,9 +153,11 @@ What else it is built to guarantee:
 
 - **It moves only what it claimed.** Each collection is a batch with exact amounts. Whatever else the dev wallet holds is left alone; gas comes out of the batch.
 - **Nothing is repeated after a crash.** Every transaction is written to the database before it is sent, and each step first re-reads what really happened (a receipt, Relay's status, the payout ledger).
-- **Nothing is claimed that cannot be moved.** While Relay will not quote the route (a wrong key, the route closed), no claim is made, so fees stay in the pool on Elysium and not in a hot wallet.
+- **Nothing is claimed that cannot be moved.** Before each claim, Relay is asked for the same order the first transfer will need, and the answer is held to the same checks. While it will not give one (a wrong key, the route closed), offers too little for the HYPE, or HYPE's price on Hyperliquid is not known, no claim is made, so fees stay in the pool on Elysium and not in a hot wallet. The log says `fees are waiting and are being left in the pool` with the reason.
 - **The `KILL` file stops it**, mid-trip included. In `dry-run` it is a rehearsal: it logs what it would claim, what Relay would pay for it and what would block it, and signs nothing.
-- **A problem a retry will not fix sets the batch aside** and stops new ones until you have looked. Start once with `COLLECTOR_RETRY=<batch id>` to put it back to work.
+- **A problem it cannot settle by itself sets the batch aside** and stops new ones until you have looked. The log says `collection set aside` with the batch number and the reason. There are two things you can then tell it, each applied once when the keeper starts; remove the setting again afterwards:
+  - `COLLECTOR_RETRY=<batch id>` puts the batch back to work. A claim that reverted is made again, and a deposit to Relay that kept reverting gets three more tries. Use it when the cause has passed. If the same thing happens, the batch is set aside again.
+  - `COLLECTOR_CLOSE=<batch id>` ends the batch as it is, so the next one can start. Use it when trying again cannot help, for example Relay failed a transfer and will not refund it by itself, or you moved the HYPE yourself. It moves nothing: whatever the batch had not finished stays where it is (HYPE in the dev wallet, or a deposit with Relay) and is yours to deal with. Later batches move only what they claim themselves.
 
 What it needs:
 

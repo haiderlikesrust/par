@@ -117,6 +117,7 @@ const EnvSchema = z.object({
   COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(2)),
   COLLECT_MAX_ORDER_USD: z.preprocess(blank, z.coerce.number().min(50).default(2000)),
   COLLECTOR_RETRY: opt(z.coerce.number().int().min(1)),
+  COLLECTOR_CLOSE: opt(z.coerce.number().int().min(1)),
 });
 
 export interface SignerLimits {
@@ -146,6 +147,8 @@ export interface CollectorConfig {
   maxOrderUsd: number;
   /** A batch the owner has looked at and wants tried again, applied once at start. */
   retryBatch: number | null;
+  /** A batch the owner has looked at and wants ended as it is, applied once at start. */
+  closeBatch: number | null;
 }
 
 export interface KeeperConfig {
@@ -335,6 +338,7 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,
       maxOrderUsd: e.COLLECT_MAX_ORDER_USD,
       retryBatch: e.COLLECTOR_RETRY ?? null,
+      closeBatch: e.COLLECTOR_CLOSE ?? null,
     },
   };
 }

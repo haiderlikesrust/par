@@ -236,7 +236,11 @@ export class LiquidationDetector {
         eligible = true;
         // What the pool already put into this account is not refunded as if it were the holder's own money.
         const lossMicro = toMicro(coveredLoss);
-        offsets = topUpOffsets(db, address, ep.ts, rules.budgetWindowDays, lossMicro);
+        // A top-up lands in the cross account and cannot reach isolated margin, so only
+        // what was lost on cross margin can have been the pool's money.
+        let crossLoss = 0;
+        for (const f of ep.fills) if (!f.dir.includes('Isolated') && isCoveredCoin(rules, f.coin)) crossLoss += fillLossUsd(f);
+        offsets = topUpOffsets(db, address, ep.ts, rules.budgetWindowDays, Math.min(lossMicro, toMicro(crossLoss)));
         offsetMicro = offsets.reduce((s, o) => s + o.micro, 0);
         const ownLossMicro = lossMicro - offsetMicro;
         owedUsd = refundOwedUsd(fromMicro(ownLossMicro), cov.remainingUsd);

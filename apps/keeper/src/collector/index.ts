@@ -50,7 +50,7 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env, d
     // asked once for a real order (never funded), so a wrong key or an answer
     // the collector would refuse is found now and not on launch day.
     if (relayKey) {
-      void relay.quote(10n ** 18n, relaySlippageBps(c.maxSlippagePct)).then(
+      void relay.probe(10n ** 18n, relaySlippageBps(c.maxSlippagePct)).then(
         (q) => clog.info('Relay check passed: its order for 1 HYPE is one the collector would sign', { wouldDeliverUsd: q.expectedMicro / 1e6 }),
         (e: unknown) => clog.warn('Relay check FAILED: fees could not be moved as things stand', { reason: errMsg(e).slice(0, 300) }),
       );

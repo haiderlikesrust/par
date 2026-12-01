@@ -2,7 +2,7 @@ import type { Store } from '../db';
 import type { Logger } from '../log';
 import type { Clock } from '../ports';
 import { HOUR, MINUTE, errMsg, norm } from '../util';
-import { CollectorStore, type BatchRow, type TransferRow, type TxRow } from './store';
+import { CollectorStore, REVERTED_NOTE, type BatchRow, type TransferRow, type TxRow } from './store';
 import {
   RelayRefusal,
   WouldRevert,
@@ -37,6 +37,8 @@ export const MIN_TRANSFER_USD = 5;
 /** Transfers of one batch that reverted on chain before it is set aside for a person. */
 const MAX_REVERTS = 3;
 const PREFLIGHT_EVERY_MS = 10 * MINUTE;
+/** After Relay would not take a transfer, how long before it is asked again. Each ask makes an order on its side. */
+const PROBE_AGAIN_MS = 5 * MINUTE;
 const REPORT_EVERY_MS = HOUR;
 const WARN_EVERY_MS = 10 * MINUTE;
 
@@ -65,6 +67,16 @@ export interface CollectorDeps {
 
 type TxOutcome = { state: 'wait' } | { state: 'mined'; receipt: TxReceipt } | { state: 'reverted'; receipt: TxReceipt };
 
+/** What asking Relay about the first transfer of some fees came to. `reason` is why not, or null when it would go. */
+interface FirstTransfer {
+  /** The HYPE that transfer would carry. Null when no price was known to size it by, so Relay was not asked. */
+  amount: bigint | null;
+  offer: RelayQuote | null;
+  reason: string | null;
+  /** Figures behind the reason, for the log. */
+  fields: Record<string, unknown>;
+}
+
 /** Wei to HYPE as a number, exact to 8 decimals. */
 export const hype = (wei: bigint): number => Number(wei / 10n ** 10n) / 1e8;
 
@@ -92,7 +104,10 @@ export class Collector {
   private readonly d: CollectorDeps;
   private readonly store: CollectorStore;
   private blocked: string | null = 'not checked yet';
+  /** Why fees that are ready to claim are being left in the pool for now, or null. */
+  private holding: string | null = null;
   private lastPreflight = Number.NEGATIVE_INFINITY;
+  private lastRefusedProbe = Number.NEGATIVE_INFINITY;
   private lastReport = Number.NEGATIVE_INFINITY;
   private readonly lastWarn = new Map<string, number>();
   private running = false;
@@ -104,7 +119,7 @@ export class Collector {
 
   /** Why no new batch is being started, or null when all is well. */
   blockedReason(): string | null {
-    return this.blocked;
+    return this.blocked ?? this.holding;
   }
 
   batches(status: 'active' | 'stuck' | 'done' | 'empty'): BatchRow[] {
@@ -115,9 +130,20 @@ export class Collector {
     return this.store.transfers(batchId);
   }
 
-  /** Puts a batch a person has looked at back to work. */
+  /**
+   * Puts a batch a person has looked at back to work. A claim that reverted is
+   * made again, and deposits that reverted are no longer counted against it.
+   */
   retry(batchId: number): boolean {
-    return this.store.unstick(batchId, this.d.clock.now());
+    return this.store.retry(batchId, this.d.clock.now());
+  }
+
+  /**
+   * Ends a batch a person has looked at and decided will go no further, so the
+   * next one can start. What it had not finished is left where it is.
+   */
+  close(batchId: number): boolean {
+    return this.store.close(batchId, this.d.clock.now());
   }
 
   async tick(): Promise<void> {
@@ -163,14 +189,6 @@ export class Collector {
       } catch (e) {
         reason = `the pool could not be checked: ${errMsg(e).slice(0, 120)}`;
       }
-      if (reason === null) {
-        // One HYPE, priced and not ordered: this is where a wrong key or a closed route shows.
-        try {
-          await this.d.relay.price(10n ** 18n);
-        } catch (e) {
-          reason = `Relay will not quote the route to the payout wallet: ${errMsg(e).slice(0, 160)}`;
-        }
-      }
     }
     if (reason !== this.blocked) {
       if (reason) log.warn('collector: no new collection will start', { reason });
@@ -195,17 +213,22 @@ export class Collector {
     const px = this.d.referencePx();
     const gas = await read(() => this.d.elysium.balanceWei());
     const enough = claimable !== null && claimable >= settings.minClaimWei;
-    // What Relay would pay for it right now, against the same HYPE at Hyperliquid's price.
-    const offer = claimable !== null && claimable > 0n ? await read(() => this.d.relay.price(claimable)) : null;
+    // The same question a live run asks before it claims, answered the same way, with nothing funded.
+    const look = claimable !== null && claimable > 0n ? await this.firstTransfer(claimable) : null;
+    const offer = look?.offer ?? null;
+    const first = look?.amount ?? null;
     const worth = claimable !== null && px ? hype(claimable) * px : null;
+    const firstWorth = first !== null && px ? hype(first) * px : null;
+    const stop = this.blocked ?? look?.reason ?? null;
     log.info('collector rehearsal: nothing is signed or sent', {
       claimableHype: claimable === null ? 'unreadable' : hype(claimable),
       worthUsd: worth === null ? 'unknown' : Number(worth.toFixed(2)),
+      firstTransferHype: first === null ? 'unknown' : hype(first),
       relayWouldDeliverUsd: offer ? Number((offer.expectedMicro / 1e6).toFixed(2)) : 'no quote',
-      relayCostPct: offer && worth ? Number(((1 - offer.expectedMicro / 1e6 / worth) * 100).toFixed(2)) : 'unknown',
+      relayCostPct: offer && firstWorth ? Number(((1 - offer.expectedMicro / 1e6 / firstWorth) * 100).toFixed(2)) : 'unknown',
       minimumHype: hype(settings.minClaimWei),
-      wouldClaimNow: enough && this.blocked === null,
-      blockedBy: this.blocked ?? 'nothing',
+      wouldClaimNow: enough && stop === null,
+      blockedBy: stop ?? 'nothing',
       elysiumHypeForGas: gas === null ? 'unreadable' : hype(gas),
     });
   }
@@ -242,9 +265,62 @@ export class Collector {
     const last = this.store.last();
     if (last && now - last.ts_created < settings.everyMs) return;
     const claimable = await this.d.fees.claimableWei();
-    if (claimable === null || claimable < settings.minClaimWei) return;
+    if (claimable === null || claimable < settings.minClaimWei) {
+      // Nothing is waiting, so nothing is being held back.
+      if (claimable !== null) this.holding = null;
+      return;
+    }
+    if (!(await this.wayOn(claimable, now))) return;
     const id = this.store.create(now);
     log.info('collection started', { batch: id, claimableHype: hype(claimable) });
+  }
+
+  /**
+   * Would Relay take the first transfer of these fees right now, at a fair
+   * price? Asks, and changes nothing.
+   *
+   * Relay is asked for the very order the first transfer will ask for a minute
+   * later, and the answer is held to the same checks, so this cannot pass or
+   * fail for a reason the transfer itself would not.
+   */
+  private async firstTransfer(claimable: bigint): Promise<FirstTransfer> {
+    const { settings } = this.d;
+    const px = this.d.referencePx();
+    if (px === null || !(px > 0)) return { amount: null, offer: null, reason: "HYPE's price on Hyperliquid is not known right now", fields: {} };
+    const cap = usdToWei(settings.maxOrderUsd, px);
+    const amount = claimable < cap ? claimable : cap;
+    let offer: RelayQuote;
+    try {
+      offer = await this.d.relay.probe(amount, relaySlippageBps(settings.maxSlippagePct));
+    } catch (e) {
+      return { amount, offer: null, reason: `Relay will not quote the route to the payout wallet: ${errMsg(e).slice(0, 160)}`, fields: {} };
+    }
+    const floor = floorMicro(amount, px, settings.maxSlippagePct);
+    if (offer.minimumMicro >= floor) return { amount, offer, reason: null, fields: {} };
+    return {
+      amount,
+      offer,
+      reason: 'Relay offers too little for the HYPE',
+      fields: { hype: hype(amount), hyperliquidPx: px, relayMinimumUsd: offer.minimumMicro / 1e6, needUsd: floor / 1e6, allowedPct: settings.maxSlippagePct },
+    };
+  }
+
+  /**
+   * Before fees are claimed: is there a way on for them? Until there is, they
+   * stay in the pool on Elysium, which is a safer place to wait than a hot wallet.
+   */
+  private async wayOn(claimable: bigint, now: number): Promise<boolean> {
+    // After a no, Relay is asked again only after a pause: every ask leaves an unfunded order with it.
+    if (now - this.lastRefusedProbe < PROBE_AGAIN_MS) return false;
+    const { reason, offer, amount, fields } = await this.firstTransfer(claimable);
+    // Only an answer from Relay, or the lack of one, starts the pause. A missing price costs nothing to look at again.
+    const asked = amount !== null;
+    if (asked) this.lastRefusedProbe = reason === null ? Number.NEGATIVE_INFINITY : now;
+    if (reason !== null && reason !== this.holding) {
+      this.d.log.warn('collector: fees are waiting and are being left in the pool', { reason, claimableHype: hype(claimable), ...fields });
+    }
+    this.holding = reason;
+    return reason === null && offer !== null;
   }
 
   private async advance(batch: BatchRow): Promise<void> {
@@ -389,7 +465,7 @@ export class Collector {
       return;
     }
 
-    const reverted = transfers.filter((t) => t.status === 'void' && (t.note ?? '').startsWith('reverted on chain')).length;
+    const reverted = transfers.filter((t) => t.status === 'void' && (t.note ?? '').startsWith(REVERTED_NOTE)).length;
     if (reverted >= MAX_REVERTS) throw new Stuck(`the deposit to Relay reverted ${reverted} times`);
 
     const cap = usdToWei(settings.maxOrderUsd, px);
@@ -451,7 +527,7 @@ export class Collector {
     }
     if (out.state === 'wait') return;
     if (out.state === 'reverted') {
-      this.store.closeTransfer(t.id, clock.now(), 'void', 'reverted on chain: the HYPE is still in the dev wallet');
+      this.store.closeTransfer(t.id, clock.now(), 'void', `${REVERTED_NOTE}: the HYPE is still in the dev wallet`);
       log.warn('the deposit to Relay reverted; a new quote will be asked for', { batch: b.id, n: t.seq });
       return;
     }

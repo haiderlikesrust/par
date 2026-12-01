@@ -229,6 +229,13 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     if (cfg.collector.retryBatch !== null) {
       log.warn('COLLECTOR_RETRY applied', { batch: cfg.collector.retryBatch, changed: collector.retry(cfg.collector.retryBatch) });
     }
+    if (cfg.collector.closeBatch !== null) {
+      log.warn('COLLECTOR_CLOSE applied', {
+        batch: cfg.collector.closeBatch,
+        changed: collector.close(cfg.collector.closeBatch),
+        note: 'what the batch had not finished is left where it is',
+      });
+    }
   }
 
   if (cfg.resolveSend) {
