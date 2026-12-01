@@ -1,0 +1,229 @@
+/**
+ * Protection rules. Every number that decides who gets paid, and how much,
+ * lives here so it can be tuned in one place once the token's supply, price
+ * and volume are known.
+ */
+
+export type TierId = 'bronze' | 'silver' | 'gold';
+
+export interface TierDef {
+  id: TierId;
+  name: string;
+  /** Minimum bag as a percent of circulating supply (0.05 means 0.05%). */
+  minSupplyPct: number;
+  /**
+   * How many times one position can be rescued before it is left to the
+   * refund queue. null means no limit. This is what sets the tiers apart.
+   */
+  rescuesPerPosition: number | null;
+  /** Optional: most the pool will spend on one wallet per budget window, in USD. 0 means no cap. */
+  weeklyCapUsd: number;
+}
+
+export interface ProtectionConfig {
+  tiers: TierDef[];
+  /** Optional: a wallet's budget never exceeds this percent of its bag's USD value. 0 means no cap. */
+  bagValueCapPct: number;
+  /** Tokens must be held this long before any coverage starts. 0 means cover starts at once. */
+  minHoldHours: number;
+  /** Budget ramps linearly from 0 to full over this many days of holding. 0 means no ramp. */
+  rampDays: number;
+  /** Length of the rolling budget window. */
+  budgetWindowDays: number;
+
+  /** Rescue fires when the price buffer falls to this percent of notional… */
+  triggerBufferPct: number;
+  /** …or when maintenance margin / account value reaches this ratio. */
+  triggerRatio: number;
+  /** A rescue restores at least this price buffer (percent of notional)… */
+  targetBufferPct: number;
+  /** …and brings the ratio down to at most this. */
+  targetRatio: number;
+  /** Smallest transfer worth sending, in USD. */
+  minTopUpUsd: number;
+
+  /** Markets a rescue will cover. Thin books can be self-dealt, so majors only. */
+  coveredCoins: string[];
+  /** Share of cross notional that must sit in covered coins for a rescue. */
+  minCoveredNotionalShare: number;
+  /** A position must have been seen this many times, this far apart, without growing. */
+  seasoningPolls: number;
+  seasoningMinutes: number;
+
+  /** Collateral pulled off Hyperliquid within this window is subtracted from a top-up. */
+  outflowLookbackHours: number;
+  /** Pulling collateral within this window after a rescue suspends coverage… */
+  postRescueWatchHours: number;
+  /** …for this long. */
+  suspensionDays: number;
+
+  /** Share of each deposit that funds live protection; the rest funds refunds. */
+  protectionShare: number;
+  /** Pacing: each pool may spend at most this percent of its balance per day. */
+  dailyPoolSpendCapPct: number;
+  /**
+   * Pacing: one rescue may take at most this percent of the protection pool.
+   * A rescue this cap would leave too small to help is not sent at all.
+   */
+  maxRescuePoolPct: number;
+  /**
+   * A rescue that a limit has trimmed is sent only if it is still at least
+   * this percent of the full top-up. Less than that would not do enough of
+   * the job to be worth the money, so nothing is sent and the position is
+   * left to the refund queue. This is why a position much larger than the
+   * pool is not rescued until the pool grows. 0 switches the check off.
+   */
+  minRescueSharePct: number;
+
+  /** Smallest refund payment worth sending, in USD. */
+  minRefundPaymentUsd: number;
+  /** A queue entry skipped for this long (wallet no longer holds its tier) expires. */
+  pausedExpiryDays: number;
+  /** Whether liquidations of isolated positions enter the refund queue. */
+  refundIsolated: boolean;
+}
+
+export const DEFAULT_CONFIG: ProtectionConfig = {
+  // Tiers differ by how many times a position is rescued. There is no
+  // weekly or monthly dollar limit: the pool is the only budget.
+  tiers: [
+    { id: 'bronze', name: 'Bronze', minSupplyPct: 0.05, rescuesPerPosition: 2, weeklyCapUsd: 0 },
+    { id: 'silver', name: 'Silver', minSupplyPct: 0.25, rescuesPerPosition: 5, weeklyCapUsd: 0 },
+    { id: 'gold', name: 'Gold', minSupplyPct: 2, rescuesPerPosition: null, weeklyCapUsd: 0 },
+  ],
+  bagValueCapPct: 0,
+  // Cover starts the moment a wallet holds a tier, at the full budget.
+  // Raising either of these is the main defence against a bag being moved
+  // between wallets to draw its weekly budget more than once.
+  minHoldHours: 0,
+  rampDays: 0,
+  budgetWindowDays: 7,
+
+  triggerBufferPct: 0.6,
+  triggerRatio: 0.9,
+  // Generous on purpose: a rescue restores real room, up to the most an
+  // account can hold without the top-up becoming withdrawable.
+  targetBufferPct: 3,
+  targetRatio: 0.6,
+  minTopUpUsd: 5,
+
+  coveredCoins: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'BNB', 'DOGE', 'SUI', 'AVAX', 'LINK'],
+  minCoveredNotionalShare: 0.8,
+  seasoningPolls: 2,
+  seasoningMinutes: 5,
+
+  outflowLookbackHours: 24,
+  postRescueWatchHours: 72,
+  suspensionDays: 30,
+
+  protectionShare: 0.7,
+  // Pacing, so generous rescues cannot empty the pool quickly: at most a
+  // fifth of a pool per day, and no single rescue above 5% of it.
+  dailyPoolSpendCapPct: 20,
+  maxRescuePoolPct: 5,
+  // And never too little: a rescue those limits cut below half of what the
+  // position needs is not sent. Very large positions wait for the pool to grow.
+  minRescueSharePct: 50,
+
+  minRefundPaymentUsd: 1,
+  pausedExpiryDays: 30,
+  refundIsolated: true,
+};
+
+/**
+ * Returns every problem with a config, empty when it is sound. The keeper
+ * refuses to start on a config that fails this.
+ */
+export function validateConfig(cfg: ProtectionConfig): string[] {
+  const problems: string[] = [];
+  const t = cfg.tiers;
+
+  if (t.length === 0) problems.push('at least one tier is required');
+  for (let i = 0; i < t.length; i++) {
+    const tier = t[i]!;
+    if (!(tier.minSupplyPct > 0 && tier.minSupplyPct <= 100)) {
+      problems.push(`tier ${tier.id}: minSupplyPct must be in (0, 100]`);
+    }
+    if (!(tier.weeklyCapUsd >= 0)) problems.push(`tier ${tier.id}: weeklyCapUsd cannot be negative`);
+    const r = tier.rescuesPerPosition;
+    if (r !== null && !(Number.isInteger(r) && r >= 1)) {
+      problems.push(`tier ${tier.id}: rescuesPerPosition must be a whole number of at least 1, or null for no limit`);
+    }
+    const prev = t[i - 1];
+    if (prev) {
+      if (tier.minSupplyPct <= prev.minSupplyPct) {
+        problems.push(`tier ${tier.id}: tiers must be ordered by rising minSupplyPct`);
+      }
+      // A bigger bag must never be rescued fewer times than a smaller one.
+      const pr = prev.rescuesPerPosition;
+      if (r !== null && (pr === null || r < pr)) {
+        problems.push(`tier ${tier.id}: rescuesPerPosition is lower than ${prev.id}'s`);
+      }
+      if (tier.weeklyCapUsd > 0 && prev.weeklyCapUsd === 0) {
+        problems.push(`tier ${tier.id}: has a dollar cap while the smaller tier ${prev.id} has none`);
+      }
+      if (tier.weeklyCapUsd > 0 && prev.weeklyCapUsd > 0) {
+        // If a smaller tier paid more per token, splitting one bag across
+        // many wallets would multiply its coverage.
+        const perToken = tier.weeklyCapUsd / tier.minSupplyPct;
+        const prevPerToken = prev.weeklyCapUsd / prev.minSupplyPct;
+        if (perToken < prevPerToken) {
+          problems.push(
+            `tier ${tier.id}: cap per token is lower than ${prev.id}'s, which rewards splitting a bag across wallets`,
+          );
+        }
+      }
+    }
+  }
+
+  if (!(cfg.bagValueCapPct >= 0)) problems.push('bagValueCapPct cannot be negative');
+  if (cfg.minHoldHours < 0) problems.push('minHoldHours cannot be negative');
+  if (!(cfg.rampDays >= 0)) problems.push('rampDays cannot be negative');
+  if (!(cfg.budgetWindowDays > 0)) problems.push('budgetWindowDays must be positive');
+
+  if (!(cfg.triggerBufferPct > 0)) problems.push('triggerBufferPct must be positive');
+  if (!(cfg.triggerRatio > 0.5 && cfg.triggerRatio < 1)) {
+    problems.push('triggerRatio must be between 0.5 and 1');
+  }
+  if (!(cfg.targetBufferPct > cfg.triggerBufferPct)) {
+    problems.push('targetBufferPct must be above triggerBufferPct, or a rescue re-fires at once');
+  }
+  // Below a ratio of 0.5 the account holds more than initial margin at max
+  // leverage, so part of the gift could be withdrawn or used to add size.
+  if (!(cfg.targetRatio > 0.5 && cfg.targetRatio < cfg.triggerRatio)) {
+    problems.push('targetRatio must be above 0.5 and below triggerRatio');
+  }
+  if (!(cfg.minTopUpUsd > 0)) problems.push('minTopUpUsd must be positive');
+
+  if (cfg.coveredCoins.length === 0) problems.push('coveredCoins cannot be empty');
+  if (!(cfg.minCoveredNotionalShare > 0 && cfg.minCoveredNotionalShare <= 1)) {
+    problems.push('minCoveredNotionalShare must be in (0, 1]');
+  }
+  if (!(cfg.protectionShare >= 0 && cfg.protectionShare <= 1)) {
+    problems.push('protectionShare must be between 0 and 1');
+  }
+  if (!(cfg.dailyPoolSpendCapPct > 0 && cfg.dailyPoolSpendCapPct <= 100)) {
+    problems.push('dailyPoolSpendCapPct must be in (0, 100]');
+  }
+  if (!(cfg.maxRescuePoolPct > 0 && cfg.maxRescuePoolPct <= 100)) {
+    problems.push('maxRescuePoolPct must be in (0, 100]');
+  }
+  if (!(cfg.minRescueSharePct >= 0 && cfg.minRescueSharePct <= 100)) {
+    problems.push('minRescueSharePct must be between 0 and 100');
+  }
+  if (!(cfg.minRefundPaymentUsd > 0)) problems.push('minRefundPaymentUsd must be positive');
+
+  return problems;
+}
+
+export function assertConfig(cfg: ProtectionConfig): ProtectionConfig {
+  const problems = validateConfig(cfg);
+  if (problems.length > 0) {
+    throw new Error(`Invalid protection config:\n- ${problems.join('\n- ')}`);
+  }
+  return cfg;
+}
+
+export function tierById(cfg: ProtectionConfig, id: TierId): TierDef | undefined {
+  return cfg.tiers.find((t) => t.id === id);
+}

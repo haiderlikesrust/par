@@ -1,0 +1,249 @@
+@import "tailwindcss";
+
+/*
+ * Parry design tokens.
+ * Ink is the surface scale, fog the text scale. Lime is the one accent:
+ * it means "Parry is acting" — the brand, the buy side, the rescue line.
+ */
+@theme {
+  --color-ink-950: #050607;
+  --color-ink-900: #090a0c;
+  --color-ink-850: #0e1013;
+  --color-ink-800: #13161a;
+  --color-ink-750: #191d22;
+  --color-ink-700: #21262c;
+  --color-ink-600: #2e353c;
+  --color-ink-500: #47505a;
+
+  --color-fog-100: #f3f5f6;
+  --color-fog-200: #dde2e6;
+  --color-fog-300: #bcc4cb;
+  --color-fog-400: #98a1a9;
+  --color-fog-500: #7c858d;
+
+  --color-lime: #c8ff2e;
+  --color-lime-400: #d6ff66;
+  --color-lime-600: #a8dc16;
+  --color-lime-900: #1d2606;
+  --color-lime-ink: #0c1002;
+
+  --color-up: #bdf23c;
+  --color-down: #ff5470;
+  --color-down-900: #2a0d14;
+  --color-warn: #ffb224;
+  --color-warn-900: #2b1e05;
+
+  --color-bronze: #d9925f;
+  --color-silver: #cdd5dc;
+  --color-gold: #f5c84c;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: var(--font-archivo), var(--font-geist-sans), ui-sans-serif, sans-serif;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  --shadow-pop: 0 18px 50px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-lime: 0 0 0 1px rgb(200 255 46 / 0.35), 0 8px 30px -8px rgb(200 255 46 / 0.35);
+
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-flash-up: flash-up 0.6s ease-out;
+  --animate-flash-down: flash-down 0.6s ease-out;
+
+  @keyframes pulse-soft {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes flash-up {
+    from { background-color: rgb(189 242 60 / 0.22); }
+    to { background-color: transparent; }
+  }
+  @keyframes flash-down {
+    from { background-color: rgb(255 84 112 / 0.22); }
+    to { background-color: transparent; }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-ink-900);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--color-ink-900);
+    color: var(--color-fog-100);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgb(200 255 46 / 0.28);
+    color: var(--color-fog-100);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-lime);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Thin, quiet scrollbars for dense panels. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-600) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-ink-600);
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+@layer components {
+  /* Numbers always line up. */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .display {
+    font-family: var(--font-display);
+    font-stretch: 118%;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 0.95;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-fog-500);
+  }
+
+  .panel {
+    background: var(--color-ink-850);
+    border: 1px solid var(--color-ink-700);
+    border-radius: var(--radius-md);
+  }
+
+  /* Faint grid used behind hero and empty states. */
+  .grid-bg {
+    background-image:
+      linear-gradient(to right, rgb(255 255 255 / 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ------------------------------ hero animation ----------------------------- */
+/* One 10s loop: price falls, meets the Parry line, is turned away. */
+
+@keyframes hero-fall {
+  0% { stroke-dashoffset: 1; opacity: 1; }
+  30% { stroke-dashoffset: 0; opacity: 1; }
+  92% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hero-rise {
+  0%, 31% { stroke-dashoffset: 1; opacity: 1; }
+  56% { stroke-dashoffset: 0; opacity: 1; }
+  92% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hero-ghost {
+  0%, 33% { opacity: 0; }
+  42%, 92% { opacity: 0.55; }
+  100% { opacity: 0; }
+}
+@keyframes hero-area {
+  0%, 40% { opacity: 0; }
+  60%, 92% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes hero-ring {
+  0%, 29% { transform: scale(0.2); opacity: 0; }
+  31% { transform: scale(0.6); opacity: 1; }
+  46% { transform: scale(2.6); opacity: 0; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+@keyframes hero-dot {
+  0%, 29% { opacity: 0; transform: scale(0.4); }
+  33%, 92% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes hero-chip {
+  0%, 31% { opacity: 0; transform: translateY(6px); }
+  37%, 92% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(0); }
+}
+@keyframes hero-health {
+  0% { transform: scaleX(0.78); background-color: var(--color-up); }
+  18% { transform: scaleX(0.44); background-color: var(--color-warn); }
+  30% { transform: scaleX(0.09); background-color: var(--color-down); }
+  36%, 100% { transform: scaleX(0.52); background-color: var(--color-up); }
+}
+
+.hero-fall { stroke-dasharray: 1; animation: hero-fall 10s linear infinite; }
+.hero-rise { stroke-dasharray: 1; animation: hero-rise 10s linear infinite; }
+.hero-ghost { animation: hero-ghost 10s linear infinite; }
+.hero-area { animation: hero-area 10s linear infinite; }
+.hero-ring { transform-box: fill-box; transform-origin: center; animation: hero-ring 10s ease-out infinite; }
+.hero-dot { transform-box: fill-box; transform-origin: center; animation: hero-dot 10s ease-out infinite; }
+.hero-chip { animation: hero-chip 10s ease-out infinite; }
+.hero-health { transform-origin: left center; animation: hero-health 10s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-fall, .hero-rise { stroke-dashoffset: 0; animation: none; }
+  .hero-ghost { opacity: 0.55; animation: none; }
+  .hero-area, .hero-dot, .hero-chip { opacity: 1; animation: none; }
+  .hero-ring { opacity: 0; animation: none; }
+  .hero-health { transform: scaleX(0.52); animation: none; }
+}

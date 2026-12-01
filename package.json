@@ -1,0 +1,19 @@
+{
+  "name": "parry",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Parry — perps on Hyperliquid with holder liquidation protection",
+  "packageManager": "pnpm@10.11.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @parry/web --filter @parry/keeper dev",
+    "dev:web": "pnpm --filter @parry/web dev",
+    "dev:keeper": "pnpm --filter @parry/keeper dev",
+    "build": "pnpm --filter @parry/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm --filter @parry/web lint"
+  }
+}

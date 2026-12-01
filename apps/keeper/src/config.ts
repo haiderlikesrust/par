@@ -1,0 +1,259 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import {
+  DEFAULT_CONFIG,
+  assertConfig,
+  toMicro,
+  type KeeperMode,
+  type ProtectionConfig,
+  type TierId,
+} from '@parry/shared';
+import { DEAD_ADDRESS, ONE_ADDRESS, ZERO_ADDRESS, norm } from './util';
+import type { LogLevel } from './log';
+
+const address = z
+  .string()
+  .trim()
+  .regex(/^0x[0-9a-fA-F]{40}$/, 'must be a 0x address')
+  .transform((s) => s.toLowerCase());
+
+const hex32 = z
+  .string()
+  .trim()
+  .regex(/^0x[0-9a-fA-F]{64}$/, 'must be a 32-byte hex value')
+  .transform((s) => s.toLowerCase());
+
+/** Empty strings in an env file mean "not set". */
+const blank = (v: unknown): unknown => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+const opt = <T extends z.ZodType>(schema: T) => z.preprocess(blank, schema.optional());
+
+const addressList = z.preprocess(
+  blank,
+  z
+    .string()
+    .optional()
+    .transform((s) =>
+      (s ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(address)),
+);
+
+const EnvSchema = z.object({
+  KEEPER_MODE: z.preprocess(blank, z.enum(['demo', 'dry-run', 'live']).default('demo')),
+  NETWORK: z.preprocess(blank, z.enum(['mainnet', 'testnet']).default('mainnet')),
+  DB_PATH: opt(z.string()),
+  API_PORT: z.preprocess(blank, z.coerce.number().int().min(1).max(65535).default(8787)),
+  CORS_ORIGINS: z.preprocess(blank, z.string().default('http://localhost:3000')),
+  TOKEN_ADDRESS: opt(address),
+  POOL_ID: opt(hex32),
+  HOOK_ADDRESS: opt(address),
+  ELYSIUM_RPC: z.preprocess(blank, z.string().url().default('https://rpc.montramarkets.xyz')),
+  MONTRA_API: z.preprocess(blank, z.string().url().default('https://api.montramarkets.xyz')),
+  INDEX_FROM_BLOCK: opt(z.coerce.number().int().min(0)),
+  INDEX_LAG_BLOCKS: z.preprocess(blank, z.coerce.number().int().min(0).max(1000).default(3)),
+  EXCLUDE_ADDRESSES: addressList,
+  PAYOUT_ADDRESS: opt(address),
+  SIGNATURE_CHAIN_ID: z.preprocess(
+    blank,
+    z
+      .string()
+      .regex(/^0x[0-9a-fA-F]+$/, 'must be a hex chain id like 0xa4b1')
+      .default('0xa4b1'),
+  ),
+  UNIFIED_ACCOUNTS: z.preprocess(blank, z.enum(['cover', 'exclude']).default('cover')),
+  WATCHLIST: addressList,
+  WATCHLIST_TIER: z.preprocess(blank, z.enum(['bronze', 'silver', 'gold']).default('silver')),
+  DRY_RUN_POOL_USD: z.preprocess(blank, z.coerce.number().min(0).default(10_000)),
+  MAX_SEND_USD: z.preprocess(blank, z.coerce.number().positive().default(1000)),
+  MAX_DEST_DAILY_USD: z.preprocess(blank, z.coerce.number().positive().default(3000)),
+  MAX_GLOBAL_DAILY_USD: z.preprocess(blank, z.coerce.number().positive().default(10_000)),
+  KILL_FILE: z.preprocess(blank, z.string().default('./KILL')),
+  PARRY_CONFIG: opt(z.string()),
+  BUY_URL: opt(z.string().url()),
+  HL_API_URL: opt(z.string().url()),
+  HL_WS_URL: opt(z.string().url()),
+  KEEPER_RESUME: opt(z.string()),
+  KEEPER_RESOLVE_SEND: opt(z.string().regex(/^[0-9]+:(confirmed|rejected)$/, 'must look like 42:rejected or 42:confirmed')),
+  LOG_LEVEL: z.preprocess(blank, z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')),
+});
+
+export interface SignerLimits {
+  maxSendMicro: number;
+  maxDestDailyMicro: number;
+  maxGlobalDailyMicro: number;
+}
+
+export interface KeeperConfig {
+  mode: KeeperMode;
+  network: 'mainnet' | 'testnet';
+  dbPath: string;
+  apiPort: number;
+  corsOrigins: string[];
+  tokenAddress: string | null;
+  poolId: string | null;
+  hookAddress: string | null;
+  elysiumRpc: string;
+  montraApi: string;
+  indexFromBlock: number | null;
+  indexLagBlocks: number;
+  /** Addresses that hold tokens but are never covered. Always includes the burn addresses. */
+  excludeAddresses: string[];
+  payoutAddress: string | null;
+  signatureChainId: `0x${string}`;
+  unifiedAccounts: 'cover' | 'exclude';
+  /** Stand-in holders for dry-run and demo. Never honoured in live mode. */
+  watchlist: string[];
+  watchlistTier: TierId;
+  /** Size of the virtual pool in dry-run when there is no payout wallet to read. */
+  dryRunPoolUsd: number;
+  limits: SignerLimits;
+  killFile: string;
+  buyUrl: string | null;
+  hlApiUrl: string;
+  hlWsUrl: string;
+  /** Owner asked to clear a pause on this start. */
+  resumeOnStart: boolean;
+  /** Owner's verdict on a transfer the keeper could not settle itself, applied once at start. */
+  resolveSend: { id: number; outcome: 'confirmed' | 'rejected' } | null;
+  logLevel: LogLevel;
+  rules: ProtectionConfig;
+}
+
+export type Env = Record<string, string | undefined>;
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+function loadRules(path: string | undefined): ProtectionConfig {
+  if (!path) return assertConfig({ ...DEFAULT_CONFIG });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(resolve(path), 'utf8'));
+  } catch (e) {
+    throw new ConfigError(`PARRY_CONFIG: cannot read ${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new ConfigError('PARRY_CONFIG: file must hold a JSON object');
+  }
+  const known = new Set(Object.keys(DEFAULT_CONFIG));
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) throw new ConfigError(`PARRY_CONFIG: unknown rule "${key}"`);
+  }
+  return assertConfig({ ...DEFAULT_CONFIG, ...(raw as Partial<ProtectionConfig>) });
+}
+
+export interface LoadOptions {
+  /**
+   * The API process never needs the signing key, so it does not even check
+   * for it. Only the keeper in live mode does.
+   */
+  role?: 'keeper' | 'api';
+}
+
+/**
+ * Reads and validates the environment. The payout private key is never
+ * copied into the returned config: the live signer reads it straight from
+ * the environment when (and only when) it is constructed.
+ */
+export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): KeeperConfig {
+  const role = opts.role ?? 'keeper';
+  const parsed = EnvSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new ConfigError(`Invalid environment:\n${z.prettifyError(parsed.error)}`);
+  }
+  const e = parsed.data;
+  const mode = e.KEEPER_MODE;
+  const testnet = e.NETWORK === 'testnet';
+
+  const problems: string[] = [];
+  if (mode === 'live') {
+    if (!e.TOKEN_ADDRESS) problems.push('live mode needs TOKEN_ADDRESS');
+    if (!e.PAYOUT_ADDRESS) problems.push('live mode needs PAYOUT_ADDRESS');
+    if (role === 'keeper' && !(env.PAYOUT_PRIVATE_KEY ?? '').trim()) {
+      problems.push('live mode needs PAYOUT_PRIVATE_KEY');
+    }
+    if (e.WATCHLIST.length > 0) problems.push('WATCHLIST is for dry-run only and is refused in live mode');
+  }
+  if (mode === 'dry-run' && !e.TOKEN_ADDRESS && e.WATCHLIST.length === 0) {
+    problems.push('dry-run needs TOKEN_ADDRESS or a WATCHLIST');
+  }
+  if (e.TOKEN_ADDRESS && mode !== 'demo' && e.INDEX_FROM_BLOCK === undefined) {
+    // Not fatal: the indexer falls back to the launch block on the token card.
+  }
+  if (problems.length > 0) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+
+  const exclude = new Set<string>([ZERO_ADDRESS, DEAD_ADDRESS, ONE_ADDRESS, ...e.EXCLUDE_ADDRESSES]);
+  if (e.TOKEN_ADDRESS) exclude.add(e.TOKEN_ADDRESS);
+  if (e.HOOK_ADDRESS) exclude.add(e.HOOK_ADDRESS);
+  if (e.PAYOUT_ADDRESS) exclude.add(e.PAYOUT_ADDRESS);
+
+  let rules: ProtectionConfig;
+  try {
+    rules = loadRules(e.PARRY_CONFIG);
+  } catch (err) {
+    if (err instanceof ConfigError) throw err;
+    throw new ConfigError(err instanceof Error ? err.message : String(err));
+  }
+
+  return {
+    mode,
+    network: e.NETWORK,
+    dbPath: resolve(e.DB_PATH ?? `./data/parry-${mode}.sqlite`),
+    apiPort: e.API_PORT,
+    corsOrigins: e.CORS_ORIGINS.split(',')
+      .map((s) => s.trim().replace(/\/$/, ''))
+      .filter(Boolean),
+    tokenAddress: mode === 'demo' ? null : (e.TOKEN_ADDRESS ?? null),
+    poolId: e.POOL_ID ?? null,
+    hookAddress: e.HOOK_ADDRESS ?? null,
+    elysiumRpc: e.ELYSIUM_RPC,
+    montraApi: e.MONTRA_API.replace(/\/$/, ''),
+    indexFromBlock: e.INDEX_FROM_BLOCK ?? null,
+    indexLagBlocks: e.INDEX_LAG_BLOCKS,
+    excludeAddresses: [...exclude].map(norm),
+    payoutAddress: mode === 'demo' ? DEMO_PAYOUT_ADDRESS : (e.PAYOUT_ADDRESS ?? null),
+    signatureChainId: e.SIGNATURE_CHAIN_ID.toLowerCase() as `0x${string}`,
+    unifiedAccounts: e.UNIFIED_ACCOUNTS,
+    watchlist: mode === 'dry-run' ? e.WATCHLIST : [],
+    watchlistTier: e.WATCHLIST_TIER,
+    dryRunPoolUsd: e.DRY_RUN_POOL_USD,
+    limits: {
+      maxSendMicro: toMicro(e.MAX_SEND_USD),
+      maxDestDailyMicro: toMicro(e.MAX_DEST_DAILY_USD),
+      maxGlobalDailyMicro: toMicro(e.MAX_GLOBAL_DAILY_USD),
+    },
+    killFile: resolve(e.KILL_FILE),
+    buyUrl: e.BUY_URL ?? null,
+    hlApiUrl: (e.HL_API_URL ?? (testnet ? 'https://api.hyperliquid-testnet.xyz' : 'https://api.hyperliquid.xyz')).replace(
+      /\/$/,
+      '',
+    ),
+    hlWsUrl: e.HL_WS_URL ?? (testnet ? 'wss://api.hyperliquid-testnet.xyz/ws' : 'wss://api.hyperliquid.xyz/ws'),
+    resumeOnStart: e.KEEPER_RESUME === '1' || e.KEEPER_RESUME === 'true',
+    resolveSend: e.KEEPER_RESOLVE_SEND
+      ? {
+          id: Number(e.KEEPER_RESOLVE_SEND.split(':')[0]),
+          outcome: e.KEEPER_RESOLVE_SEND.endsWith(':confirmed') ? 'confirmed' : 'rejected',
+        }
+      : null,
+    logLevel: e.LOG_LEVEL,
+    rules,
+  };
+}
+
+/** The demo world's payout wallet. Not a real account; nothing is ever sent to or from it. */
+export const DEMO_PAYOUT_ADDRESS = '0x9a77e0000000000000000000000000000000d3a0';
+
+/** A config for tests and the demo, with every network setting inert. */
+export function testConfig(over: Partial<KeeperConfig> = {}): KeeperConfig {
+  const base = loadConfig({ KEEPER_MODE: 'demo', DB_PATH: ':memory:', KILL_FILE: './KILL.test-absent' });
+  return { ...base, dbPath: ':memory:', ...over };
+}

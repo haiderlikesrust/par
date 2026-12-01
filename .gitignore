@@ -1,0 +1,22 @@
+node_modules
+.next
+out
+dist
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets — never commit
+.env
+.env.*
+!.env.example
+
+# keeper state
+apps/keeper/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+KILL
+
+.DS_Store
+Thumbs.db
