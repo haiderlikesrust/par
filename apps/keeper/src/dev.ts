@@ -21,7 +21,7 @@ async function main(): Promise<void> {
   if (cfg.mode === 'live') {
     console.error(
       'dev runs the keeper and the API in one process and refuses live mode.\n' +
-        'Run them separately: `pnpm --filter @parry/keeper keeper` and `pnpm --filter @parry/keeper api`.',
+        'Run them separately: `pnpm --filter @app/keeper keeper` and `pnpm --filter @app/keeper api`.',
     );
     process.exit(1);
   }

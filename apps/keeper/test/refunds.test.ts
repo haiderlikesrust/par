@@ -1,8 +1,8 @@
-import { toMicro } from '@parry/shared';
+import { toMicro } from '@app/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { poolBalance, setPaused, type EventRow, type QueueRow, type SendRow } from '../src/db';
-import { DAY, HOUR } from '../src/util';
-import { RULES, addHolder, addr, cashMicro, expectConserved, fund, makeWorld, queueEntry, setBalance, type World } from './helpers';
+import { DAY, HOUR, MINUTE } from '../src/util';
+import { RULES, addHolder, addr, expectConserved, fund, makeWorld, queueEntry, setBalance, venueMicro, walletMicro, type World } from './helpers';
 
 const A = addr(0x5001);
 const B = addr(0x5002);
@@ -65,7 +65,9 @@ describe('refund payer', () => {
 
     expect(paidOrder()).toEqual(['A:50', 'B:10', 'B:20', 'C:28', 'C:12']);
     for (const q of w.db.all<QueueRow>('SELECT * FROM refund_queue')) expect(q.paid).toBeLessThanOrEqual(q.owed);
-    expect(cashMicro(w, A) + cashMicro(w, B) + cashMicro(w, C)).toBe(toMicro(120));
+    // Each refund is in the holder's own wallet.
+    expect(walletMicro(w, A) + walletMicro(w, B) + walletMicro(w, C)).toBe(toMicro(120));
+    expect(walletMicro(w, A)).toBe(toMicro(50));
     expect(poolBalance(w.db, 'refund')).toBe(toMicro(180));
     w.clock.advance(DAY);
     expect((await pass()).paid).toBe(0);
@@ -79,7 +81,7 @@ describe('refund payer', () => {
     expect(entry(ids.a)).toMatchObject({ status: 'paused', paid: 0, paused_since: w.clock.now(), seq: 1 });
     expect(entry(ids.b)).toMatchObject({ status: 'paid', paid: toMicro(30) });
     expect(entry(ids.c)).toMatchObject({ status: 'open', paid: toMicro(30) });
-    expect(cashMicro(w, A)).toBe(0);
+    expect(walletMicro(w, A)).toBe(0);
 
     // It buys back: the entry reopens with the seq it always had, and is first again.
     w.clock.advance(DAY);
@@ -109,7 +111,7 @@ describe('refund payer', () => {
     w.clock.advance(DAY);
     await pass();
     expect(entry(ids.a).status).toBe('expired');
-    expect(cashMicro(w, A)).toBe(0);
+    expect(walletMicro(w, A)).toBe(0);
   });
 
   it('pays nothing while paused or killed, and nothing on a stale float reading', async () => {
@@ -142,9 +144,30 @@ describe('refund payer', () => {
     expectConserved(w);
   });
 
+  it("a refund is a plain transfer to the holder's own wallet: their account at the venue is neither needed nor read", async () => {
+    // A has no account at the venue at all. A refund does not go there, so that is no obstacle.
+    w.venue.autoOpen = false;
+    w.venue.failNext('account', new Error('the venue is down'));
+    expect(await pass()).toMatchObject({ paid: 2, paidMicro: toMicro(60) });
+    expect(w.signer.requests).toEqual([
+      { kind: 'transfer', owner: A, amountMicro: toMicro(50) },
+      { kind: 'transfer', owner: B, amountMicro: toMicro(10) },
+    ]);
+    expect(refundSends().map((s) => [s.destination, s.account_id, s.deposit_nonce, s.credited_at])).toEqual([
+      [A, null, null, null],
+      [B, null, null, null],
+    ]);
+    // Nothing at all was asked of the venue: not their account, not a deposit.
+    expect(w.venue.reads).toEqual([]);
+    expect(walletMicro(w, A)).toBe(toMicro(50));
+    expect(venueMicro(w, A)).toBe(0);
+    expect(w.venue.has(A)).toBe(false);
+    expectConserved(w);
+  });
+
   it('a transfer in flight holds the line rather than letting anyone jump it', async () => {
-    w.exchange.hideHistory = true;
-    w.signer.faults.push('lost-before');
+    // The broadcast goes nowhere: the transfer is out, and nobody knows yet what became of it.
+    w.settlement.faults.push('lost');
     const first = await pass();
     expect(first.paid).toBe(0);
     expect(refundSends()).toHaveLength(1);
@@ -156,38 +179,83 @@ describe('refund payer', () => {
     expect((await w.jobs.refunds.runOnce()).paid).toBe(0);
     expect(refundSends()).toHaveLength(1);
 
-    w.exchange.hideHistory = false;
     await w.jobs.sender.resolveOpen();
     expect(entry(ids.a)).toMatchObject({ paid: toMicro(50), status: 'paid' });
+    expect(w.signer.signed).toHaveLength(1);
     w.clock.advance(1_000);
     expect((await pass()).paid).toBe(1);
     expect(paidOrder()).toEqual(['A:50', 'B:10']);
     expectConserved(w);
   });
 
-  it('a signer limit shrinks a payment but never reorders the line', async () => {
+  it('a wallet whose refund is turned down steps aside for a while: the wallets behind it are still paid', async () => {
+    // A definite no where the payment is signed: nothing moved, and nothing could be sent.
+    w.signer.faults.push('refuse');
+    const first = await pass();
+    expect(first.paid).toBe(0);
+    expect(refundSends()).toHaveLength(1);
+    expect(refundSends()[0]).toMatchObject({ destination: A, status: 'rejected' });
+
+    // The next pass steps over A. Its $50 stays set aside, and B is paid from the $10 left of today's $60.
+    w.clock.advance(30_000);
+    expect((await pass()).paid).toBe(1);
+    expect(paidOrder()).toEqual(['B:10']);
+    expect(entry(ids.a)).toMatchObject({ paid: 0, status: 'open' });
+    expect(refundSends().filter((r) => r.destination === A)).toHaveLength(1);
+
+    // Still inside the wait: A is not tried again, so a wallet that cannot be paid is not asked for every half minute.
+    w.clock.advance(MINUTE);
+    await pass();
+    expect(refundSends().filter((r) => r.destination === A)).toHaveLength(1);
+
+    // After the wait A is tried again, and this time it goes through.
+    w.clock.advance(5 * MINUTE);
+    expect((await pass()).paid).toBe(1);
+    expect(paidOrder()[1]).toMatch(/^A:/);
+    expect(entry(ids.a).paid).toBeGreaterThan(0);
+    expectConserved(w);
+  });
+
+  it("a wallet at the payout wallet's cap is sent less, keeps its money set aside, and does not hold the line", async () => {
     const l = makeWorld({ cfg: { limits: { maxSendMicro: toMicro(20), maxDestDailyMicro: toMicro(20), maxGlobalDailyMicro: toMicro(1000) } } });
     for (const h of [A, B]) addHolder(l, h, 600_000);
+    // The refund pool holds $300 and may spend $60 today.
     await fund(l, 1000);
     const a = queueEntry(l, A, 50);
     const b = queueEntry(l, B, 30);
-    await l.jobs.refunds.runOnce();
     const get = (id: number) => l.db.get<QueueRow>('SELECT * FROM refund_queue WHERE id = ?', id);
+    const sent = () => l.db.all<SendRow>("SELECT * FROM sends WHERE kind = 'refund' ORDER BY id").map((s) => [s.destination, s.amount, s.status]);
+
+    // A may be sent $20 today. All $50 it is owed is set aside for it, so B is paid from the $10 left, not from A's money.
+    expect(await l.jobs.refunds.runOnce()).toMatchObject({ paid: 2, paidMicro: toMicro(30) });
     expect(get(a)).toMatchObject({ paid: toMicro(20), status: 'open' });
-    expect(get(b)).toMatchObject({ paid: 0 });
-    // A has had its daily limit: the line waits for it rather than paying B first.
+    expect(get(b)).toMatchObject({ paid: toMicro(10), status: 'open' });
+    expect(sent()).toEqual([
+      [A, toMicro(20), 'confirmed'],
+      [B, toMicro(10), 'confirmed'],
+    ]);
+
+    // Later the same day: A is at its cap, and the $30 left of today's allowance stays set aside for it.
     l.clock.advance(1_000);
     await l.jobs.treasury.runOnce();
+    expect(await l.jobs.refunds.runOnce()).toMatchObject({ paid: 0 });
+    expect(sent()).toHaveLength(2);
+
+    // A day on, A's cap has opened again: it is paid first, and B after it.
+    l.clock.advance(DAY + 1_000);
+    await l.jobs.treasury.runOnce();
     await l.jobs.refunds.runOnce();
-    expect(get(b)).toMatchObject({ paid: 0 });
+    expect(get(a)).toMatchObject({ paid: toMicro(40), status: 'open' });
+    expect(get(b)?.paid ?? 0).toBeGreaterThan(toMicro(10));
+    expectConserved(l);
   });
 
   it('the token balance is re-read on chain before a refund goes out', async () => {
     // The index still shows A holding; the chain says the tokens have just left.
-    w.chain.setBalance(A, 0n);
+    w.holders.set(A, 0n);
     expect((await pass()).paid).toBe(0);
     expect(entry(ids.a)).toMatchObject({ paid: 0, status: 'open' });
-    expect(cashMicro(w, A)).toBe(0);
+    expect(walletMicro(w, A)).toBe(0);
     // Once the index catches up the entry pauses and the line moves on.
     setBalance(w, A, 0);
     w.clock.advance(1_000);

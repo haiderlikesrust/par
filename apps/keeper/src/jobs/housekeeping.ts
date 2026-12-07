@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { Ctx } from '../core/context';
 import { KV } from '../core/coverage';
-import type { TokenCard } from '../ports';
-import { errMsg, norm, tokensToNumber } from '../util';
+import type { TokenFacts } from '../ports';
+import { errMsg } from '../util';
 
 /** A lease not refreshed for this long is considered abandoned. */
 export const LEASE_TTL_MS = 30_000;
@@ -32,16 +32,19 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/** Trading fees waiting in the token's pool, not yet collected. Display only. */
 export interface UnclaimedFees {
   ts: number;
-  wei: string;
-  hype: number;
+  sol: number;
   usd: number | null;
 }
 
+/** Where the venue quotes SOL, for putting a dollar figure on fees that are held in SOL. */
+const SOL_MARKET = 'PERP_SOL_USDC';
+
 /**
  * The single-instance lease, the heartbeat the API reports, and the
- * periodic snapshot of the token card and unclaimed creator fees. None of
+ * periodic snapshot of the token's market facts and the fees waiting in its pool. None of
  * the display data here is allowed to stop the keeper.
  */
 export class Housekeeping {
@@ -75,13 +78,11 @@ export class Housekeeping {
   }
 
   private write(now: number): void {
-    const { db, exchange } = this.ctx;
+    const { db, venue } = this.ctx;
     const lease: Lease = { owner: this.owner, pid: process.pid, host: hostname(), heartbeat: now };
     db.kvSetJson('lease', lease);
     db.kvSet('keeper_heartbeat', now);
-    db.kvSet('weight_per_min', exchange.weightPerMin());
-    const skew = exchange.serverTimeSkewMs();
-    if (skew !== null) db.kvSet('clock_skew_ms', Math.round(skew));
+    db.kvSet('weight_per_min', venue.weightPerMin());
   }
 
   /** Refreshes the lease. Throws if another keeper has taken it: this one must stop. */
@@ -110,9 +111,23 @@ export class Housekeeping {
     }
   }
 
-  /** Caches the token card, the averaged price, protocol addresses and unclaimed fees for the API. */
-  async snapshotToken(onCard?: (card: TokenCard) => void): Promise<void> {
-    const { db, chain, tokenFeed, clock, mids, log, cfg } = this.ctx;
+  /**
+   * Records the trading fees waiting in the token's pool, in SOL, for the API
+   * to show. The runtime calls this each time it has read them from the pool;
+   * until a first read the API answers that it does not know.
+   */
+  recordUnclaimedFees(sol: number): void {
+    const { db, clock, marks } = this.ctx;
+    if (!Number.isFinite(sol) || sol < 0) return;
+    const px = marks.get()[SOL_MARKET];
+    const solUsd = typeof px === 'number' && px > 0 ? px : null;
+    const fees: UnclaimedFees = { ts: clock.now(), sol, usd: solUsd !== null ? sol * solUsd : null };
+    db.kvSetJson('unclaimed_fees', fees);
+  }
+
+  /** Caches the token's market facts and its averaged price for the API, and samples them. */
+  async snapshotToken(onFacts?: (facts: TokenFacts) => void): Promise<void> {
+    const { db, tokenFeed, clock, marks, log } = this.ctx;
     const now = clock.now();
     let tokenUsd: number | null = null;
     let mcapUsd: number | null = null;
@@ -120,25 +135,14 @@ export class Housekeeping {
 
     if (tokenFeed) {
       try {
-        const card = await tokenFeed.card();
-        db.kvSetJson(KV.tokenCard, { ...card, fetchedAt: now });
-        onCard?.(card);
-        tokenUsd = card.priceUsd;
-        mcapUsd = card.marketCapUsd;
-        holders = card.holders;
-        const dynamic = new Set<string>();
-        if (card.hook) dynamic.add(norm(card.hook));
-        if (card.recipient) dynamic.add(norm(card.recipient));
-        try {
-          for (const a of await tokenFeed.protocolAddresses()) dynamic.add(norm(a));
-        } catch (e) {
-          log.warn('could not read launchpad contract list', { error: errMsg(e) });
-        }
-        // Never let a third-party list exclude a wallet the owner put on the watchlist.
-        for (const a of cfg.watchlist) dynamic.delete(a);
-        db.kvSetJson(KV.excludeDynamic, [...dynamic]);
+        const facts = await tokenFeed.facts();
+        db.kvSetJson(KV.tokenFacts, { ...facts, fetchedAt: now });
+        onFacts?.(facts);
+        tokenUsd = facts.priceUsd;
+        mcapUsd = facts.marketCapUsd;
+        holders = facts.holders;
       } catch (e) {
-        log.warn('token card unavailable', { error: errMsg(e) });
+        log.warn("the token's market data is unavailable", { error: errMsg(e) });
       }
       try {
         const avg = await tokenFeed.avgPrice24h();
@@ -149,30 +153,16 @@ export class Housekeeping {
       }
     }
 
-    let claimableWei: string | null = null;
-    const hypeMid = mids.get()['HYPE'];
-    const hypeUsd = typeof hypeMid === 'number' && hypeMid > 0 ? hypeMid : null;
-    if (chain) {
-      try {
-        const wei = await chain.creatorClaimable();
-        if (wei !== null) {
-          claimableWei = wei.toString();
-          const hype = tokensToNumber(wei);
-          const fees: UnclaimedFees = { ts: now, wei: claimableWei, hype, usd: hypeUsd !== null ? hype * hypeUsd : null };
-          db.kvSetJson('unclaimed_fees', fees);
-        }
-      } catch (e) {
-        log.warn('unclaimed creator fees unavailable', { error: errMsg(e) });
-      }
-    }
-
-    if (tokenUsd !== null || claimableWei !== null) {
+    const fees = db.kvJson<UnclaimedFees>('unclaimed_fees');
+    const unclaimedSol = fees && typeof fees.sol === 'number' ? fees.sol : null;
+    if (tokenUsd !== null || unclaimedSol !== null) {
+      const px = marks.get()[SOL_MARKET];
       db.run(
-        `INSERT OR REPLACE INTO fee_snapshots (ts, claimable_wei, hype_usd, token_usd, mcap_usd, holders)
+        `INSERT OR REPLACE INTO fee_snapshots (ts, unclaimed_sol, sol_usd, token_usd, mcap_usd, holders)
          VALUES (?, ?, ?, ?, ?, ?)`,
         now,
-        claimableWei,
-        hypeUsd,
+        unclaimedSol,
+        typeof px === 'number' && px > 0 ? px : null,
         tokenUsd,
         mcapUsd,
         holders,

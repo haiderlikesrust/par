@@ -1,32 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CONFIG as cfg,
-  accountView,
   afterTopUp,
-  coveredNotionalShare,
   estimateSnapshot,
   health,
   marginRatio,
   needsRescue,
   priceBuffer,
+  restorableBuffer,
   topUpWanted,
   triggerHealth,
   validateConfig,
   type CrossSnapshot,
-  type HlClearinghouseState,
 } from '../src';
 
 /** A single position of `notional` on a market with `maxLev`, at `ratio`. */
 function account(notional: number, maxLev: number, ratio: number): CrossSnapshot {
   const maintenanceMargin = notional / (2 * maxLev);
-  return { notional, maintenanceMargin, accountValue: maintenanceMargin / ratio };
+  return { notional, maintenanceMargin, initialMargin: 2 * maintenanceMargin, accountValue: maintenanceMargin / ratio };
 }
 
 describe('margin ratio and buffer', () => {
   it('is 0 with no positions and infinite when value is gone', () => {
-    expect(marginRatio({ accountValue: 100, maintenanceMargin: 0, notional: 0 })).toBe(0);
-    expect(marginRatio({ accountValue: 0, maintenanceMargin: 10, notional: 800 })).toBe(Infinity);
-    expect(priceBuffer({ accountValue: 100, maintenanceMargin: 0, notional: 0 })).toBe(Infinity);
+    expect(marginRatio({ accountValue: 100, maintenanceMargin: 0, initialMargin: 0, notional: 0 })).toBe(0);
+    expect(marginRatio({ accountValue: 0, maintenanceMargin: 10, initialMargin: 20, notional: 800 })).toBe(Infinity);
+    expect(priceBuffer({ accountValue: 100, maintenanceMargin: 0, initialMargin: 0, notional: 0 })).toBe(Infinity);
   });
 
   it('buffer matches (1/r - 1) / (2 * maxLev)', () => {
@@ -39,18 +37,18 @@ describe('margin ratio and buffer', () => {
   it('health runs from 1 (safe) to 0 (liquidation)', () => {
     expect(health(account(1000, 20, 0.25))).toBeCloseTo(0.75);
     expect(health(account(1000, 20, 1))).toBe(0);
-    expect(health({ accountValue: -5, maintenanceMargin: 10, notional: 400 })).toBe(0);
+    expect(health({ accountValue: -5, maintenanceMargin: 10, initialMargin: 20, notional: 400 })).toBe(0);
   });
 });
 
 describe('rescue trigger', () => {
   it('does nothing for a flat or healthy account', () => {
-    expect(needsRescue({ accountValue: 500, maintenanceMargin: 0, notional: 0 }, cfg)).toBe(false);
+    expect(needsRescue({ accountValue: 500, maintenanceMargin: 0, initialMargin: 0, notional: 0 }, cfg)).toBe(false);
     expect(needsRescue(account(100_000, 40, 0.5), cfg)).toBe(false);
   });
 
   it('fires on the buffer for high-leverage markets before the ratio would', () => {
-    // 40x at ratio 0.7: buffer = 0.4286 / 80 = 0.536% <= 0.6%
+    // 40x at ratio 0.7: buffer = 0.4286 / 80 = 0.536%, inside the 1.2% trigger
     const s = account(100_000, 40, 0.7);
     expect(marginRatio(s)).toBeLessThan(cfg.triggerRatio);
     expect(needsRescue(s, cfg)).toBe(true);
@@ -65,16 +63,33 @@ describe('rescue trigger', () => {
 });
 
 describe('top-up sizing', () => {
-  it('a full top-up always clears the trigger', () => {
+  it('a full top-up always clears the trigger, wherever the rules allow a rescue at all', () => {
+    const roomEnough = (s: CrossSnapshot): boolean => restorableBuffer(s) >= cfg.minRestoredBufferPct / 100;
+    let checked = 0;
+    let leftToRefunds = 0;
+    const check = (s: CrossSnapshot): void => {
+      if (!needsRescue(s, cfg)) return;
+      // Too little room between the two margins: no rescue is sent (see sizeRescue), so there is nothing to clear.
+      if (!roomEnough(s)) {
+        leftToRefunds += 1;
+        return;
+      }
+      const x = topUpWanted(s, cfg);
+      expect(x).toBeGreaterThan(0);
+      expect(needsRescue(afterTopUp(s, x), cfg)).toBe(false);
+      checked += 1;
+    };
     for (const maxLev of [3, 5, 10, 20, 25, 40, 50]) {
-      for (const ratio of [0.7, 0.8, 0.9, 0.95, 0.99, 1.05]) {
-        const s = account(250_000, maxLev, ratio);
-        if (!needsRescue(s, cfg)) continue;
-        const x = topUpWanted(s, cfg);
-        expect(x).toBeGreaterThan(0);
-        expect(needsRescue(afterTopUp(s, x), cfg)).toBe(false);
+      for (const ratio of [0.7, 0.8, 0.9, 0.95, 0.99, 1.05]) check(account(250_000, maxLev, ratio));
+    }
+    // And on a market liquidated at 0.6%, by the trader's own leverage setting, from the trigger down to nothing left.
+    for (const leverage of [3, 5, 10, 20, 25, 33, 34, 50, 100]) {
+      for (const roomPct of [1.2, 0.9, 0.3, 0, -0.2]) {
+        check({ notional: 250_000, maintenanceMargin: 1_500, initialMargin: 250_000 / leverage, accountValue: 1_500 + roomPct * 2_500 });
       }
     }
+    expect(checked).toBe(18 + 6 * 5);
+    expect(leftToRefunds).toBe(3 * 6 + 3 * 5);
   });
 
   it('never lifts value past initial margin at max leverage', () => {
@@ -86,8 +101,29 @@ describe('top-up sizing', () => {
     }
   });
 
+  it('stops at the margin the positions require, whatever the leverage setting', () => {
+    // $100,000 on a market liquidated at 0.6%, sitting on the liquidation level.
+    const at = (leverage: number): CrossSnapshot => ({
+      notional: 100_000,
+      maintenanceMargin: 600,
+      initialMargin: 100_000 / leverage,
+      accountValue: 600,
+    });
+    // At 10× and at 25× the full 3% target fits under the initial margin.
+    expect(topUpWanted(at(10), cfg)).toBeCloseTo(3_000, 6);
+    expect(topUpWanted(at(25), cfg)).toBeCloseTo(3_000, 6);
+    // At 50× only 1.4% fits, and at 100× only 0.4%.
+    expect(topUpWanted(at(50), cfg)).toBeCloseTo(1_400, 6);
+    expect(topUpWanted(at(100), cfg)).toBeCloseTo(400, 6);
+    expect(restorableBuffer(at(100)) * 100).toBeCloseTo(0.4, 9);
+    expect(restorableBuffer(at(25)) * 100).toBeCloseTo(3.4, 9);
+    // An account already above its initial margin is never topped up.
+    expect(topUpWanted({ ...at(100), accountValue: 1_100 }, cfg)).toBe(0);
+    expect(restorableBuffer({ accountValue: 50, maintenanceMargin: 0, initialMargin: 0, notional: 0 })).toBe(0);
+  });
+
   it('wants nothing from a healthy or empty account', () => {
-    expect(topUpWanted({ accountValue: 100, maintenanceMargin: 0, notional: 0 }, cfg)).toBe(0);
+    expect(topUpWanted({ accountValue: 100, maintenanceMargin: 0, initialMargin: 0, notional: 0 }, cfg)).toBe(0);
     expect(topUpWanted(account(10_000, 20, 0.3), cfg)).toBe(0);
   });
 
@@ -120,52 +156,9 @@ describe('estimating between polls', () => {
     const down = estimateSnapshot(base, positions, { BTC: 99_000 });
     expect(down.accountValue).toBeCloseTo(base.accountValue - 1000);
     expect(down.maintenanceMargin).toBeCloseTo(base.maintenanceMargin * 0.99);
+    expect(down.initialMargin).toBeCloseTo(base.initialMargin * 0.99);
     const short = estimateSnapshot(base, [{ coin: 'BTC', szi: -1, refPx: 100_000 }], { BTC: 99_000 });
     expect(short.accountValue).toBeCloseTo(base.accountValue + 1000);
-  });
-});
-
-describe('reading a Hyperliquid account', () => {
-  const state: HlClearinghouseState = {
-    marginSummary: { accountValue: '1500', totalNtlPos: '30000', totalRawUsd: '0', totalMarginUsed: '900' },
-    crossMarginSummary: { accountValue: '1200', totalNtlPos: '24000', totalRawUsd: '0', totalMarginUsed: '600' },
-    crossMaintenanceMarginUsed: '300',
-    withdrawable: '600',
-    assetPositions: [
-      { type: 'oneWay', position: pos('BTC', '0.2', '20000', 'cross') },
-      { type: 'oneWay', position: pos('WIF', '4000', '4000', 'cross') },
-      { type: 'oneWay', position: pos('ETH', '-2', '6000', 'isolated') },
-      { type: 'oneWay', position: pos('SOL', '0', '0', 'cross') },
-    ],
-  };
-
-  function pos(coin: string, szi: string, positionValue: string, type: 'cross' | 'isolated') {
-    return {
-      coin,
-      szi,
-      entryPx: '1',
-      positionValue,
-      unrealizedPnl: '0',
-      returnOnEquity: '0',
-      liquidationPx: null,
-      marginUsed: '0',
-      maxLeverage: 20,
-      leverage: { type, value: 10 },
-    };
-  }
-
-  it('separates cross from isolated and drops empty positions', () => {
-    const v = accountView(state);
-    expect(v.cross).toEqual({ accountValue: 1200, maintenanceMargin: 300, notional: 24000 });
-    expect(v.isolatedMargin).toBe(300);
-    expect(v.crossPositions.map((p) => p.coin)).toEqual(['BTC', 'WIF']);
-    expect(v.isolatedPositions.map((p) => p.coin)).toEqual(['ETH']);
-  });
-
-  it('measures how much cross notional sits in covered markets', () => {
-    const v = accountView(state);
-    expect(coveredNotionalShare(v, ['BTC', 'ETH'])).toBeCloseTo(20000 / 24000);
-    expect(coveredNotionalShare({ ...v, crossPositions: [] }, ['BTC'])).toBe(1);
   });
 });
 
@@ -206,9 +199,21 @@ describe('config validation', () => {
     expect(validateConfig({ ...cfg, minRescueSharePct: 0 })).toEqual([]);
   });
 
-  it('rejects a target that would leave money withdrawable or re-fire at once', () => {
-    expect(validateConfig({ ...cfg, targetRatio: 0.4 }).length).toBeGreaterThan(0);
+  it('rejects a target that would re-fire at once', () => {
     expect(validateConfig({ ...cfg, targetBufferPct: 0.5 }).length).toBeGreaterThan(0);
     expect(validateConfig({ ...cfg, targetRatio: 0.95 }).length).toBeGreaterThan(0);
+    expect(validateConfig({ ...cfg, targetRatio: 0 }).length).toBeGreaterThan(0);
+    // A low target ratio only asks for more; the top-up is capped at the initial margin regardless.
+    expect(validateConfig({ ...cfg, targetRatio: 0.4 })).toEqual([]);
+  });
+
+  it('wants the least restorable room above the trigger and within the target, or switched off', () => {
+    const rules = { ...cfg, triggerBufferPct: 1.2, targetBufferPct: 3 };
+    expect(validateConfig({ ...rules, minRestoredBufferPct: 0 })).toEqual([]);
+    expect(validateConfig({ ...rules, minRestoredBufferPct: 2.4 })).toEqual([]);
+    expect(validateConfig({ ...rules, minRestoredBufferPct: 3 })).toEqual([]);
+    expect(validateConfig({ ...rules, minRestoredBufferPct: 1.2 }).join(' ')).toMatch(/above triggerBufferPct/);
+    expect(validateConfig({ ...rules, minRestoredBufferPct: 3.5 }).join(' ')).toMatch(/above targetBufferPct/);
+    expect(validateConfig({ ...rules, minRestoredBufferPct: -1 }).length).toBeGreaterThan(0);
   });
 });

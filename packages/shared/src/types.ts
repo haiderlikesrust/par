@@ -40,6 +40,11 @@ export interface ConfigResponse extends Envelope {
   triggerRatio: number;
   targetBufferPct: number;
   targetRatio: number;
+  /**
+   * A rescue is sent only where it can restore at least this much room, in percent of notional.
+   * Above the leverage setting where that stops being possible a position is refund only. 0: no such rule.
+   */
+  minRestoredBufferPct: number;
   /** Smallest top-up worth sending, in USD. */
   minTopUpUsd: number;
   coveredCoins: string[];
@@ -50,7 +55,7 @@ export interface ConfigResponse extends Envelope {
   seasoningMinutes: number;
   /** Collateral withdrawn inside this window is subtracted from a top-up. */
   outflowLookbackHours: number;
-  /** Withdrawing inside this window after a rescue suspends cover… */
+  /** Withdrawing, or raising a rescued position's leverage, inside this window after a rescue suspends cover… */
   postRescueWatchHours: number;
   /** …for this long. */
   suspensionDays: number;
@@ -64,11 +69,21 @@ export interface ConfigResponse extends Envelope {
   /** A skipped queue entry expires after this many days. */
   pausedExpiryDays: number;
   refundIsolated: boolean;
-  /** Whether Hyperliquid unified accounts are protected. */
-  unifiedAccounts: 'cover' | 'exclude';
+  /**
+   * The payout wallet's own hard caps, in USD, enforced where payments are signed whatever the rules say:
+   * the most in one payment, the most one wallet is sent in 24 hours, and the most sent to everyone in
+   * 24 hours (null: no such cap). A rescue or refund larger than these is trimmed or waits.
+   */
+  limits: { maxSendUsd: number; maxDestDailyUsd: number; maxAllDailyUsd: number | null };
   network: 'mainnet' | 'testnet';
-  /** The payout wallet on Hyperliquid, public so anyone can audit it. */
+  /**
+   * The front-end id the keeper watches on the exchange. Cover applies to accounts opened under it and
+   * to no others, so a site built for another id would show cover that never arrives.
+   */
+  brokerId: string;
+  /** The payout wallet on Solana, public so anyone can audit it. */
   payoutAddress: string | null;
+  /** The token's mint. */
   tokenAddress: string | null;
 }
 
@@ -91,21 +106,23 @@ export interface PoolResponse extends Envelope {
     holdersCovered: number;
     holdersWatched: number;
   };
-  /** Creator fees waiting on Elysium, not yet in the pool. */
-  unclaimedFees: { hype: number; usd: number | null } | null;
+  /** Trading fees waiting in the token's pool, not yet claimed into this one. */
+  unclaimedFees: { sol: number; usd: number | null } | null;
   inflowDaily: SeriesPoint[];
   spendDaily: SeriesPoint[];
   paused: boolean;
   pauseReason: string | null;
 }
 
-export type ShieldStatus =
-  | 'shielded'
-  | 'warming-up'
-  | 'not-holder'
-  | 'suspended'
-  | 'unsupported'
-  | 'unknown';
+export type CoverStatus = 'covered' | 'warming-up' | 'not-holder' | 'suspended' | 'unknown';
+
+/**
+ * What the pool can do for a position or an account as it stands.
+ * `rescue`: a top-up can reach it, and a refund follows if it is liquidated anyway.
+ * `refund`: no top-up (isolated margin, or a leverage setting that leaves no room for one), a refund if liquidated.
+ * `none`: neither (no tier, cover suspended, or a market that is not covered).
+ */
+export type Reach = 'rescue' | 'refund' | 'none';
 
 export interface RescueView {
   id: number;
@@ -118,7 +135,10 @@ export interface RescueView {
   ratioBefore: number;
   bufferBeforePct: number;
   status: 'sent' | 'pending' | 'would-send';
+  /** The Solana transaction that carried it. */
   txHash: string | null;
+  /** When the exchange showed the money in the holder's account, ms. Null until it has, and for a rehearsal. */
+  arrivedAt: number | null;
 }
 
 export interface QueueEntryView {
@@ -137,8 +157,10 @@ export interface QueueEntryView {
 
 export interface WalletResponse extends Envelope {
   address: string;
-  status: ShieldStatus;
+  status: CoverStatus;
   reason: ReasonCode;
+  /** Whether the wallet has a trading account on this terminal. Null until the keeper has looked. */
+  hasAccount: boolean | null;
   bag: { tokens: number; sharePct: number; usd: number | null };
   /** Tier the balance meets, whether or not coverage has started. */
   balanceTier: TierId | null;
@@ -154,7 +176,12 @@ export interface WalletResponse extends Envelope {
   suspendedUntil: number | null;
   account: {
     ratio: number;
+    /** Room before liquidation, in percent of notional. */
     bufferPct: number | null;
+    /** The most room a top-up could restore at the account's leverage settings, in percent of notional. */
+    restorablePct: number | null;
+    /** What the pool can do for the cross account as it stands. */
+    reach: Reach;
     crossPositions: number;
     isolatedPositions: number;
     lastChecked: number | null;
@@ -184,10 +211,10 @@ export interface QueueResponse extends Envelope {
   nextCursor: number | null;
 }
 
-/** One open position of a wallet the keeper watches, as it stood at the keeper's last look. */
+/** One open position on this terminal, as it stood at the keeper's last look. Holders and everyone else alike. */
 export interface PositionView {
   address: string;
-  /** Tier whose cover applies to the wallet now. */
+  /** Tier whose cover applies to the wallet now. Null for a wallet that holds none. */
   tier: TierId | null;
   coin: string;
   side: 'long' | 'short';
@@ -196,12 +223,15 @@ export interface PositionView {
   /** Notional at the keeper's last look, in USD. */
   valueUsd: number;
   entryPx: number | null;
-  /** Hyperliquid's own liquidation price at the last look; null when it gave none. */
+  /** Mark price at the last look. */
+  markPx: number | null;
+  /** The exchange's own liquidation price at the last look; null when it gave none. */
   liqPx: number | null;
+  /** How far the mark is from that price, in percent of the mark. Null when there is no such price. */
+  distancePct: number | null;
   leverage: number | null;
   margin: 'cross' | 'isolated';
-  /** A rescue can reach it: the wallet holds a tier, the margin is cross and the market is covered. */
-  shielded: boolean;
+  reach: Reach;
   /** When the keeper first saw the position at this size or smaller, ms. */
   openedAt: number;
   /** When the keeper last read it, ms. */
@@ -211,8 +241,8 @@ export interface PositionView {
 export interface PositionsResponse extends Envelope {
   /** Largest first. */
   items: PositionView[];
-  /** Over every open position, not only the ones listed. */
-  summary: { positions: number; wallets: number; longUsd: number; shortUsd: number };
+  /** Over every open position, not only the ones listed. `covered` counts positions the pool can do something for. */
+  summary: { positions: number; wallets: number; longUsd: number; shortUsd: number; covered: number };
 }
 
 export type ActivityType = 'rescue' | 'refund' | 'liquidation' | 'deposit' | 'pause' | 'resume';
@@ -239,6 +269,8 @@ export interface TokenResponse extends Envelope {
   name: string;
   priceUsd: number | null;
   marketCapUsd: number | null;
+  /** What sits in the token's pool, both sides, in USD. Null when unknown. */
+  liquidityUsd: number | null;
   volume24hUsd: number | null;
   change24hPct: number | null;
   holders: number | null;
@@ -250,7 +282,10 @@ export interface TokenResponse extends Envelope {
 export interface HealthResponse extends Envelope {
   ok: boolean;
   keeperHeartbeat: number | null;
-  indexerBlock: number | null;
+  /** The Solana slot of the last holder scan. */
+  indexerSlot: number | null;
+  /** When the keeper last read every open position on the terminal, ms. */
+  lastScanAt: number | null;
   weightPerMin: number | null;
   paused: boolean;
 }

@@ -1,9 +1,10 @@
 'use client';
 
-import { DEFAULT_CONFIG, type TierId, type TierView } from '@parry/shared';
+import { BRAND, type TierId } from '@app/shared';
+import { coverStartText } from '@/lib/cover';
 import { fmtCompact, fmtUsd, fmtUsdCompact } from '@/lib/format';
-import { useShieldConfig, useToken } from '@/lib/keeper';
-import { coverStartText } from '@/lib/shield';
+import { useToken } from '@/lib/keeper';
+import { pct, useRules } from '@/lib/rules';
 import { SectionHead } from './Sections';
 
 const TIER_COLOR: Record<TierId, string> = {
@@ -12,33 +13,19 @@ const TIER_COLOR: Record<TierId, string> = {
   gold: 'var(--color-gold)',
 };
 
-/** Until the keeper answers, show the built-in rule set so the page is never empty. */
-const FALLBACK: TierView[] = DEFAULT_CONFIG.tiers.map((t) => ({
-  id: t.id,
-  name: t.name,
-  minSupplyPct: t.minSupplyPct,
-  minTokens: null,
-  minUsd: null,
-  rescuesPerPosition: t.rescuesPerPosition,
-  weeklyCapUsd: t.weeklyCapUsd > 0 ? t.weeklyCapUsd : null,
-  holders: 0,
-}));
-
 export function Tiers() {
   const { data } = useToken();
-  const config = useShieldConfig();
-  const tiers = data?.tiers?.length ? data.tiers : FALLBACK;
-  const starts = coverStartText(
-    config.data?.minHoldHours ?? DEFAULT_CONFIG.minHoldHours,
-    config.data?.rampDays ?? DEFAULT_CONFIG.rampDays,
-  );
+  const rules = useRules();
+  // The token's own answer carries each tier's size in tokens and dollars; the rule set has the rest.
+  const tiers = data?.tiers?.length ? data.tiers : rules.tiers;
+  const starts = coverStartText(rules.cfg.minHoldHours, rules.cfg.rampDays);
   const anyCap = tiers.some((t) => t.weeklyCapUsd != null);
 
   return (
     <section id="tiers" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-24">
-      <SectionHead eyebrow="Tiers" title="A bigger bag is saved more times.">
-        Each time a position reaches the Parry line, the pool tops it up. Your tier sets how many
-        times one position is rescued before it is left to the refund queue.
+      <SectionHead eyebrow="Tiers" title="A bigger bag is answered more times.">
+        Each time a position reaches the {BRAND.name} line and can be rescued, the pool tops it up. Your tier
+        sets how many times one position is rescued before it is left to the refund queue.
         {!anyCap && ' There is no weekly or monthly limit.'}
       </SectionHead>
 
@@ -48,7 +35,7 @@ export function Tiers() {
           return (
             <article
               key={t.id}
-              className="surface lift relative isolate overflow-hidden rounded-lg border border-ink-600 p-6"
+              className="surface lift relative isolate overflow-hidden rounded-lg border border-deep-600 p-6"
             >
               <span
                 className="absolute inset-x-0 top-0 h-0.5"
@@ -62,40 +49,40 @@ export function Tiers() {
                 aria-hidden="true"
               />
               <div className="relative flex items-baseline justify-between">
-                <h3 className="display text-2xl" style={{ color: TIER_COLOR[t.id] }}>
+                <h3 className="display text-[22px]" style={{ color: TIER_COLOR[t.id] }}>
                   {t.name}
                 </h3>
-                {t.holders > 0 && <span className="num text-xs text-fog-500">{t.holders} holders</span>}
+                {t.holders > 0 && <span className="num text-xs text-chalk-500">{t.holders} holders</span>}
               </div>
 
-              <div className={unlimited ? 'display relative mt-7 text-4xl text-lime' : 'num relative mt-7 text-5xl text-fog-100'}>
+              <div className={unlimited ? 'display relative mt-7 text-[2.5rem] leading-[3rem] font-medium text-chalk-100' : 'num relative mt-7 text-5xl text-chalk-100'}>
                 {unlimited ? 'Unlimited' : t.rescuesPerPosition}
               </div>
-              <div className="mt-1.5 text-[13px] text-fog-500">
+              <div className="mt-1.5 text-[13px] text-chalk-500">
                 {unlimited ? 'rescues, for as long as the pool can pay' : 'rescues per position'}
               </div>
 
-              <dl className="mt-7 space-y-3 border-t border-ink-700 pt-5 text-sm">
+              <dl className="mt-7 space-y-3 border-t border-deep-700 pt-5 text-sm">
                 <div className="flex justify-between gap-4">
-                  <dt className="text-fog-400">Hold at least</dt>
-                  <dd className="num text-fog-100">{t.minSupplyPct}% of supply</dd>
+                  <dt className="text-chalk-400">Hold at least</dt>
+                  <dd className="font-medium text-chalk-100 tabular-nums">{pct(t.minSupplyPct)} of supply</dd>
                 </div>
                 {t.minTokens != null && (
                   <div className="flex justify-between gap-4">
-                    <dt className="text-fog-400">That is</dt>
-                    <dd className="num text-fog-100">
-                      {fmtCompact(t.minTokens)} PARRY
-                      {t.minUsd != null && <span className="text-fog-500"> · {fmtUsdCompact(t.minUsd)}</span>}
+                    <dt className="text-chalk-400">That is</dt>
+                    <dd className="font-medium text-chalk-100 tabular-nums">
+                      {fmtCompact(t.minTokens)} {BRAND.ticker}
+                      {t.minUsd != null && <span className="text-chalk-500"> · {fmtUsdCompact(t.minUsd)}</span>}
                     </dd>
                   </div>
                 )}
                 <div className="flex justify-between gap-4">
-                  <dt className="text-fog-400">Cover starts</dt>
-                  <dd className="num text-fog-100">{starts}</dd>
+                  <dt className="text-chalk-400">Cover starts</dt>
+                  <dd className="font-medium text-chalk-100 tabular-nums">{starts}</dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-fog-400">Dollar limit</dt>
-                  <dd className="num text-fog-100">
+                  <dt className="text-chalk-400">Dollar limit</dt>
+                  <dd className="font-medium text-chalk-100 tabular-nums">
                     {t.weeklyCapUsd == null ? 'None' : `${fmtUsd(t.weeklyCapUsd, { decimals: 0 })} a week`}
                   </dd>
                 </div>
@@ -104,10 +91,10 @@ export function Tiers() {
           );
         })}
       </div>
-      <p className="mt-5 max-w-3xl text-xs leading-relaxed text-fog-500">
-        Rescues are sized generously and paced so the pool lasts: no single rescue takes more than
-        a small share of it. A position too large for the pool to move is not rescued; it goes to
-        the refund queue. Tier numbers come from the keeper&apos;s configuration and may be tuned.
+      <p className="mt-5 max-w-3xl text-xs leading-relaxed text-chalk-500">
+        Every tier is refunded the same way if a position is liquidated. No single rescue takes more than{' '}
+        {pct(rules.cfg.maxRescuePoolPct)} of the pool, and a position too large for the pool to move is queued,
+        not rescued. Tier numbers come from the keeper&apos;s rule set and may be tuned.
       </p>
     </section>
   );

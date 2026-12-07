@@ -1,22 +1,27 @@
 'use client';
 
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { TierId } from '@parry/shared';
+import type { TierId } from '@app/shared';
 import { cx } from '@/lib/format';
 
 /* --------------------------------- Pill ---------------------------------- */
 
-type Tone = 'neutral' | 'lime' | 'warn' | 'down' | 'bronze' | 'silver' | 'gold';
+/**
+ * `signal` is Mayday speaking (the brand, the line where the pool steps in).
+ * `ok` is a good state: covered, paid, healthy. They are not interchangeable.
+ */
+type Tone = 'neutral' | 'signal' | 'ok' | 'warn' | 'down' | 'bronze' | 'silver' | 'gold';
 
 const TONE: Record<Tone, string> = {
-  neutral: 'bg-ink-800 text-fog-300 border-ink-600',
-  lime: 'bg-lime-900 text-lime border-lime/30',
-  warn: 'bg-warn-900 text-warn border-warn/30',
-  down: 'bg-down-900 text-down border-down/30',
-  bronze: 'bg-bronze/10 text-bronze border-bronze/30',
-  silver: 'bg-silver/10 text-silver border-silver/30',
-  gold: 'bg-gold/10 text-gold border-gold/30',
+  neutral: 'bg-deep-750 text-chalk-300',
+  signal: 'bg-signal/12 text-signal-400',
+  ok: 'bg-up/12 text-up',
+  warn: 'bg-warn/12 text-warn',
+  down: 'bg-down/12 text-down',
+  bronze: 'bg-bronze/12 text-bronze',
+  silver: 'bg-silver/12 text-silver',
+  gold: 'bg-gold/12 text-gold',
 };
 
 export function Pill({
@@ -33,7 +38,8 @@ export function Pill({
   return (
     <span
       className={cx(
-        'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium tracking-wide whitespace-nowrap',
+        // A soft chip: a tint of its own colour, no outline, ordinary words.
+        'inline-flex h-[22px] items-center gap-1.5 rounded-full px-2.5 text-[11.5px] leading-none font-medium whitespace-nowrap',
         TONE[tone],
         className,
       )}
@@ -58,7 +64,7 @@ export function TierPill({ tier, className }: { tier: TierId | null; className?:
 /* -------------------------------- Skeleton ------------------------------- */
 
 export function Skeleton({ className }: { className?: string }) {
-  return <span className={cx('block animate-pulse-soft rounded-sm bg-ink-750', className)} />;
+  return <span className={cx('block animate-pulse-soft rounded-sm bg-deep-750', className)} />;
 }
 
 /* ---------------------------------- Stat --------------------------------- */
@@ -81,10 +87,10 @@ export function Stat({
   return (
     <div className={cx('min-w-0', className)}>
       <div className="eyebrow">{label}</div>
-      <div className={cx('num mt-1.5 truncate text-xl text-fog-100', valueClassName)}>
+      <div className={cx('num mt-1.5 truncate text-xl text-chalk-100', valueClassName)}>
         {loading ? <Skeleton className="h-6 w-24" /> : value}
       </div>
-      {sub != null && <div className="mt-1 text-xs text-fog-500">{sub}</div>}
+      {sub != null && <div className="mt-1 text-xs text-chalk-500">{sub}</div>}
     </div>
   );
 }
@@ -108,12 +114,12 @@ export function Empty({
   return (
     <div className={cx('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
       {icon && (
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-md border border-dashed border-ink-500 bg-ink-800 text-fog-400">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-deep-800 text-chalk-400">
           {icon}
         </div>
       )}
-      <div className="text-sm font-medium text-fog-200">{title}</div>
-      {children && <div className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-fog-500">{children}</div>}
+      <div className="text-sm font-medium text-chalk-200">{title}</div>
+      {children && <div className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-chalk-500">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -136,11 +142,47 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // The latest way to close, without re-running the effect below each time a parent re-renders:
+  // that effect moves focus, and must do so once per opening, not once per price tick.
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+
+  // What had the keyboard when the dialog was asked for. Noted as `open` flips, before anything inside
+  // the dialog can take focus for itself: by the time an effect runs, a field with autoFocus already has.
+  const [wasOpen, setWasOpen] = useState(open);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open && typeof document !== 'undefined') {
+      setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        close.current();
+        return;
+      }
+      // Tab stays inside the dialog: the page behind it is covered and should not take the keyboard.
+      if (e.key !== 'Tab' || !ref.current) return;
+      const stops = ref.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (!first || !last) return;
+      const at = document.activeElement;
+      if (e.shiftKey && (at === first || at === ref.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && at === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
@@ -150,8 +192,10 @@ export function Modal({
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
+      // Hand the keyboard back to whatever opened the dialog, if it is still there.
+      if (opener?.isConnected) opener.focus();
     };
-  }, [open, onClose]);
+  }, [open, opener]);
 
   if (!open || typeof document === 'undefined') return null;
   // Drawn at the end of <body>, not where it is used. The header blurs what is behind it, and a
@@ -159,7 +203,7 @@ export function Modal({
   // button in the header would be squeezed into the header's 60 pixels instead of covering the page.
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-deep-950/70 p-0 backdrop-blur-md sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -171,23 +215,24 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         style={{ maxWidth: width }}
-        className="animate-rise w-full rounded-t-xl border border-ink-600 bg-ink-850 shadow-pop outline-none sm:rounded-xl"
+        className="animate-rise w-full rounded-t-xl border border-deep-700 bg-deep-850 shadow-pop outline-none sm:rounded-xl"
       >
-        <div className="flex items-center justify-between border-b border-ink-700 px-5 py-4">
-          <h2 id={titleId} className="text-[15px] font-semibold text-fog-100">
+        <div className="flex items-center justify-between px-6 pt-5 pb-1">
+          <h2 id={titleId} className="text-[15px] font-semibold text-chalk-100">
             {title}
           </h2>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="-mr-1.5 flex h-8 w-8 items-center justify-center rounded-sm text-fog-400 hover:bg-ink-750 hover:text-fog-100"
+            className="-mr-2 flex h-8 w-8 items-center justify-center rounded-full text-chalk-400 transition-colors hover:bg-deep-750 hover:text-chalk-100"
           >
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
               <path d="m1 1 12 12M13 1 1 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        {/* Scrolls inside itself on a short screen, so the last button is never out of reach. */}
+        <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto px-6 pt-4 pb-6">{children}</div>
       </div>
     </div>,
     document.body,
@@ -220,14 +265,14 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(t.id)}
             className={cx(
-              'relative inline-flex items-center gap-1.5 rounded-sm font-medium transition-colors',
-              size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3 text-[13px]',
-              active ? 'bg-ink-750 text-fog-100' : 'text-fog-500 hover:text-fog-200',
+              'relative inline-flex items-center gap-1.5 rounded-full font-medium transition-colors',
+              size === 'sm' ? 'h-7 px-3 text-xs' : 'h-8.5 px-3.5 text-[13px]',
+              active ? 'bg-deep-750 text-chalk-100' : 'text-chalk-500 hover:text-chalk-200',
             )}
           >
             {t.label}
             {t.count != null && t.count > 0 && (
-              <span className="num rounded-full bg-ink-600 px-1.5 text-[10px] leading-4 text-fog-200">
+              <span className="num rounded-full bg-deep-600 px-1.5 text-[10px] leading-4 text-chalk-200">
                 {t.count}
               </span>
             )}
@@ -252,7 +297,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cx('grid rounded-md bg-ink-900 p-1', className)} style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
+    <div className={cx('grid rounded-lg bg-deep-900 p-1', className)} style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map((o) => {
         const active = o.id === value;
         return (
@@ -261,10 +306,10 @@ export function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(o.id)}
             className={cx(
-              'h-8 rounded-sm text-[13px] font-semibold transition-colors',
-              !active && 'text-fog-500 hover:text-fog-200',
-              active && !o.tone && 'bg-ink-700 text-fog-100',
-              active && o.tone === 'up' && 'bg-up text-lime-ink',
+              'h-8 rounded-md text-[13px] font-semibold transition-colors',
+              !active && 'text-chalk-500 hover:text-chalk-200',
+              active && !o.tone && 'bg-deep-700 text-chalk-100',
+              active && o.tone === 'up' && 'bg-up text-up-ink',
               active && o.tone === 'down' && 'bg-down text-white',
             )}
           >
@@ -284,13 +329,13 @@ export function Hint({ children }: { children: ReactNode }) {
       <span
         tabIndex={0}
         aria-label="More information"
-        className="flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-ink-600 text-[10px] text-fog-500 hover:text-fog-200"
+        className="flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-deep-600 text-[10px] text-chalk-500 hover:text-chalk-200"
       >
         ?
       </span>
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 hidden w-60 -translate-x-1/2 rounded-md border border-ink-600 bg-ink-800 p-3 text-left text-xs leading-relaxed font-normal tracking-normal text-fog-300 normal-case shadow-pop group-focus-within:block group-hover:block"
+        className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 hidden w-60 -translate-x-1/2 rounded-lg border border-deep-700 bg-deep-800 p-3.5 text-left text-xs leading-relaxed font-normal tracking-normal text-chalk-300 normal-case shadow-pop group-focus-within:block group-hover:block"
       >
         {children}
       </span>

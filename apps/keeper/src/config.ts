@@ -8,38 +8,34 @@ import {
   type KeeperMode,
   type ProtectionConfig,
   type TierId,
-} from '@parry/shared';
-import { DEAD_ADDRESS, ONE_ADDRESS, ZERO_ADDRESS, norm } from './util';
+} from '@app/shared';
 import type { LogLevel } from './log';
+import { BURN_ADDRESSES, isAddress } from './util';
 
-/** Montra's website. A token's page there is `<site>/token/<address>`. */
-const MONTRA_SITE = 'https://montramarkets.xyz';
-/** Montra's public Elysium RPC: reads anything, and relays Montra's own transactions. */
-const MONTRA_RPC = 'https://rpc.montramarkets.xyz';
+/* ------------------------------ Solana and Orderly ------------------------------ */
 
-export const RELAY_API_URL = 'https://api.relay.link';
+/** Solana's public RPC nodes. Enough for a dry run; a live keeper names its own, because these are rate limited. */
+const PUBLIC_SOLANA_RPC = { mainnet: 'https://api.mainnet-beta.solana.com', testnet: 'https://api.devnet.solana.com' } as const;
+/** Orderly's own broker id for development. It exists on the test network only. */
+const TESTNET_BROKER_ID = 'demo';
+/** Wrapped SOL: what the token's pool is paired with, and what a buyer pays in. */
+const WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
+
 /**
- * Relay's router on Elysium: the only contract the fee collector's deposit may
- * be sent to. It is fixed here, not taken from Relay's answer, so an answer
- * that names some other address is refused. If Relay moves to a new router,
- * the collector stops and says so until this is updated (RELAY_ROUTER
- * overrides it).
+ * Where the "Buy" button leads unless BUY_URL says otherwise: Jupiter's swap
+ * page with SOL to sell and the token to buy.
  */
-export const RELAY_ROUTER_ELYSIUM = '0x0729e2a4716d9f7dd17858d5d504426d228697f7';
-/** A general Elysium RPC, run by the chain's operator. Montra's own RPC carries only Montra's transactions. */
-export const ELYSIUM_GENERAL_RPC = 'https://rpc.elysium.kinetiq.xyz';
+export const buyLinkFor = (mint: string): string => `https://jup.ag/swap?sell=${WRAPPED_SOL}&buy=${mint}`;
 
+/**
+ * A Solana address: base58, 32 bytes. Outer spaces go; the letters stay
+ * exactly as they were typed, because base58 is case-sensitive and the same
+ * letters in another case are another wallet.
+ */
 const address = z
   .string()
   .trim()
-  .regex(/^0x[0-9a-fA-F]{40}$/, 'must be a 0x address')
-  .transform((s) => s.toLowerCase());
-
-const hex32 = z
-  .string()
-  .trim()
-  .regex(/^0x[0-9a-fA-F]{64}$/, 'must be a 32-byte hex value')
-  .transform((s) => s.toLowerCase());
+  .refine((s) => isAddress(s), 'must be a Solana address (base58, 32 bytes), exactly as the wallet shows it');
 
 /** Empty strings in an env file mean "not set". */
 const blank = (v: unknown): unknown => (typeof v === 'string' && v.trim() === '' ? undefined : v);
@@ -61,27 +57,26 @@ const addressList = z.preprocess(
 
 const EnvSchema = z.object({
   KEEPER_MODE: z.preprocess(blank, z.enum(['demo', 'dry-run', 'live']).default('demo')),
+  // One switch for everything that touches money: Orderly's network and the Solana cluster go together.
   NETWORK: z.preprocess(blank, z.enum(['mainnet', 'testnet']).default('mainnet')),
+  // Our id at Orderly. The account id of every holder is worked out from it, so its letters are kept as typed.
+  BROKER_ID: opt(z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/, 'must be a broker id such as woofi_pro: letters, digits, _ and -')),
+  SOLANA_RPC_URL: opt(z.string().url()),
+  // A second, independent Solana RPC. It is asked one thing only: whether a transaction the first one
+  // cannot find is really dead. Defaults to the network's public node.
+  SOLANA_RPC_URL_2: opt(z.string().url()),
+  // The RPC of Orderly's own chain, where the credit of a deposit is looked up. Defaults to Orderly's public one.
+  ORDERLY_CHAIN_RPC: opt(z.string().url()),
+  // The most a payment may bid for priority, in micro-lamports per compute unit. A rescue of 500,000 units at
+  // the default costs at most 0.0005 SOL on top of the network's fee.
+  PRIORITY_FEE_MAX_MICROLAMPORTS: z.preprocess(blank, z.coerce.number().int().min(0).max(50_000_000).default(1_000_000)),
   DB_PATH: opt(z.string()),
   API_PORT: z.preprocess(blank, z.coerce.number().int().min(1).max(65535).default(8787)),
   CORS_ORIGINS: z.preprocess(blank, z.string().default('http://localhost:3000')),
+  // The token's mint.
   TOKEN_ADDRESS: opt(address),
-  POOL_ID: opt(hex32),
-  HOOK_ADDRESS: opt(address),
-  ELYSIUM_RPC: z.preprocess(blank, z.string().url().default(MONTRA_RPC)),
-  MONTRA_API: z.preprocess(blank, z.string().url().default('https://api.montramarkets.xyz')),
-  INDEX_FROM_BLOCK: opt(z.coerce.number().int().min(0)),
-  INDEX_LAG_BLOCKS: z.preprocess(blank, z.coerce.number().int().min(0).max(1000).default(3)),
   EXCLUDE_ADDRESSES: addressList,
   PAYOUT_ADDRESS: opt(address),
-  SIGNATURE_CHAIN_ID: z.preprocess(
-    blank,
-    z
-      .string()
-      .regex(/^0x[0-9a-fA-F]+$/, 'must be a hex chain id like 0xa4b1')
-      .default('0xa4b1'),
-  ),
-  UNIFIED_ACCOUNTS: z.preprocess(blank, z.enum(['cover', 'exclude']).default('cover')),
   WATCHLIST: addressList,
   WATCHLIST_TIER: z.preprocess(blank, z.enum(['bronze', 'silver', 'gold']).default('silver')),
   DRY_RUN_POOL_USD: z.preprocess(blank, z.coerce.number().min(0).default(10_000)),
@@ -89,32 +84,30 @@ const EnvSchema = z.object({
   MAX_DEST_DAILY_USD: z.preprocess(blank, z.coerce.number().positive().default(3000)),
   // 0 means no overall daily limit, which is the default.
   MAX_GLOBAL_DAILY_USD: z.preprocess(blank, z.coerce.number().min(0).default(0)),
+  // SOL the payout wallet must keep for transaction fees. A rescue costs about 0.02 SOL, a refund far less.
+  FEE_RESERVE_SOL: z.preprocess(blank, z.coerce.number().min(0).default(0.1)),
   KILL_FILE: z.preprocess(blank, z.string().default('./KILL')),
-  PARRY_CONFIG: opt(z.string()),
-  // Optional: only to send the "Buy" button somewhere other than the token's Montra page.
+  RULES_CONFIG: opt(z.string()),
+  // Where the "Buy" button leads. Unset: Jupiter's swap page for SOL into the token.
   BUY_URL: opt(z.string().url()),
-  HL_API_URL: opt(z.string().url()),
-  HL_WS_URL: opt(z.string().url()),
   KEEPER_RESUME: opt(z.string()),
   KEEPER_RESOLVE_SEND: opt(z.string().regex(/^[0-9]+:(confirmed|rejected)$/, 'must look like 42:rejected or 42:confirmed')),
   LOG_LEVEL: z.preprocess(blank, z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')),
+
+  /* ---- the token's pool, and the fee collector that empties it ---- */
+  // The Meteora DAMM v2 pool the token trades in, and the liquidity position whose fees are claimed.
+  POOL_ADDRESS: opt(address),
+  POSITION_ADDRESS: opt(address),
   COLLECTOR: z.preprocess(blank, z.enum(['off', 'on']).default('off')),
-  DEV_ADDRESS: opt(address),
-  // Still accepted so an older settings file loads. Nothing reads it: fees no longer cross HyperEVM.
-  HYPEREVM_RPC: opt(z.string().url()),
-  RELAY_API: z.preprocess(blank, z.string().url().default(RELAY_API_URL)),
-  // The deposit to Relay is not one of Montra's transactions, so it leaves through a general RPC.
-  RELAY_SEND_RPC: z.preprocess(blank, z.string().url().default(ELYSIUM_GENERAL_RPC)),
-  RELAY_ROUTER: opt(address),
-  // Where the collector SENDS on Elysium. Montra's RPC is the one that relays a
-  // signed transaction into Elysium's inbox, so this stays on it by default even
-  // when ELYSIUM_RPC (used for reading) points at a node of your own.
-  ELYSIUM_SEND_RPC: z.preprocess(blank, z.string().url().default(MONTRA_RPC)),
-  COLLECT_MIN_HYPE: z.preprocess(blank, z.coerce.number().min(0.05).default(1)),
+  // The wallet that claims the fees and swaps them. Its key (COLLECTOR_PRIVATE_KEY, live mode only) is the only one
+  // that ever signs a transaction somebody else wrote, so it is a wallet of its own and never the payout wallet.
+  COLLECTOR_ADDRESS: opt(address),
+  // Fees waiting below this are left in the pool.
+  COLLECT_MIN_SOL: z.preprocess(blank, z.coerce.number().min(0.01).default(0.25)),
   COLLECT_EVERY_MINUTES: z.preprocess(blank, z.coerce.number().min(1).default(5)),
-  // The worst an order may do against HYPE's price on Hyperliquid. Relay's fee and swap cost about
-  // 0.4 to 0.7% in practice, and the order is allowed half of this again on top of what it expects.
-  COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(2)),
+  // The worst a swap may do against SOL's price at Orderly. Jupiter is told to allow half of this.
+  // Real orders came within 0.1% of that price, so the default leaves room for the two prices drifting apart.
+  COLLECT_MAX_SLIPPAGE_PCT: z.preprocess(blank, z.coerce.number().min(0.05).max(5).default(1)),
   COLLECT_MAX_ORDER_USD: z.preprocess(blank, z.coerce.number().min(50).default(2000)),
   COLLECTOR_RETRY: opt(z.coerce.number().int().min(1)),
   COLLECTOR_CLOSE: opt(z.coerce.number().int().min(1)),
@@ -126,22 +119,14 @@ export interface SignerLimits {
   maxGlobalDailyMicro: number;
 }
 
-/** The fee collector: moves the pool's creator fees to the payout wallet. */
+/** The fee collector: claims the pool's trading fees, swaps them for USDC and delivers that to the payout wallet. */
 export interface CollectorConfig {
   enabled: boolean;
-  /** The wallet the pool pays. Its key, in live mode, comes from DEV_PRIVATE_KEY and is never stored here. */
-  devAddress: string | null;
-  /** The Elysium RPC the claim is sent through: Montra's, which carries Montra's own transactions. Reading uses `elysiumRpc`. */
-  elysiumSendRpc: string;
-  /** Relay's API. Its key comes from RELAY_API_KEY and is never stored here. */
-  relayApi: string;
-  /** The Elysium RPC the deposit to Relay is sent through. */
-  relaySendRpc: string;
-  /** The one contract that deposit may go to. */
-  relayRouter: string;
-  /** A claim smaller than this is left to grow. */
-  minClaimHype: number;
-  /** The shortest gap between two claims, in minutes. */
+  /** The wallet that claims and swaps. Its key, in live mode, comes from COLLECTOR_PRIVATE_KEY and is never stored here. */
+  collectorAddress: string | null;
+  /** Fees waiting below this many SOL are left to grow. */
+  minClaimSol: number;
+  /** The shortest gap between two batches, in minutes. */
   everyMinutes: number;
   maxSlippagePct: number;
   maxOrderUsd: number;
@@ -153,38 +138,47 @@ export interface CollectorConfig {
 
 export interface KeeperConfig {
   mode: KeeperMode;
+  /** The venue's network, and with it the Solana cluster: mainnet with mainnet, the test network with devnet. */
   network: 'mainnet' | 'testnet';
+  /** Our id at Orderly. Cover applies to the trading account a wallet opened under it, and to no other. */
+  brokerId: string;
+  /** The Solana RPC the keeper reads and sends through. */
+  solanaRpcUrl: string;
+  /** A second Solana RPC, from another provider. Only both together may call a transaction dead. */
+  solanaRpcUrl2: string;
+  /** The RPC of Orderly's own chain. Null: Orderly's public one for the network. */
+  orderlyChainRpc: string | null;
+  /** The most a payment bids for priority, in micro-lamports per compute unit. */
+  priorityFeeCap: number;
   dbPath: string;
   apiPort: number;
   corsOrigins: string[];
+  /** The token's mint, base58. Null before the token launches. */
   tokenAddress: string | null;
-  poolId: string | null;
-  hookAddress: string | null;
-  elysiumRpc: string;
-  montraApi: string;
-  indexFromBlock: number | null;
-  indexLagBlocks: number;
   /** Addresses that hold tokens but are never covered. Always includes the burn addresses. */
   excludeAddresses: string[];
+  /** The payout wallet, base58. */
   payoutAddress: string | null;
-  signatureChainId: `0x${string}`;
-  unifiedAccounts: 'cover' | 'exclude';
   /** Stand-in holders for dry-run and demo. Never honoured in live mode. */
   watchlist: string[];
   watchlistTier: TierId;
   /** Size of the virtual pool in dry-run when there is no payout wallet to read. */
   dryRunPoolUsd: number;
   limits: SignerLimits;
+  /** SOL the payout wallet keeps for transaction fees. Below it the keeper pauses: a rescue it cannot pay the fee for is no rescue. */
+  feeReserveSol: number;
   killFile: string;
   buyUrl: string | null;
-  hlApiUrl: string;
-  hlWsUrl: string;
   /** Owner asked to clear a pause on this start. */
   resumeOnStart: boolean;
   /** Owner's verdict on a transfer the keeper could not settle itself, applied once at start. */
   resolveSend: { id: number; outcome: 'confirmed' | 'rejected' } | null;
   logLevel: LogLevel;
   rules: ProtectionConfig;
+  /** The token's pool on Meteora (DAMM v2). Null before the token launches. */
+  poolAddress: string | null;
+  /** The liquidity position in that pool whose fees are the pools' income. */
+  positionAddress: string | null;
   collector: CollectorConfig;
 }
 
@@ -203,14 +197,14 @@ function loadRules(path: string | undefined): ProtectionConfig {
   try {
     raw = JSON.parse(readFileSync(resolve(path), 'utf8'));
   } catch (e) {
-    throw new ConfigError(`PARRY_CONFIG: cannot read ${path}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new ConfigError(`RULES_CONFIG: cannot read ${path}: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new ConfigError('PARRY_CONFIG: file must hold a JSON object');
+    throw new ConfigError('RULES_CONFIG: file must hold a JSON object');
   }
   const known = new Set(Object.keys(DEFAULT_CONFIG));
   for (const key of Object.keys(raw)) {
-    if (!known.has(key)) throw new ConfigError(`PARRY_CONFIG: unknown rule "${key}"`);
+    if (!known.has(key)) throw new ConfigError(`RULES_CONFIG: unknown rule "${key}"`);
   }
   return assertConfig({ ...DEFAULT_CONFIG, ...(raw as Partial<ProtectionConfig>) });
 }
@@ -225,7 +219,7 @@ export interface LoadOptions {
 
 /**
  * Reads and validates the environment. Neither private key (the payout
- * wallet's, the dev wallet's) is ever copied into the returned config: each
+ * wallet's, the collector wallet's) is ever copied into the returned config: each
  * is read straight from the environment by the one object that signs with
  * it, when (and only when) that object is built.
  */
@@ -243,40 +237,59 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   // launches. The keeper and the API still run, with no holders to watch and
   // nothing to send, and the site says the token is not out yet.
   const problems: string[] = [];
+  // Every holder's account at the venue is worked out from the broker id, so a guess is worse than none.
+  // The demo makes its own accounts up, and the test network has Orderly's `demo`.
+  const brokerId = e.BROKER_ID ?? (mode === 'demo' || testnet ? TESTNET_BROKER_ID : null);
+  if (brokerId === null) problems.push('NETWORK=mainnet needs BROKER_ID, our id at Orderly (only the test network has a default, "demo")');
   if (mode === 'live') {
     if (!e.PAYOUT_ADDRESS) problems.push('live mode needs PAYOUT_ADDRESS');
     if (role === 'keeper' && !(env.PAYOUT_PRIVATE_KEY ?? '').trim()) {
       problems.push('live mode needs PAYOUT_PRIVATE_KEY');
     }
+    // The public nodes are rate limited, and reading every holder of the token is more than they allow.
+    if (role === 'keeper' && !e.SOLANA_RPC_URL) problems.push('live mode needs SOLANA_RPC_URL, a Solana RPC of your own');
+    // The second RPC is there to disagree with the first. The same node twice can only agree with itself.
+    if (role === 'keeper' && e.SOLANA_RPC_URL && (e.SOLANA_RPC_URL_2 ?? PUBLIC_SOLANA_RPC[e.NETWORK]) === e.SOLANA_RPC_URL) {
+      problems.push('SOLANA_RPC_URL_2 must be a different RPC from SOLANA_RPC_URL (leave it empty to use the public node)');
+    }
     if (e.WATCHLIST.length > 0) problems.push('WATCHLIST is for dry-run only and is refused in live mode');
   }
   const collecting = e.COLLECTOR === 'on' && mode !== 'demo';
   if (collecting) {
-    // Everything but the token is checked now, so launch day is one setting.
-    if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Elysium has no test network');
+    // Everything but the token and its pool is checked now, so launch day is three settings.
+    if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Jupiter swaps on mainnet only');
     if (!e.PAYOUT_ADDRESS) problems.push('the fee collector needs PAYOUT_ADDRESS');
-    if (!e.DEV_ADDRESS) problems.push('the fee collector needs DEV_ADDRESS, the wallet the pool pays');
-    if (e.DEV_ADDRESS && e.DEV_ADDRESS === e.PAYOUT_ADDRESS) problems.push('DEV_ADDRESS and PAYOUT_ADDRESS must be different wallets');
-    if (mode === 'live' && role === 'keeper' && !(env.DEV_PRIVATE_KEY ?? '').trim()) {
-      problems.push('the fee collector in live mode needs DEV_PRIVATE_KEY');
-    }
-    if (mode === 'live' && role === 'keeper' && !(env.RELAY_API_KEY ?? '').trim()) {
-      problems.push('the fee collector in live mode needs RELAY_API_KEY (free, from dashboard.relay.link)');
+    if (!e.COLLECTOR_ADDRESS) problems.push('the fee collector needs COLLECTOR_ADDRESS, the wallet that claims the fees and swaps them');
+    if (e.TOKEN_ADDRESS && !e.POOL_ADDRESS) problems.push("the fee collector needs POOL_ADDRESS, the token's Meteora pool");
+    if (e.TOKEN_ADDRESS && !e.POSITION_ADDRESS) problems.push('the fee collector needs POSITION_ADDRESS, the liquidity position whose fees it claims');
+    if (mode === 'live' && role === 'keeper' && !(env.COLLECTOR_PRIVATE_KEY ?? '').trim()) {
+      problems.push('the fee collector in live mode needs COLLECTOR_PRIVATE_KEY');
     }
   }
-  if (e.TOKEN_ADDRESS && mode !== 'demo' && e.INDEX_FROM_BLOCK === undefined) {
-    // Not fatal: the indexer falls back to the launch block on the token card.
+  // Two wallets, and neither is anything else. The collector wallet signs what a third party wrote; the payout
+  // wallet holds the pools' money. One address in two of these roles would undo the reason there are two.
+  if (e.COLLECTOR_ADDRESS && e.COLLECTOR_ADDRESS === e.PAYOUT_ADDRESS) problems.push('COLLECTOR_ADDRESS and PAYOUT_ADDRESS must be different wallets');
+  const notWallets: [string, string | undefined][] = [
+    ['TOKEN_ADDRESS (the mint)', e.TOKEN_ADDRESS],
+    ['POOL_ADDRESS (the pool)', e.POOL_ADDRESS],
+    ['POSITION_ADDRESS (the position)', e.POSITION_ADDRESS],
+  ];
+  for (const [walletName, wallet] of [['COLLECTOR_ADDRESS', e.COLLECTOR_ADDRESS], ['PAYOUT_ADDRESS', e.PAYOUT_ADDRESS]] as const) {
+    for (const [what, value] of notWallets) {
+      if (wallet && value && wallet === value) problems.push(`${walletName} must be a wallet: it is the same address as ${what}`);
+    }
   }
-  if (problems.length > 0) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+  if (e.POOL_ADDRESS && e.POOL_ADDRESS === e.POSITION_ADDRESS) problems.push('POOL_ADDRESS and POSITION_ADDRESS must be different accounts: the pool, and the position in it');
+  // (The second test only tells the compiler what the first already implies: with no broker id there is a problem.)
+  if (problems.length > 0 || brokerId === null) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
 
-  const exclude = new Set<string>([ZERO_ADDRESS, DEAD_ADDRESS, ONE_ADDRESS, ...e.EXCLUDE_ADDRESSES]);
-  if (e.TOKEN_ADDRESS) exclude.add(e.TOKEN_ADDRESS);
-  if (e.HOOK_ADDRESS) exclude.add(e.HOOK_ADDRESS);
-  if (e.PAYOUT_ADDRESS) exclude.add(e.PAYOUT_ADDRESS);
+  // Never holders: the burn addresses, the mint itself, the pool, and the keeper's own two wallets.
+  const exclude = new Set<string>([...BURN_ADDRESSES, ...e.EXCLUDE_ADDRESSES]);
+  for (const own of [e.TOKEN_ADDRESS, e.PAYOUT_ADDRESS, e.COLLECTOR_ADDRESS, e.POOL_ADDRESS, e.POSITION_ADDRESS]) if (own) exclude.add(own);
 
   let rules: ProtectionConfig;
   try {
-    rules = loadRules(e.PARRY_CONFIG);
+    rules = loadRules(e.RULES_CONFIG);
   } catch (err) {
     if (err instanceof ConfigError) throw err;
     throw new ConfigError(err instanceof Error ? err.message : String(err));
@@ -285,22 +298,19 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   return {
     mode,
     network: e.NETWORK,
-    dbPath: resolve(e.DB_PATH ?? `./data/parry-${mode}.sqlite`),
+    brokerId,
+    solanaRpcUrl: e.SOLANA_RPC_URL ?? PUBLIC_SOLANA_RPC[e.NETWORK],
+    solanaRpcUrl2: e.SOLANA_RPC_URL_2 ?? PUBLIC_SOLANA_RPC[e.NETWORK],
+    orderlyChainRpc: e.ORDERLY_CHAIN_RPC ?? null,
+    priorityFeeCap: e.PRIORITY_FEE_MAX_MICROLAMPORTS,
+    dbPath: resolve(e.DB_PATH ?? `./data/keeper-${mode}.sqlite`),
     apiPort: e.API_PORT,
     corsOrigins: e.CORS_ORIGINS.split(',')
       .map((s) => s.trim().replace(/\/$/, ''))
       .filter(Boolean),
     tokenAddress: mode === 'demo' ? null : (e.TOKEN_ADDRESS ?? null),
-    poolId: e.POOL_ID ?? null,
-    hookAddress: e.HOOK_ADDRESS ?? null,
-    elysiumRpc: e.ELYSIUM_RPC,
-    montraApi: e.MONTRA_API.replace(/\/$/, ''),
-    indexFromBlock: e.INDEX_FROM_BLOCK ?? null,
-    indexLagBlocks: e.INDEX_LAG_BLOCKS,
-    excludeAddresses: [...exclude].map(norm),
+    excludeAddresses: [...exclude],
     payoutAddress: mode === 'demo' ? DEMO_PAYOUT_ADDRESS : (e.PAYOUT_ADDRESS ?? null),
-    signatureChainId: e.SIGNATURE_CHAIN_ID.toLowerCase() as `0x${string}`,
-    unifiedAccounts: e.UNIFIED_ACCOUNTS,
     watchlist: mode === 'dry-run' ? e.WATCHLIST : [],
     watchlistTier: e.WATCHLIST_TIER,
     dryRunPoolUsd: e.DRY_RUN_POOL_USD,
@@ -309,14 +319,9 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       maxDestDailyMicro: toMicro(e.MAX_DEST_DAILY_USD),
       maxGlobalDailyMicro: e.MAX_GLOBAL_DAILY_USD > 0 ? toMicro(e.MAX_GLOBAL_DAILY_USD) : Number.POSITIVE_INFINITY,
     },
+    feeReserveSol: e.FEE_RESERVE_SOL,
     killFile: resolve(e.KILL_FILE),
-    // The token's own page on Montra is where it is bought, so the link follows from the address.
-    buyUrl: e.BUY_URL ?? (e.TOKEN_ADDRESS ? `${MONTRA_SITE}/token/${e.TOKEN_ADDRESS}` : null),
-    hlApiUrl: (e.HL_API_URL ?? (testnet ? 'https://api.hyperliquid-testnet.xyz' : 'https://api.hyperliquid.xyz')).replace(
-      /\/$/,
-      '',
-    ),
-    hlWsUrl: e.HL_WS_URL ?? (testnet ? 'wss://api.hyperliquid-testnet.xyz/ws' : 'wss://api.hyperliquid.xyz/ws'),
+    buyUrl: e.BUY_URL ?? (mode !== 'demo' && e.TOKEN_ADDRESS ? buyLinkFor(e.TOKEN_ADDRESS) : null),
     resumeOnStart: e.KEEPER_RESUME === '1' || e.KEEPER_RESUME === 'true',
     resolveSend: e.KEEPER_RESOLVE_SEND
       ? {
@@ -326,14 +331,12 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       : null,
     logLevel: e.LOG_LEVEL,
     rules,
+    poolAddress: mode === 'demo' ? null : (e.POOL_ADDRESS ?? null),
+    positionAddress: mode === 'demo' ? null : (e.POSITION_ADDRESS ?? null),
     collector: {
       enabled: collecting,
-      devAddress: e.DEV_ADDRESS ?? null,
-      elysiumSendRpc: e.ELYSIUM_SEND_RPC,
-      relayApi: e.RELAY_API,
-      relaySendRpc: e.RELAY_SEND_RPC,
-      relayRouter: e.RELAY_ROUTER ?? RELAY_ROUTER_ELYSIUM,
-      minClaimHype: e.COLLECT_MIN_HYPE,
+      collectorAddress: e.COLLECTOR_ADDRESS ?? null,
+      minClaimSol: e.COLLECT_MIN_SOL,
       everyMinutes: e.COLLECT_EVERY_MINUTES,
       maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,
       maxOrderUsd: e.COLLECT_MAX_ORDER_USD,
@@ -343,8 +346,12 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   };
 }
 
-/** The demo world's payout wallet. Not a real account; nothing is ever sent to or from it. */
-export const DEMO_PAYOUT_ADDRESS = '0x9a77e0000000000000000000000000000000d3a0';
+/**
+ * The demo world's payout wallet. Not a real account: the 32 bytes are a
+ * hash of a sentence, so nobody holds a key for it, and nothing is ever sent
+ * to or from it.
+ */
+export const DEMO_PAYOUT_ADDRESS = 'BZw9DwG6QPzQSgPVHcMmwX6a4eARgfQ5bbvpaaz7hDWY';
 
 /** A config for tests and the demo, with every network setting inert. */
 export function testConfig(over: Partial<KeeperConfig> = {}): KeeperConfig {

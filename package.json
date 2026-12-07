@@ -1,19 +1,19 @@
 {
-  "name": "parry",
+  "name": "mayday",
   "private": true,
   "version": "0.1.0",
-  "description": "Parry — perps on Hyperliquid with holder liquidation protection",
+  "description": "Mayday: perps on Orderly at up to 100×, with a holder-funded rescue and refund pool",
   "packageManager": "pnpm@10.11.0",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @parry/web --filter @parry/keeper dev",
-    "dev:web": "pnpm --filter @parry/web dev",
-    "dev:keeper": "pnpm --filter @parry/keeper dev",
-    "build": "pnpm --filter @parry/web build",
+    "dev": "pnpm --parallel --filter @app/web --filter @app/keeper dev",
+    "dev:web": "pnpm --filter @app/web dev",
+    "dev:keeper": "pnpm --filter @app/keeper dev",
+    "build": "pnpm --filter @app/web build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm --filter @parry/web lint"
+    "lint": "pnpm --filter @app/web lint"
   }
 }

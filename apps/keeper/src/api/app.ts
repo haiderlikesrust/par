@@ -21,7 +21,7 @@ export interface ApiDeps {
   cfg: KeeperConfig;
   /** The read-only database handle, or null while the keeper has not created it yet. */
   db: () => Store | null;
-  /** Leaves a "poll this wallet sooner" note for the keeper. The API's only write. */
+  /** Leaves a "read this wallet's account sooner" note for the keeper. The API's only write. */
   hint: (address: string, ts: number) => void;
   clock?: Clock;
 }
@@ -64,8 +64,8 @@ function clientIp(c: Context): string {
 
 /**
  * The read API. It serves what the keeper has written to the database and
- * nothing else: no request here can reach Hyperliquid, Elysium or Montra,
- * and no request can make the keeper send money.
+ * nothing else: no request here can reach the venue or the chain, and no
+ * request can make the keeper send money.
  */
 export function createApp(deps: ApiDeps): Hono {
   const { cfg } = deps;
@@ -123,7 +123,7 @@ export function createApp(deps: ApiDeps): Hono {
 
   app.get('/v1/wallet/:address', (c) => {
     const raw = c.req.param('address');
-    if (!isAddress(raw)) throw new HttpError(400, 'bad_address', 'address must be a 0x-prefixed 20-byte hex string');
+    if (!isAddress(raw)) throw new HttpError(400, 'bad_address', 'address must be a Solana address: base58, 32 bytes');
     const address = norm(raw);
     return cached(c, 3_000, (now) => walletView(env(), now, address));
   });
@@ -171,18 +171,18 @@ export function createApp(deps: ApiDeps): Hono {
       throw new HttpError(400, 'bad_request', 'body must be JSON');
     }
     const raw = typeof body === 'object' && body !== null ? (body as { address?: unknown }).address : undefined;
-    if (!isAddress(raw)) throw new HttpError(400, 'bad_address', 'address must be a 0x-prefixed 20-byte hex string');
+    if (!isAddress(raw)) throw new HttpError(400, 'bad_address', 'address must be a Solana address: base58, 32 bytes');
     const address = norm(raw);
 
-    // Only a wallet the keeper already watches can be hinted. The answer is
-    // the same either way, so this cannot be used to probe who holds what.
+    // Only a wallet cover applies to can be hinted: those are the accounts the keeper reads.
+    // The answer is the same either way, so this cannot be used to probe who holds what.
     const { db } = env();
-    const known = db.get<{ x: number }>("SELECT 1 AS x FROM wallets WHERE address = ? AND class != 'C0'", address);
+    const known = db.get<{ x: number }>('SELECT 1 AS x FROM wallets WHERE address = ? AND watched = 1', address);
     if (known) {
       try {
         deps.hint(address, now);
       } catch {
-        // A missed hint only means the wallet is polled on its normal schedule.
+        // A missed hint only means the account is read on its normal schedule.
       }
     }
     return c.body(null, 204);

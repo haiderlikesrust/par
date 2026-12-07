@@ -1,4 +1,4 @@
-import { dailyRemainingMicro, fromMicro, microToAmount, tierThreshold, toMicro, type ReasonCode } from '@parry/shared';
+import { dailyRemainingMicro, fromMicro, microToAmount, tierThreshold, toMicro, type ReasonCode } from '@app/shared';
 import type { Ctx } from '../core/context';
 import {
   holdsLowestTier,
@@ -8,30 +8,34 @@ import {
   rescuesUsedSince,
   walletCoverage,
 } from '../core/coverage';
-import { classifyTreasury } from '../core/ledger';
 import {
   OPEN_SEND_STATUSES,
+  awaitingCredit,
   clearPaused,
+  clearRescueHold,
   emitEvent,
   hasOpenSend,
   isPaused,
   ledgerAdd,
   poolBalance,
   poolSpentSince,
+  rescueHold,
   setPaused,
+  setRescueHold,
   type Bucket,
   type QueueRow,
   type RescueRow,
   type SendKind,
   type SendRow,
 } from '../db';
-import type { HlLedgerUpdate, SendOutcome } from '../ports';
-import { DAY, MINUTE, errMsg, startOfUtcDay } from '../util';
+import { Refused, type Payment, type SignedTx, type TxOutcome } from '../ports';
+import { DAY, MINUTE, errMsg, isAddress, startOfUtcDay } from '../util';
 
 export interface SendRequest {
   kind: SendKind;
   /** `rescues.id` for a rescue, `refund_queue.id` for a refund. */
   refId: number;
+  /** The holder's wallet. A rescue goes to that wallet's account at the venue, a refund to the wallet itself. */
   destination: string;
   amountMicro: number;
   /** Refuse if the clock has passed this (the snapshot behind the decision has gone stale). */
@@ -48,34 +52,60 @@ export type SendResult =
 
 /** Test hooks that stand in for the process dying at a precise point. */
 export interface Failpoints {
+  /** The intent row and its pool debit are committed; nothing is signed. */
   afterIntent?: () => void;
-  afterSubmit?: () => void;
+  /** The signature and the signed bytes are stored; nothing is broadcast. */
+  afterSigned?: () => void;
+  /** The bytes were handed to the network; the outcome has not been read. */
+  afterBroadcast?: () => void;
 }
 
 export const SEND_UNRESOLVED_PAUSE_MS = 10 * MINUTE;
-/** A rescue that was never submitted is dropped after this long: the moment has passed. */
+/** A rescue that landed and that the venue still has not credited after this long puts every rescue on hold. */
+export const CREDIT_PAUSE_MS = 5 * MINUTE;
+/** A rescue that was never signed is dropped after this long: the moment has passed. */
 const STALE_INTENT_MS = 2 * MINUTE;
-/** A rescue whose outcome is unknown is re-submitted for this long, then only watched. */
+/** A rescue that is not in a block yet is broadcast again for this long, then only watched until it lands or expires. */
 const RESCUE_RETRY_WINDOW_MS = MINUTE;
-const MAX_CLOCK_SKEW_MS = 30_000;
-/** Slack when matching a ledger entry's time against our own clock. */
-const MATCH_SLACK_MS = MINUTE;
-/** A transfer shows up in the ledger within this long of being written down, retries included. */
-const MATCH_WINDOW_MS = 15 * MINUTE;
 const PAUSE_SOURCE = 'send-unresolved';
 
 const bucketOf = (kind: SendKind): Bucket => (kind === 'rescue' ? 'protection' : 'refund');
 
+/** What the signer is asked to sign for a send. */
+function paymentOf(row: SendRow): Payment {
+  if (row.kind === 'refund') return { kind: 'transfer', owner: row.destination, amountMicro: row.amount };
+  if (!row.account_id) throw new Error(`rescue send ${row.id} has no venue account`);
+  return { kind: 'margin', owner: row.destination, accountId: row.account_id, amountMicro: row.amount };
+}
+
+type Settled = { state: 'final' | 'pending' | 'unreadable'; result: SendResult };
+
 /**
- * The only code that touches the signer. One transfer at a time, each one
- * written down before it is attempted so a crash at any point can be
- * resolved without paying twice:
+ * The only code that touches the signer and the only code that broadcasts.
+ * One payment at a time, each one written down before it is attempted, so a
+ * crash at any point can be resolved without paying twice:
  *
- *   intent     row and pool debit committed together, nonce fixed
- *   submitted  handed to the signer
- *   confirmed  the exchange took it (or the payout ledger shows it)
- *   rejected   the exchange refused it; the pool is credited back
- *   unknown    no answer; the identical payload is re-submitted, never a new nonce
+ *   intent     row and pool debit committed together; nothing is signed
+ *   submitted  signed: the signature and the exact bytes are stored, then broadcast
+ *   unknown    broadcast and not in a block yet; the SAME bytes are sent again
+ *   confirmed  the transaction landed; the money moved
+ *   rejected   the signer refused, or the transaction landed and failed, or it
+ *              expired; nothing moved and the pool is credited back
+ *
+ * A row has one signature for life. A transaction can land only until its
+ * last valid block height, so "expired" is as final as "landed": only then
+ * may the payment be tried again, and that is a new row with a new signature.
+ * A row with no signature never left this process.
+ *
+ * A rescue pays into the holder's account at the venue, which credits it
+ * about half a minute after the transaction lands. The credit is recognised
+ * by the deposit itself: the vault gives every deposit a nonce, written in
+ * the logs of our own transaction, and the venue is asked whether that nonce
+ * has been credited. The holder's balance is not looked at, because it can
+ * fall again (a loss, a withdrawal) before the money shows in it. Until the
+ * credit is seen, that wallet gets no second rescue; if it has not been after
+ * five minutes, every rescue is put on hold. Refunds are not touched by
+ * either: they go to the holder's own wallet and never wait on the venue.
  */
 export class Sender {
   private chain: Promise<unknown> = Promise.resolve();
@@ -132,7 +162,7 @@ export class Sender {
 
   /** Why a destination may not be paid, or null if it may. */
   private async checkDestination(req: SendRequest, now: number): Promise<{ code: RefusalCode; reason: string } | null> {
-    const { db, chain } = this.ctx;
+    const { db, holders } = this.ctx;
     const env = { db, cfg: this.ctx.cfg };
     if (isExcluded(env, req.destination)) return { code: 'NOT_HOLDER', reason: 'destination is an excluded address' };
 
@@ -167,12 +197,12 @@ export class Sender {
       if (!cov.standIn && cov.supply !== null && lowest) neededBalance = tierThreshold(lowest, cov.supply);
     }
 
-    // The indexer lags the chain by a few blocks, so the balance is read once
+    // The holder index is as old as its last scan, so the balance is read once
     // more, live, before any money moves.
-    if (chain && neededBalance !== null && !isStandIn(env, req.destination)) {
+    if (holders && neededBalance !== null && !isStandIn(env, req.destination)) {
       let live: bigint;
       try {
-        live = await chain.balanceOf(req.destination);
+        live = await holders.balanceOf(req.destination);
       } catch (e) {
         return { code: 'STALE_DATA', reason: `could not re-read token balance: ${errMsg(e)}` };
       }
@@ -181,14 +211,47 @@ export class Sender {
     return null;
   }
 
+  /**
+   * The holder's account at the venue, checked before a rescue is written
+   * down: the id the deposit will name must be an account the venue has.
+   */
+  private async venueAccount(owner: string): Promise<{ accountId: string } | { code: RefusalCode; reason: string }> {
+    const { venue } = this.ctx;
+    let accountId: string;
+    try {
+      accountId = venue.accountId(owner);
+    } catch (e) {
+      return { code: 'INVALID', reason: `no venue account can be worked out for this wallet: ${errMsg(e)}` };
+    }
+    let account;
+    try {
+      account = await venue.account(owner, { lane: 'critical' });
+    } catch (e) {
+      return { code: 'STALE_DATA', reason: `could not read the venue account: ${errMsg(e)}` };
+    }
+    // A deposit naming an account the venue does not have would not reach the holder.
+    if (!account.exists) return { code: 'INVALID', reason: 'destination has no account at the venue' };
+    if (account.accountId !== accountId) return { code: 'INVALID', reason: 'the venue names another account for this wallet' };
+    return { accountId };
+  }
+
   private async sendLocked(req: SendRequest): Promise<SendResult> {
     const { db, clock, cfg } = this.ctx;
 
     if (this.ctx.isKilled()) return this.refuse('PAUSED', 'kill file present');
     if (isPaused(db)) return this.refuse('PAUSED', db.kvGet('pause_reason') ?? 'paused');
     if (!Number.isInteger(req.amountMicro) || req.amountMicro <= 0) return this.refuse('INVALID', 'bad amount');
+    if (!isAddress(req.destination)) return this.refuse('INVALID', 'destination is not a Solana address');
     if (cfg.payoutAddress && req.destination === cfg.payoutAddress) return this.refuse('INVALID', 'destination is the payout wallet');
+    if (req.kind === 'rescue') {
+      // Rescues only: a refund goes to the holder's own wallet and does not pass through the venue.
+      const hold = rescueHold(db);
+      if (hold.held) return this.refuse('PAUSED', hold.reason ?? 'rescues are on hold');
+    }
     if (hasOpenSend(db, req.destination)) return this.refuse('BUSY', 'a transfer to this wallet is already in flight');
+    if (req.kind === 'rescue' && awaitingCredit(db, req.destination)) {
+      return this.refuse('BUSY', 'the last rescue to this wallet has not been credited at the venue yet');
+    }
 
     if (req.amountMicro > this.limitsRemainingMicro(req.destination)) {
       return this.refuse('LIMIT', `over a signer limit (${microToAmount(req.amountMicro)} USDC)`);
@@ -196,14 +259,15 @@ export class Sender {
     const bucket = bucketOf(req.kind);
     if (poolBalance(db, bucket) < req.amountMicro) return this.refuse('POOL_EMPTY', `${bucket} pool cannot cover this`);
 
-    const skew = this.ctx.exchange.serverTimeSkewMs();
-    if (skew === null && this.ctx.mode === 'live') return this.refuse('STALE_DATA', 'exchange clock not yet compared');
-    if (skew !== null && Math.abs(skew) > MAX_CLOCK_SKEW_MS) {
-      return this.refuse('STALE_DATA', `local clock is ${Math.round(skew / 1000)}s off the exchange`);
-    }
-
     const bad = await this.checkDestination(req, clock.now());
     if (bad) return this.refuse(bad.code, bad.reason);
+
+    let accountId: string | null = null;
+    if (req.kind === 'rescue') {
+      const got = await this.venueAccount(req.destination);
+      if ('code' in got) return this.refuse(got.code, got.reason);
+      accountId = got.accountId;
+    }
 
     // Everything above may have taken time; these are re-checked at the last moment.
     if (this.ctx.isKilled()) return this.refuse('PAUSED', 'kill file present');
@@ -220,17 +284,14 @@ export class Sender {
     }
 
     const sendId = db.tx(() => {
-      const last = db.kvNum('last_nonce') ?? 0;
-      const nonce = Math.max(now, last + 1);
-      db.kvSet('last_nonce', nonce);
       const id = db.run(
-        `INSERT INTO sends (kind, ref_id, destination, amount, nonce, status, ts_created)
+        `INSERT INTO sends (kind, ref_id, destination, account_id, amount, status, ts_created)
          VALUES (?, ?, ?, ?, ?, 'intent', ?)`,
         req.kind,
         req.refId,
         req.destination,
+        accountId,
         req.amountMicro,
-        nonce,
         now,
       ).lastId;
       if (!ledgerAdd(db, { ts: now, bucket, delta: -req.amountMicro, reason: req.kind, ref: String(id) })) {
@@ -240,55 +301,165 @@ export class Sender {
       return id;
     });
     this.failpoints.afterIntent?.();
-    return this.attempt(sendId, true, true);
+
+    const result = await this.signAndBroadcast(sendId);
+    // The venue normally needs about half a minute, so this first look rarely finds the credit;
+    // when it does, the wallet is free again at once instead of a pass later.
+    if (result.status === 'confirmed' && req.kind === 'rescue') await this.creditArrived(sendId);
+    return result;
   }
 
   /**
-   * Hands one send to the signer and records what came back.
-   * `first` is true only if it was certainly never submitted before.
-   * `ledgerChecked` says the payout ledger was just searched and did not show it.
+   * Signs a send that has never been signed, stores the signature and the
+   * bytes, and only then broadcasts them.
    */
-  private async attempt(sendId: number, first: boolean, ledgerChecked: boolean): Promise<SendResult> {
-    const { db, signer, log } = this.ctx;
+  private async signAndBroadcast(sendId: number): Promise<SendResult> {
+    const { db, signer, settlement, log } = this.ctx;
     const row = db.get<SendRow>('SELECT * FROM sends WHERE id = ?', sendId);
     if (!row) throw new Error(`send ${sendId} vanished`);
-    db.run(`UPDATE sends SET status = 'submitted' WHERE id = ? AND status IN ${OPEN_SEND_STATUSES}`, sendId);
+    if (row.status !== 'intent' || row.sig !== null) throw new Error(`send ${sendId} has already been signed`);
 
-    let outcome: SendOutcome;
+    const reject = (error: string): SendResult => {
+      this.finalize(sendId, 'rejected', { error });
+      log.warn('send rejected', { id: sendId, destination: row.destination, error });
+      return { status: 'rejected', sendId, error };
+    };
+
+    let tx: SignedTx;
     try {
-      outcome = await signer.usdSend({ destination: row.destination, amountMicro: row.amount, nonce: row.nonce });
+      tx = await signer.sign(paymentOf(row));
     } catch (e) {
-      // A thrown error tells us nothing about whether the exchange saw it.
-      outcome = { ok: false, error: errMsg(e), definite: false };
-    }
-    this.failpoints.afterSubmit?.();
-
-    if (outcome.ok) {
-      const status = signer.dryRun ? 'dry' : 'confirmed';
-      this.finalize(sendId, status);
-      log.info(signer.dryRun ? 'would-send recorded' : 'send confirmed', {
-        id: sendId,
-        kind: row.kind,
-        destination: row.destination,
-        usd: fromMicro(row.amount),
-      });
-      return { status, sendId };
+      // The signer hands back a signature or nothing. Without one there are no bytes anyone
+      // could broadcast, now or later, so whatever went wrong this is a definite "nothing moved".
+      return reject(e instanceof Refused ? e.message : `could not sign: ${errMsg(e)}`);
     }
 
-    if (outcome.definite) {
-      // On a re-submission a refusal may only mean "that nonce was already
-      // used", i.e. the first attempt landed. Never credit the pool back on
-      // that; wait for the payout ledger to show the transfer.
-      const maybeLanded = !first && (/nonce/i.test(outcome.error) || !ledgerChecked);
-      if (!maybeLanded) {
-        this.finalize(sendId, 'rejected', { error: outcome.error });
-        log.warn('send rejected', { id: sendId, destination: row.destination, error: outcome.error });
-        return { status: 'rejected', sendId, error: outcome.error };
+    if (signer.dryRun) {
+      this.finalize(sendId, 'dry');
+      log.info('would-send recorded', { id: sendId, kind: row.kind, destination: row.destination, usd: fromMicro(row.amount) });
+      return { status: 'dry', sendId };
+    }
+    if (!tx.sig || !tx.raw || !Number.isSafeInteger(tx.lastValidHeight) || tx.lastValidHeight <= 0) {
+      return reject('the signer returned no transaction');
+    }
+
+    // Written down before a single byte leaves: from here on a crash can always be resolved by
+    // asking the chain about this one signature, and by sending these same bytes again.
+    let stored: number;
+    try {
+      stored = db.run(
+        "UPDATE sends SET sig = ?, raw = ?, last_valid_height = ?, status = 'submitted' WHERE id = ? AND status = 'intent' AND sig IS NULL",
+        tx.sig,
+        tx.raw,
+        tx.lastValidHeight,
+        sendId,
+      ).changes;
+    } catch (e) {
+      // A signature that is already on record is the very same transaction as an earlier
+      // payment. It could never land a second time, and it is not broadcast for this row.
+      return reject(`the signature is already on record for another transfer: ${errMsg(e)}`);
+    }
+    if (stored !== 1) {
+      // The row was settled from outside while the signer worked (an owner's verdict). These
+      // bytes are not on record, and bytes that are not on record are never broadcast. The
+      // caller is told what the row says now, so it acts on the same facts as the books.
+      const error = 'settled while it was being signed: the signature was thrown away and nothing was broadcast';
+      const settledAs = db.get<{ status: SendRow['status'] }>('SELECT status FROM sends WHERE id = ?', sendId)?.status;
+      log.error('send changed while it was being signed', { id: sendId, destination: row.destination, status: settledAs });
+      if (settledAs === 'confirmed' || settledAs === 'dry') return { status: settledAs, sendId };
+      if (settledAs === 'rejected') return { status: 'rejected', sendId, error };
+      return { status: 'unknown', sendId, error };
+    }
+    this.failpoints.afterSigned?.();
+
+    let sendError: string | null = null;
+    try {
+      await settlement.broadcast(tx.raw);
+    } catch (e) {
+      // The network may or may not have it. The chain is asked, never guessed.
+      sendError = errMsg(e);
+    }
+    this.failpoints.afterBroadcast?.();
+    return (await this.settle(sendId, sendError)).result;
+  }
+
+  /**
+   * Asks the chain what became of a signed send and records the answer.
+   * Landed and expired are final; anything else leaves the send open.
+   */
+  private async settle(sendId: number, sendError: string | null = null): Promise<Settled> {
+    const { db, settlement, log } = this.ctx;
+    const row = db.get<SendRow>('SELECT * FROM sends WHERE id = ?', sendId);
+    if (!row) throw new Error(`send ${sendId} vanished`);
+    if (!row.sig || row.last_valid_height === null) throw new Error(`send ${sendId} was never signed`);
+
+    const open = (state: 'pending' | 'unreadable', error: string): Settled => {
+      db.run(`UPDATE sends SET status = 'unknown', error = ? WHERE id = ? AND status IN ${OPEN_SEND_STATUSES}`, error, sendId);
+      log.warn('send outcome unknown', { id: sendId, destination: row.destination, error });
+      return { state, result: { status: 'unknown', sendId, error } };
+    };
+    const rejected = (error: string): Settled => {
+      this.finalize(sendId, 'rejected', { error });
+      log.warn('send rejected', { id: sendId, destination: row.destination, error });
+      return { state: 'final', result: { status: 'rejected', sendId, error } };
+    };
+
+    let outcome: TxOutcome;
+    try {
+      outcome = await settlement.outcome({ sig: row.sig, lastValidHeight: row.last_valid_height });
+    } catch (e) {
+      return open('unreadable', `could not read the outcome: ${errMsg(e)}`);
+    }
+    if (outcome.state === 'pending') return open('pending', sendError ?? 'broadcast, not in a block yet');
+    if (outcome.state === 'expired') return rejected('the transaction expired before it landed: nothing moved');
+    if (!outcome.ok) return rejected('the transaction landed and failed: nothing moved');
+
+    this.finalize(sendId, 'confirmed');
+    log.info('send confirmed', { id: sendId, kind: row.kind, destination: row.destination, usd: fromMicro(row.amount), sig: row.sig });
+    return { state: 'final', result: { status: 'confirmed', sendId } };
+  }
+
+  /**
+   * Whether the venue has credited a landed rescue yet. Recorded once.
+   *
+   * Two reads: the nonce the vault gave our deposit, from our own landed
+   * transaction (kept on the row once it is known), and then the venue's
+   * ledger for that nonce. Neither depends on what the holder's balance does
+   * meanwhile, so a holder who lost the money again before it showed is still
+   * seen to have been credited.
+   */
+  private async creditArrived(sendId: number): Promise<boolean> {
+    const { db, venue, settlement, clock, log } = this.ctx;
+    const s = db.get<SendRow>('SELECT * FROM sends WHERE id = ?', sendId);
+    if (!s || s.kind !== 'rescue' || s.status !== 'confirmed') return false;
+    if (s.credited_at !== null) return true;
+    if (s.sig && s.account_id) {
+      let nonce = s.deposit_nonce;
+      if (nonce === null) {
+        try {
+          nonce = await settlement.depositNonce(s.sig);
+        } catch (e) {
+          log.warn('could not read the deposit nonce of a landed rescue', { id: s.id, error: errMsg(e) });
+          return false;
+        }
+        if (nonce === null) return false;
+        db.run('UPDATE sends SET deposit_nonce = ? WHERE id = ? AND deposit_nonce IS NULL', nonce, s.id);
       }
+      let credited: boolean;
+      try {
+        credited = await venue.depositCredited(s.account_id, nonce);
+      } catch (e) {
+        log.warn('could not ask the venue about a deposit while waiting for its credit', { id: s.id, error: errMsg(e) });
+        return false;
+      }
+      if (!credited) return false;
+    } else {
+      // Only an owner's verdict confirms a rescue that was never signed. There is no deposit to wait for.
+      log.warn('a confirmed rescue has no transaction to follow: taken as credited', { id: s.id });
     }
-    db.run(`UPDATE sends SET status = 'unknown', error = ? WHERE id = ? AND status IN ${OPEN_SEND_STATUSES}`, outcome.error, sendId);
-    log.warn('send outcome unknown', { id: sendId, destination: row.destination, error: outcome.error });
-    return { status: 'unknown', sendId, error: outcome.error };
+    db.run('UPDATE sends SET credited_at = ? WHERE id = ? AND credited_at IS NULL', clock.now(), s.id);
+    log.info('rescue credited at the venue', { id: s.id, destination: s.destination, usd: fromMicro(s.amount) });
+    return true;
   }
 
   /**
@@ -296,11 +467,7 @@ export class Sender {
    * transaction. Safe to call twice with the same outcome. Returns true if
    * this call changed the send's status.
    */
-  finalize(
-    sendId: number,
-    outcome: 'confirmed' | 'dry' | 'rejected',
-    extra: { hash?: string | null; error?: string; feeMicro?: number } = {},
-  ): boolean {
+  finalize(sendId: number, outcome: 'confirmed' | 'dry' | 'rejected', extra: { error?: string } = {}): boolean {
     const { db, clock, log } = this.ctx;
     const now = clock.now();
     return db.tx(() => {
@@ -322,25 +489,14 @@ export class Sender {
         return true;
       }
 
-      if (extra.feeMicro && extra.feeMicro > 0) {
-        ledgerAdd(db, { ts: now, bucket, delta: -extra.feeMicro, reason: 'adjust', ref: `fee:${sendId}` });
-      }
-      if (s.status === 'confirmed' || s.status === 'dry') {
-        if (extra.hash && !s.hl_hash) db.run('UPDATE sends SET hl_hash = ? WHERE id = ?', extra.hash, sendId);
-        return false;
-      }
+      if (s.status === 'confirmed' || s.status === 'dry') return false;
       if (s.status === 'rejected') {
-        // It was credited back and then turned out to have landed: take it out again.
+        // It was credited back and then turned out to have landed (only an owner's
+        // verdict that was wrong can do this): take it out again.
         ledgerAdd(db, { ts: now, bucket, delta: -s.amount, reason: 'adjust', ref: `late:${sendId}` });
         log.error('a rejected send turned out to have landed', { id: sendId });
       }
-      db.run(
-        'UPDATE sends SET status = ?, ts_confirmed = ?, hl_hash = COALESCE(?, hl_hash), error = NULL WHERE id = ?',
-        outcome,
-        now,
-        extra.hash ?? null,
-        sendId,
-      );
+      db.run('UPDATE sends SET status = ?, ts_confirmed = ?, error = NULL WHERE id = ?', outcome, now, sendId);
 
       if (s.kind === 'rescue') {
         const r = db.get<RescueRow>('SELECT * FROM rescues WHERE id = ?', s.ref_id);
@@ -374,109 +530,118 @@ export class Sender {
   }
 
   /**
-   * Matches outbound entries of the payout ledger to our own sends. Open
-   * sends that appear are confirmed; confirmed ones get their hash. Returns
-   * the outbound entries that are not ours, for the treasury to account for.
+   * Called by the treasury for a transaction that took USDC out of the payout
+   * wallet. True when it is one of our own sends, matched by its signature and
+   * nothing else. The wallet's history only lists what happened, so a send
+   * found there has landed and is confirmed here if it was still open.
    */
-  reconcileWithLedger(updates: HlLedgerUpdate[]): HlLedgerUpdate[] {
-    const { db, cfg } = this.ctx;
-    const payout = cfg.payoutAddress;
-    if (!payout) return [];
-    const unmatched: HlLedgerUpdate[] = [];
-    const sorted = [...updates].sort((a, b) => a.time - b.time);
-    for (const u of sorted) {
-      const move = classifyTreasury(u, payout);
-      if (move.kind !== 'out') continue;
-      if (db.get<{ x: number }>('SELECT 1 AS x FROM sends WHERE hl_hash = ? LIMIT 1', u.hash)) continue;
-      const amount = toMicro(move.usd);
-      let match: SendRow | undefined;
-      // The entry's nonce, when it has one, identifies our transfer exactly.
-      if (move.nonce !== null) {
-        match = db.get<SendRow>("SELECT * FROM sends WHERE nonce = ? AND hl_hash IS NULL AND status != 'dry'", move.nonce);
-        if (match && (match.amount !== amount || (move.destination !== null && match.destination !== move.destination))) {
-          match = undefined;
-        }
-      }
-      // Otherwise (or if the nonce is not one of ours) fall back to who, how much and when.
-      if (!match && move.destination !== null) {
-        match = db.get<SendRow>(
-          `SELECT * FROM sends
-           WHERE destination = ? AND amount = ? AND hl_hash IS NULL
-             AND status IN ('intent', 'submitted', 'unknown', 'confirmed')
-             AND ts_created BETWEEN ? AND ?
-           ORDER BY id LIMIT 1`,
-          move.destination,
-          amount,
-          u.time - MATCH_WINDOW_MS,
-          u.time + MATCH_SLACK_MS,
-        );
-      }
-      if (!match) {
-        unmatched.push(u);
-        continue;
-      }
-      this.finalize(match.id, 'confirmed', { hash: u.hash, feeMicro: toMicro(move.feeUsd) });
-    }
-    return unmatched;
+  ownOutflow(sig: string): boolean {
+    const s = this.ctx.db.get<SendRow>('SELECT * FROM sends WHERE sig = ?', sig);
+    if (!s) return false;
+    this.finalize(s.id, 'confirmed');
+    return true;
   }
 
   /**
-   * Settles every open send: first by looking for it in the payout ledger,
-   * then by re-submitting the identical payload. Runs at boot before
-   * anything else, and every few seconds after.
+   * Settles every open send by asking the chain about its one signature, and
+   * broadcasts the same bytes again while it is neither landed nor expired.
+   * Then looks for the venue's credit of every rescue that has landed. Runs
+   * at boot before anything else, and every few seconds after.
    */
   resolveOpen(): Promise<void> {
     return this.exclusive(async () => {
-      const { db, clock, cfg, signer, exchange, log } = this.ctx;
+      const { db, clock, settlement, log } = this.ctx;
       const open = (): SendRow[] => db.all<SendRow>(`SELECT * FROM sends WHERE status IN ${OPEN_SEND_STATUSES} ORDER BY id`);
-      let pending = open();
-      if (pending.length === 0) {
-        clearPaused(db, clock.now(), 'open transfers resolved', PAUSE_SOURCE);
-        return;
-      }
 
-      let ledgerChecked = false;
-      const first = pending[0];
-      if (!signer.dryRun && cfg.payoutAddress && first) {
-        try {
-          const updates = await exchange.ledgerUpdates(cfg.payoutAddress, first.ts_created - MATCH_SLACK_MS, undefined, {
-            lane: 'critical',
-          });
-          this.reconcileWithLedger(updates);
-          ledgerChecked = true;
-        } catch (e) {
-          log.warn('could not read the payout ledger while resolving sends', { error: errMsg(e) });
-        }
-        pending = open();
-      }
+      for (const listed of open()) {
+        // Read again: every step below waits on the network, and an owner's verdict may have
+        // settled this one since the list was made.
+        const s = db.get<SendRow>(`SELECT * FROM sends WHERE id = ? AND status IN ${OPEN_SEND_STATUSES}`, listed.id);
+        if (!s) continue;
+        const age = clock.now() - s.ts_created;
+        const halted = this.ctx.isKilled() || isPaused(db) || (s.kind === 'rescue' && rescueHold(db).held);
 
-      for (const s of pending) {
-        const now = clock.now();
-        const age = now - s.ts_created;
-        if (s.status === 'intent' && s.kind === 'rescue' && age > STALE_INTENT_MS) {
-          // Never left this process, and the account has moved on since.
-          this.finalize(s.id, 'rejected', { error: 'never submitted; dropped as stale' });
+        if (s.sig === null) {
+          // Never signed, so it never left this process: dropping it loses nothing.
+          // A rescue goes stale quickly; a refund is simply paid by a later pass.
+          if (age > (s.kind === 'rescue' ? STALE_INTENT_MS : SEND_UNRESOLVED_PAUSE_MS)) {
+            this.finalize(s.id, 'rejected', { error: 'never signed; dropped as stale' });
+            continue;
+          }
+          if (!halted) await this.signAndBroadcast(s.id);
           continue;
         }
-        if (this.ctx.isKilled() || isPaused(db)) continue;
-        if (s.status !== 'intent' && s.kind === 'rescue' && age > RESCUE_RETRY_WINDOW_MS) continue;
+
+        // Reading the outcome moves no money, so it goes on while paused or killed.
+        const seen = await this.settle(s.id);
+        if (seen.state !== 'pending') continue;
+        if (halted) continue;
+        if (s.kind === 'rescue' && age > RESCUE_RETRY_WINDOW_MS) continue;
         if (age > SEND_UNRESOLVED_PAUSE_MS) continue;
-        await this.attempt(s.id, s.status === 'intent', ledgerChecked);
+        if (!s.raw) continue;
+        let sendError: string | null = null;
+        try {
+          // The identical bytes: they can land once, however often they are sent.
+          await settlement.broadcast(s.raw);
+        } catch (e) {
+          sendError = errMsg(e);
+        }
+        await this.settle(s.id, sendError);
       }
 
       const now = clock.now();
-      const stuck = open().find((s) => now - s.ts_created > SEND_UNRESOLVED_PAUSE_MS);
+      const still = open();
+      const stuck = still.find((s) => now - s.ts_created > SEND_UNRESOLVED_PAUSE_MS);
       if (stuck) {
         const reason = `transfer ${stuck.id} to ${stuck.destination} unresolved for over 10 minutes`;
         if (setPaused(db, now, PAUSE_SOURCE, reason)) log.error('paused', { reason });
-      } else if (open().length === 0) {
+      } else if (still.length === 0) {
         clearPaused(db, now, 'open transfers resolved', PAUSE_SOURCE);
       }
+
+      await this.watchCredits();
     });
   }
 
-  /** Owner override for a send the keeper could not resolve on its own. */
+  /**
+   * Looks for the venue's credit of every rescue that has landed. One that is
+   * still not credited five minutes after it landed puts every rescue on hold: the
+   * money left the wallet and did not reach the holder, so the way in may be
+   * broken and more money is not sent down it. The missing one is never sent
+   * a second time. Refunds go on. The hold ends by itself when the credit
+   * shows, or when the owner settles the rescue by hand.
+   */
+  private async watchCredits(): Promise<void> {
+    const { db, clock, log } = this.ctx;
+    const waiting = db.all<SendRow>("SELECT * FROM sends WHERE kind = 'rescue' AND status = 'confirmed' AND credited_at IS NULL ORDER BY id");
+    let overdue: SendRow | null = null;
+    for (const s of waiting) {
+      if (await this.creditArrived(s.id)) continue;
+      if (!overdue && clock.now() - (s.ts_confirmed ?? s.ts_created) > CREDIT_PAUSE_MS) overdue = s;
+    }
+    const now = clock.now();
+    if (overdue) {
+      const reason = `rescues on hold: rescue ${overdue.id} to ${overdue.destination} landed and the venue has not credited it after 5 minutes`;
+      if (setRescueHold(db, now, reason)) log.error('rescues on hold', { reason });
+    } else if (clearRescueHold(db, now, 'rescues resumed: every rescue that landed is accounted for')) {
+      // Either the venue shows it now, or the owner looked and said so.
+      log.info('rescues resumed: every rescue that landed is accounted for');
+    }
+  }
+
+  /**
+   * Owner override for a send the keeper could not resolve on its own. Calling
+   * a landed rescue "confirmed" also ends the wait for the venue's credit: the
+   * owner has looked.
+   */
   resolveManually(sendId: number, outcome: 'confirmed' | 'rejected'): boolean {
-    return this.finalize(sendId, outcome, { error: outcome === 'rejected' ? 'resolved by owner as not sent' : undefined });
+    const changed = this.finalize(sendId, outcome, { error: outcome === 'rejected' ? 'resolved by owner as not sent' : undefined });
+    if (outcome !== 'confirmed') return changed;
+    const credited = this.ctx.db.run(
+      "UPDATE sends SET credited_at = ? WHERE id = ? AND kind = 'rescue' AND status = 'confirmed' AND credited_at IS NULL",
+      this.ctx.clock.now(),
+      sendId,
+    );
+    return changed || credited.changes > 0;
   }
 }

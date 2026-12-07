@@ -1,0 +1,17 @@
+{
+ "about": "Solana mainnet, recorded 2026-12-07: somebody else's transfer of 0.001 USDC that opens the receiver's USDC account if it is missing, in the node's raw form. What our own refund must look like, instruction for instruction.",
+ "sig": "52XRwVjr3BntpsiFeBx8HQBNBo7s49MzFZzzKDdNzRv6GY4Q63jGC8UmF13DhrQuUxBBwnFQDYXEMUd2ifxpRNm5",
+ "slot": 478403288,
+ "message": {
+  "accountKeys": ["D1GQUGvEv1mz6VidCSzqCiVd1DoMYsaTbZgYAhH2hESG","5bdUgHez6q7X8UA3AySKDc4UY3RJ7sKPDF3gdBhc7q8J","EohWxPsrxN65u5BrTSdpdigfiATYQuftH9tta2wSA2Y1","11111111111111111111111111111111","ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL","ComputeBudget111111111111111111111111111111","EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","GAs2oD1J94ipTfCXEmCMqJHMFLceUfUhTYmoVPVcAnaK","SysvarRent111111111111111111111111111111111","TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"],
+  "header": {"numReadonlySignedAccounts":0,"numReadonlyUnsignedAccounts":7,"numRequiredSignatures":1},
+  "instructions": [
+   {"accounts":[],"data":"2fPReCdvo79R","programIdIndex":5,"stackHeight":1},
+   {"accounts":[],"data":"3WBgs5fm8oDy","programIdIndex":5,"stackHeight":1},
+   {"accounts":[0,2,7,6,3,9,8],"data":"2","programIdIndex":4,"stackHeight":1},
+   {"accounts":[1,6,2,0],"data":"j4EYRhtmbmRQq","programIdIndex":9,"stackHeight":1}
+  ],
+  "recentBlockhash": "8waryRL2SAHG7hyfr9hcfbRWLrXUEn43zssUTKdC2z8q"
+ },
+ "meta": {"err":null,"fee":5100,"computeUnitsConsumed":14023}
+}

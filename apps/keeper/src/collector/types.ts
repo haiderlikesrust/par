@@ -1,157 +1,197 @@
+import type { VersionedTransaction } from '@solana/web3.js';
+import type { SignedTx } from '../ports';
+
 /**
- * The fee collector moves the pool's creator fees to the payout wallet:
+ * The fee collector's view of the outside world, as ports. The engine in
+ * `collector.ts` knows only these, so every step of it is tested with no
+ * chain, no pool and no exchange.
  *
- *   claim HYPE on Elysium -> hand it to Relay on Elysium -> Relay delivers
- *   USDC to the payout wallet on Hyperliquid, usually within seconds
- *
- * Relay is a third party. It is asked for one transaction to sign, and what
- * it answers is checked before anything is signed: where the transaction
- * goes, how much it carries, who is paid and the least they must receive.
- * Each transfer is capped, so a wrong answer can cost one transfer at most.
- *
- * Everything here is a port, so the engine that decides what to do next can
- * be tested without a chain, and so the only code that can sign is small.
+ * Money here is whole numbers end to end: SOL in lamports (bigint), USDC in
+ * micro (integer). Addresses are base58 and are never changed in case.
  */
 
-export type Hex = `0x${string}`;
-
-export type Stage = 'claim' | 'relay' | 'done';
+/**
+ * claim: the fees are taken out of the pool, as SOL, into the collector wallet.
+ * swap: that SOL is swapped for USDC, one capped swap at a time.
+ * forward: the USDC is sent on to the payout wallet. Skipped when the swaps
+ * deliver there themselves, which is how the live swapper works.
+ */
+export type Stage = 'claim' | 'swap' | 'forward' | 'done';
 export type BatchStatus = 'active' | 'stuck' | 'done' | 'empty';
 
-/* ----------------------------------- EVM ---------------------------------- */
-
-export interface TxRequest {
-  to: string;
-  data: Hex;
-  valueWei: bigint;
-}
-
-export interface PreparedTx {
-  raw: Hex;
-  hash: Hex;
-  nonce: number;
-}
-
-export interface TxLog {
-  address: string;
-  topics: Hex[];
-  data: Hex;
-}
-
-export interface TxReceipt {
-  ok: boolean;
-  gasCostWei: bigint;
-  logs: TxLog[];
-}
-
-/** Running the transaction against current state showed it would revert. Nothing was signed. */
-export class WouldRevert extends Error {}
-
-/**
- * The dev wallet on Elysium. Reads need no key. `prepare` signs and so needs
- * one; without it (a rehearsal) it throws. It throws `WouldRevert` when the
- * transaction would fail on chain.
- */
-export interface EvmWallet {
-  balanceWei(): Promise<bigint>;
-  /** The nonce the chain expects next from the wallet. */
-  nextNonce(): Promise<number>;
-  /** The most one unit of gas can cost a transaction signed now. */
-  maxFeePerGasWei(): Promise<bigint>;
-  /** Runs the transaction against current state (so a revert is caught here), then signs it. Sends nothing. */
-  prepare(req: TxRequest): Promise<PreparedTx>;
-  broadcast(raw: Hex): Promise<void>;
-  /** Null until the transaction is in a block. */
-  receipt(hash: Hex): Promise<TxReceipt | null>;
-}
-
-/* --------------------------------- Elysium -------------------------------- */
-
-/** The pool's creator fees on Elysium. */
-export interface FeeSource {
-  /** Anything that makes claiming unsafe right now, in words; null when there is nothing. */
-  problem(): Promise<string | null>;
-  /** What a claim would pay right now. Null if it cannot be read. */
-  claimableWei(): Promise<bigint | null>;
-  claimRequest(): TxRequest;
-  /** What a mined claim paid to the dev wallet, from its own event. */
-  claimedWei(receipt: TxReceipt): bigint | null;
-}
-
-/* ---------------------------------- Relay --------------------------------- */
-
-/**
- * Relay's offer for one transfer, already checked: the transaction goes to
- * Relay's own contract, carries exactly the amount asked for, and the order
- * it funds pays the payout wallet in USDC on Hyperliquid.
- */
-export interface RelayQuote {
-  /** Relay's id for the order, used to follow it. */
-  requestId: Hex;
-  /** The transaction to sign, on Elysium. Its value is the amount asked for. */
-  tx: TxRequest;
-  /** USDC Relay expects to deliver, in micro. */
-  expectedMicro: number;
-  /** The least the order may deliver; under this Relay refunds instead. In micro. */
-  minimumMicro: number;
-}
-
-export type RelayState =
-  /** Relay has not seen the deposit yet. */
-  | { state: 'waiting' }
-  /** Seen, and being delivered. */
-  | { state: 'pending' }
-  /** Delivered: these are the transfers on Hyperliquid. */
-  | { state: 'delivered'; hashes: string[] }
-  /** Not delivered, and the deposit was sent back on Elysium. */
-  | { state: 'refunded'; reason: string | null }
-  /** Not delivered, and Relay says no refund will follow by itself. */
-  | { state: 'failed'; reason: string };
-
-/** Relay's API. Nothing here signs: it only asks and reads. */
-export interface Relay {
-  /**
-   * An order to fund. Throws `RelayRefusal` when the answer is not one the
-   * collector will sign, and an ordinary error when Relay could not be reached.
-   */
-  quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote>;
-  /**
-   * The same question as `quote`, asked the same way and checked the same way,
-   * to learn whether Relay would take a transfer right now. The order it
-   * answers with is never funded. Asked before fees are claimed, so a wrong
-   * key or a closed route is found while the fees are still in the pool.
-   */
-  probe(amountWei: bigint, slippageBps: number): Promise<RelayQuote>;
-  status(requestId: string): Promise<RelayState>;
-}
-
-/** Relay answered, and the answer is not one to act on. Retrying the same request will not help. */
-export class RelayRefusal extends Error {}
-
-/** USDC that reached the payout wallet on Hyperliquid, as its own ledger shows it. */
-export interface PayoutLedger {
-  /** Every USDC transfer into the payout wallet since a time. Hashes in lower case, amounts in micro. */
-  inbound(sinceMs: number): Promise<{ hash: string; micro: number; time: number }[]>;
-}
-
-/* --------------------------------- settings ------------------------------- */
-
-/** What the token's pool looks like, from the token card. */
-export interface PoolFacts {
-  recipient: string | null;
-  /** True when the pool is paired with native HYPE, false for an ERC-20, null if unknown. */
-  quoteNative: boolean | null;
-}
-
 export interface CollectorSettings {
-  devAddress: string;
+  /** The wallet that claims and swaps. The only key that ever signs a transaction somebody else wrote. */
+  collectorAddress: string;
+  /** The wallet the USDC ends up in. Its key is never used here. */
   payoutAddress: string;
-  /** A claim smaller than this is left to grow. */
-  minClaimWei: bigint;
-  /** At most one new batch per this long. */
+  /** Fees waiting below this are left in the pool. */
+  minClaimLamports: bigint;
+  /** At most one batch is started in this long. */
   everyMs: number;
-  /** How far under HYPE's price on Hyperliquid a transfer may deliver. Percent. */
+  /** The most a swap may fall short of SOL's own price at the venue, in percent. */
   maxSlippagePct: number;
-  /** Largest single transfer through Relay, in USD. A larger batch goes in several. */
+  /** The most one swap may be worth, in dollars. A larger batch goes in several. */
   maxOrderUsd: number;
+  /** SOL the collector wallet keeps for fees. No swap may leave it with less. */
+  reserveLamports: bigint;
+}
+
+/**
+ * A transaction that has been built and proven and is not signed yet, with
+ * the last block height at which the network will still take it. The engine
+ * never looks inside: it hands it to the wallet, and stores what comes back.
+ */
+export interface UnsignedTx {
+  tx: VersionedTransaction;
+  lastValidHeight: number;
+}
+
+export interface CollectorWallet {
+  readonly address: string;
+  /** The wallet's SOL, in lamports. */
+  solLamports(): Promise<bigint>;
+  /** What its own associated USDC account holds, in micro. Nothing when it has none. */
+  usdcMicro(): Promise<number>;
+  /**
+   * Signs, and never sends: the engine stores the signed bytes before anything
+   * goes to the network. Throws in a rehearsal, where there is no key.
+   */
+  sign(tx: UnsignedTx): Promise<SignedTx>;
+}
+
+/** What a finalized claim really did to the collector wallet. */
+export interface ClaimResult {
+  /** True when the transaction succeeded. A failed one moved nothing and still cost its fee. */
+  ok: boolean;
+  /** SOL the claim paid: what the wallet's balance went up by, with the fee it paid added back. Never negative. */
+  lamports: bigint;
+  /** The network fee the wallet paid for the transaction. */
+  feeLamports: bigint;
+}
+
+/** The trading fees of the token's pool (Meteora). */
+export interface FeeSource {
+  /** Anything that makes claiming unsafe or impossible, in words a person can act on. Null when all is well. */
+  problem(): Promise<string | null>;
+  /** SOL waiting for the position right now. */
+  claimableLamports(): Promise<bigint>;
+  /**
+   * The claim, built and simulated and found to do exactly what a claim does.
+   * Throws `ClaimRefusal` when the simulation does not prove that.
+   */
+  buildClaim(): Promise<UnsignedTx>;
+  /** What a claim really paid, from the finalized transaction's own balances. Null while it cannot be read yet. */
+  claimed(sig: string): Promise<ClaimResult | null>;
+}
+
+/** The claim was built and will not be signed: its simulation did not show a plain claim. */
+export class ClaimRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ClaimRefusal';
+  }
+}
+
+/** What the engine decides for one swap and the swapper holds the answer to. */
+export interface SwapTerms {
+  /** The slippage the exchange is told to allow: half of the collector's own, so its tolerance fits under ours. */
+  slippageBps: number;
+  /**
+   * SOL's price in dollars from a source that is NOT the exchange being asked
+   * (the venue's mark). The floor and the size limit are both worked out from it.
+   */
+  solPrice: number;
+}
+
+/** The figures of an order that passed the checks. */
+export interface SwapQuote {
+  /** The SOL the order swaps. */
+  lamports: bigint;
+  /** How the exchange would route it, for the log. (The endpoint used gives no request id.) */
+  route: string;
+  /** USDC the exchange expects to deliver, micro. */
+  expectedMicro: number;
+  /** The least its own order lets it deliver, micro. */
+  minimumMicro: number;
+  /** The least WE accept: SOL's price at the venue, less the allowed slippage. */
+  floorMicro: number;
+  /** USDC the simulation delivered, micro. */
+  simulatedMicro: number;
+  /** The most the transaction can cost the wallet on top of the SOL swapped. */
+  feeCeilingLamports: bigint;
+}
+
+/** An order that passed every check and may be signed. */
+export interface SwapOffer extends UnsignedTx, SwapQuote {}
+
+/** What a finalized swap really did. */
+export interface SwapResult {
+  ok: boolean;
+  /** USDC that reached the account the swap delivers to, micro: that account's own change in the transaction. */
+  micro: number;
+  /** SOL the collector wallet is down by, fee included. For a failed swap, the fee alone. */
+  spentLamports: bigint;
+}
+
+/** The exchange that turns SOL into USDC (Jupiter). */
+export interface Swapper {
+  /**
+   * Where a swap's USDC lands: straight in the payout wallet's USDC account,
+   * or in the collector wallet's own, from where the engine forwards it.
+   */
+  readonly deliversTo: 'payout' | 'collector';
+  /** Anything that makes swapping unsafe before a single order is asked for. Null when all is well. */
+  problem(): Promise<string | null>;
+  /** The most one swap can cost the wallet on top of the SOL it swaps: fees at their cap, and the rent of an account it may open. */
+  overheadLamports(): Promise<bigint>;
+  /**
+   * Asks for an order to swap exactly `lamports` and checks it in full.
+   * Throws `SwapRefusal` for an answer the collector will not sign, where
+   * asking the same thing again will not help; any other error means the
+   * exchange or the chain could not be reached.
+   */
+  quote(lamports: bigint, terms: SwapTerms): Promise<SwapOffer>;
+  /**
+   * The same question as `quote`, asked before anything is claimed, to learn
+   * whether there is a way on for the fees. The order is held to every check
+   * but one: it may dip into the wallet's reserve, because it is simulated
+   * and thrown away. What comes back has no transaction in it, so it cannot
+   * be signed by mistake.
+   */
+  probe(lamports: bigint, terms: SwapTerms): Promise<SwapQuote>;
+  /** What a swap really delivered, from the finalized transaction. Null while it cannot be read yet. */
+  delivered(sig: string): Promise<SwapResult | null>;
+}
+
+/** The exchange answered, and what it answered is not something the collector will sign. */
+export class SwapRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SwapRefusal';
+  }
+}
+
+/** What a finalized forward really did. */
+export interface ForwardResult {
+  ok: boolean;
+  /** USDC that reached the payout wallet's USDC account, micro. */
+  micro: number;
+  feeLamports: bigint;
+}
+
+/**
+ * Sends USDC from the collector wallet's own USDC account to the payout
+ * wallet's. Needed only with a swapper that delivers to the collector wallet.
+ */
+export interface Forwarder {
+  /** One transfer of exactly `micro`, built here and simulated. Throws `ForwardRefusal` unless the simulation moved exactly that. */
+  build(micro: number): Promise<UnsignedTx>;
+  arrived(sig: string): Promise<ForwardResult | null>;
+}
+
+export class ForwardRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ForwardRefusal';
+  }
 }

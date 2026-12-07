@@ -1,25 +1,29 @@
-import { fromMicro, refundOwedUsd, toMicro, type ReasonCode } from '@parry/shared';
+import { coinOf, fromMicro, refundOwedUsd, toMicro, type ReasonCode } from '@app/shared';
+import { VENUE_WEIGHT } from '../adapters/weight-limiter';
 import type { Ctx } from '../core/context';
 import { walletCoverage } from '../core/coverage';
-import { modeSupported, parseMode, storedMode, type AccountMode } from '../core/snapshot';
-import { emitEvent, type Store, type WalletRow } from '../db';
-import type { HlFill, HlLedgerUpdate, Lane } from '../ports';
-import { DAY, HOUR, MINUTE, errMsg, norm, num, sleep } from '../util';
-import { isCoveredCoin } from './rescue';
+import { emitEvent, type PositionLookRow, type Store, type WalletRow } from '../db';
+import type { VenueLiquidation } from '../ports';
+import { DAY, HOUR, MINUTE, errMsg, sleep } from '../util';
+import { isCoveredCoin, isCoveredSymbol } from './rescue';
 
-/** History is re-read from this far before the cursor: the history API can lag a block or two. */
+/** History is re-read from this far before the cursor: the venue can list a liquidation a little after it happened. */
 const CURSOR_OVERLAP_MS = 2 * MINUTE;
-/** A wallet seen for the first time is searched this far back. */
-const INITIAL_LOOKBACK_MS = DAY;
-/** A full ledger page means there may be more. */
-const LEDGER_PAGE = 500;
-const MAX_PAGES = 10;
-/** Fills are read this far either side of a liquidation's ledger time. */
-const FILL_WINDOW_MS = 1_000;
-export const CHECK_DEBOUNCE_MS = 20_000;
-const SWEEP_SKIP_FRESH_MS = 30 * MINUTE;
+/** Each covered market's liquidations are read this often. One read costs 2 of the 1200 a minute the venue allows. */
+export const LIQUIDATIONS_EVERY_MS = 10_000;
+/** A market that has just been read is not read again sooner than this, however often it is asked for. */
+export const PROMPT_GAP_MS = 2_000;
+/** The slow pass re-reads this far back, in case the venue listed something later than the overlap allows for. */
+const SWEEP_LOOKBACK_MS = 6 * HOUR;
 const SWEEP_MAX_WAIT_MS = 5 * MINUTE;
-const ZERO_HASH = `0x${'0'.repeat(64)}`;
+/**
+ * A look counts as "before the liquidation" when it is at least this much
+ * older. The venue's clock and ours are not the same clock, and a look taken
+ * in the same second as the liquidation may already show the position after it.
+ */
+export const LOOK_MARGIN_MS = 2_000;
+/** Keys of liquidations already dealt with are remembered, so the overlap is not worked through again every ten seconds. */
+const HANDLED_MAX = 20_000;
 
 /** Part of one rescue transfer, set against a refund. */
 export interface TopUpOffset {
@@ -67,196 +71,177 @@ export function topUpOffsets(db: Store, address: string, at: number, windowDays:
   return out;
 }
 
-export interface LiquidationEpisode {
-  hash: string;
-  /** Time of the first fill. */
-  ts: number;
-  levType: 'cross' | 'isolated';
-  fills: HlFill[];
-  /** Coin with the largest loss, for display. */
-  coin: string;
-  lossByCoin: Map<string, number>;
-  lossUsd: number;
+/** What a liquidation cost, as far as the keeper can price it. */
+export interface PricedLiquidation {
+  /** The size the loss is counted on: never more than the keeper saw the wallet hold. */
+  qty: number;
+  entryPx: number;
+  /** The loss on that size from the average entry price to the mark price it was taken at, USD. */
+  moveUsd: number;
+  /** The venue's liquidation fee on that size, USD. */
+  feeUsd: number;
 }
 
 /**
- * True for a fill that liquidated `address` itself. The counterparty's
- * fills carry the same `liquidation` object naming the liquidated user, so
- * both the name and the direction are checked.
+ * The loss on `qty` of a position taken away at `markPx`: the move against it
+ * from the average entry price, never less than nothing, plus the liquidation
+ * fee, which is a share of the notional taken. A market that names no fee
+ * counts none.
  */
-export function isOwnLiquidationFill(fill: HlFill, address: string): boolean {
-  if (!fill.liquidation || typeof fill.dir !== 'string') return false;
-  if (!fill.dir.startsWith('Liquidated ')) return false;
-  return norm(String(fill.liquidation.liquidatedUser ?? '')) === norm(address);
+export function liquidationLoss(side: 'long' | 'short', qty: number, entryPx: number, markPx: number, feeRate: number | undefined): PricedLiquidation {
+  const adverse = side === 'long' ? entryPx - markPx : markPx - entryPx;
+  return { qty, entryPx, moveUsd: qty * Math.max(0, adverse), feeUsd: qty * markPx * (feeRate ?? 0) };
 }
 
 /**
- * What one liquidation fill cost the holder.
+ * Finds liquidations of our wallets and puts the eligible ones in the refund
+ * queue. Eligibility is judged as of the liquidation's own time.
  *
- * Backstop: the realised loss. Market: the realised loss, but never more
- * than it would have been at the mark price, so slippage on a thin book
- * (which a counterparty could be on the other side of) is not refunded.
- */
-export function fillLossUsd(fill: HlFill): number {
-  const realised = -num(fill.closedPnl);
-  if (fill.liquidation?.method !== 'market') return Math.max(0, realised);
-  const px = num(fill.px);
-  const mark = num(fill.liquidation.markPx);
-  const sz = Math.abs(num(fill.sz));
-  // Side "A" sells out a long, side "B" buys back a short.
-  const atMark = fill.side === 'A' ? realised + (px - mark) * sz : realised + (mark - px) * sz;
-  return Math.max(0, Math.min(realised, atMark));
-}
-
-/** Groups a wallet's own liquidation fills into one episode per transaction hash. */
-export function liquidationEpisodes(fills: HlFill[], address: string): LiquidationEpisode[] {
-  const byHash = new Map<string, HlFill[]>();
-  const seen = new Set<string>();
-  for (const f of fills) {
-    if (!isOwnLiquidationFill(f, address)) continue;
-    const id = f.tid !== undefined ? `tid:${f.tid}` : `${f.hash}|${f.coin}|${f.time}|${f.px}|${f.sz}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    // The zero hash is not a transaction, so such fills are grouped by time instead.
-    const key = f.hash === ZERO_HASH ? `${f.hash}:${f.time}` : f.hash;
-    const list = byHash.get(key);
-    if (list) list.push(f);
-    else byHash.set(key, [f]);
-  }
-  const episodes: LiquidationEpisode[] = [];
-  for (const [hash, group] of byHash) {
-    const lossByCoin = new Map<string, number>();
-    let ts = Number.POSITIVE_INFINITY;
-    let isolated = 0;
-    for (const f of group) {
-      lossByCoin.set(f.coin, (lossByCoin.get(f.coin) ?? 0) + fillLossUsd(f));
-      if (f.time < ts) ts = f.time;
-      if (f.dir.includes('Isolated')) isolated++;
-    }
-    let coin = group[0]?.coin ?? '';
-    let top = -1;
-    let lossUsd = 0;
-    for (const [c, loss] of lossByCoin) {
-      lossUsd += loss;
-      if (loss > top) {
-        top = loss;
-        coin = c;
-      }
-    }
-    episodes.push({
-      hash,
-      ts,
-      levType: isolated === group.length ? 'isolated' : 'cross',
-      fills: group,
-      coin,
-      lossByCoin,
-      lossUsd,
-    });
-  }
-  return episodes.sort((a, b) => a.ts - b.ts);
-}
-
-/**
- * Finds liquidations of watched wallets and puts the eligible ones in the
- * refund queue. Eligibility is judged as of the liquidation's own time.
- *
- * A liquidation is located through the wallet's non-funding ledger, which
- * carries one `liquidation` entry per episode with the same hash and time as
- * its fills. Only then are fills read, for that instant alone. An active
- * trader can have thousands of fills a day and the fills endpoint is charged
- * by the item, so reading a week of them for every wallet on every sweep
- * would exhaust the rate limit; the ledger costs a flat 20.
+ * The venue lists the liquidations of one market in one call. It says who was
+ * liquidated, on which side, how much was taken and at what mark price; it
+ * gives no loss. The loss is worked out here, from the average entry price in
+ * the keeper's own last look at that position before the liquidation. A
+ * liquidation is usually partial (enough is taken to restore the margin the
+ * rest requires), and each one is a row of its own, counted on the size taken.
  */
 export class LiquidationDetector {
   private readonly lastCheck = new Map<string, number>();
   private readonly inFlight = new Set<string>();
+  /** Markets the scan asked to have read as soon as possible. */
+  private readonly prompted = new Set<string>();
+  private readonly handled = new Set<string>();
+  private running = false;
   private readonly ctx: Ctx;
 
   constructor(ctx: Ctx) {
     this.ctx = ctx;
   }
 
-  private async readLedger(address: string, from: number, to: number, lane: Lane): Promise<HlLedgerUpdate[]> {
-    const out: HlLedgerUpdate[] = [];
-    let start = from;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const batch = await this.ctx.exchange.ledgerUpdates(address, start, to, { lane });
-      out.push(...batch);
-      if (batch.length < LEDGER_PAGE) break;
-      const last = batch.reduce((m, u) => Math.max(m, u.time), start);
-      if (last <= start) break;
-      start = last;
-    }
-    return out;
+  /** The markets whose liquidations are read: those of the covered coins. */
+  coveredSymbols(): string[] {
+    const { markets, rules } = this.ctx;
+    return markets
+      .all()
+      .map((m) => m.symbol)
+      .filter((symbol) => isCoveredSymbol(rules, symbol));
   }
 
-  private async modeOf(address: string, wallet: WalletRow | undefined): Promise<AccountMode | null> {
-    const known = storedMode(wallet?.account_mode);
-    if (known) return known;
-    try {
-      const mode = parseMode(await this.ctx.exchange.userAbstraction(address, { lane: 'misc' }));
-      this.ctx.db.run('UPDATE wallets SET account_mode = ?, mode_checked_at = ? WHERE address = ?', mode, this.ctx.clock.now(), address);
-      return mode;
-    } catch (e) {
-      this.ctx.log.warn('could not read account mode', { address, error: errMsg(e) });
-      return null;
-    }
+  private remember(key: string): void {
+    if (this.handled.size >= HANDLED_MAX) this.handled.clear();
+    this.handled.add(key);
   }
 
-  /** Writes one episode. Returns true if it was new. */
-  private record(address: string, ep: LiquidationEpisode, mode: AccountMode, wallet: WalletRow | undefined): boolean {
-    const { db, cfg, rules, log } = this.ctx;
-    return db.tx(() => {
-      // The exchange hash identifies the liquidation. Guard against the same
-      // hash turning up for a second wallet rather than dropping its refund.
-      let key = ep.hash;
-      const clash = db.get<{ address: string }>('SELECT address FROM liquidations WHERE hl_hash = ?', key);
-      if (clash) {
-        if (clash.address === address) return false;
-        key = `${ep.hash}:${address}`;
-        if (db.get<{ x: number }>('SELECT 1 AS x FROM liquidations WHERE hl_hash = ?', key)) return false;
+  /**
+   * The keeper's look at a position that a liquidation at `at` is priced
+   * from: the last one clearly before it. If there is none, or the position
+   * was gone then, the first look at it open within a moment either side of
+   * the liquidation is taken: a position seen just as it was liquidated. Such
+   * a look may already show what was left afterwards, which can only make the
+   * loss counted smaller, never larger.
+   */
+  private lookBefore(address: string, symbol: string, at: number): PositionLookRow | null {
+    const { db } = this.ctx;
+    const before = db.get<PositionLookRow>(
+      'SELECT * FROM position_looks WHERE address = ? AND symbol = ? AND ts <= ? ORDER BY ts DESC, id DESC LIMIT 1',
+      address,
+      symbol,
+      at - LOOK_MARGIN_MS,
+    );
+    if (before && before.qty !== 0) return before;
+    return (
+      db.get<PositionLookRow>(
+        'SELECT * FROM position_looks WHERE address = ? AND symbol = ? AND ts > ? AND ts <= ? AND qty != 0 ORDER BY ts, id LIMIT 1',
+        address,
+        symbol,
+        at - LOOK_MARGIN_MS,
+        at + LOOK_MARGIN_MS,
+      ) ?? null
+    );
+  }
+
+  /** Writes one liquidation. Returns true if it was new and one of ours. */
+  private record(l: VenueLiquidation): boolean {
+    const { db, cfg, rules, markets, log } = this.ctx;
+    if (this.handled.has(l.key)) return false;
+    const address = l.owner;
+    const fresh = db.tx(() => {
+      // The venue's own key identifies the liquidation, for all time.
+      if (db.get<{ x: number }>('SELECT 1 AS x FROM liquidations WHERE venue_key = ?', l.key)) return false;
+
+      const wallet = db.get<WalletRow>('SELECT * FROM wallets WHERE address = ?', address);
+      const cov = walletCoverage({ db, cfg }, address, l.time);
+      // Ours: a wallet that held a tier's worth at that moment, or one cover applies to now. Anyone else's is not recorded.
+      if (!cov.coverage.balanceTier && wallet?.watched !== 1) return false;
+
+      const coin = coinOf(l.symbol);
+      const look = this.lookBefore(address, l.symbol, l.time);
+      // The keeper refunds no more size than it saw the wallet hold. What liquidations clearly
+      // after that look already took is taken off first, so the same size is never counted twice.
+      let priced: PricedLiquidation | null = null;
+      let unpriced: string | null = null;
+      if (!look) unpriced = 'the keeper never saw this position';
+      else if (look.entry_px === null || !(look.entry_px > 0)) unpriced = 'no entry price on record for this position';
+      else if ((look.qty > 0 ? 'long' : 'short') !== l.side) {
+        unpriced = `the venue says a ${l.side} was liquidated and the keeper last saw a ${look.qty > 0 ? 'long' : 'short'}`;
+      } else {
+        const taken =
+          db.get<{ s: number }>(
+            'SELECT COALESCE(SUM(qty), 0) AS s FROM liquidations WHERE address = ? AND symbol = ? AND ts > ? AND ts <= ?',
+            address,
+            l.symbol,
+            look.ts + LOOK_MARGIN_MS,
+            l.time,
+          )?.s ?? 0;
+        const qty = Math.min(l.qty, Math.max(0, Math.abs(look.qty) - taken));
+        if (qty > 0) priced = liquidationLoss(l.side, qty, look.entry_px, l.markPx, markets.specOf(l.symbol)?.liquidationFee);
+        else unpriced = 'earlier liquidations already account for all the size the keeper saw';
       }
+      const lossUsd = priced ? priced.moveUsd + priced.feeUsd : 0;
+      const lossMicro = toMicro(lossUsd);
 
-      const cov = walletCoverage({ db, cfg }, address, ep.ts);
-      let coveredLoss = 0;
-      for (const [coin, loss] of ep.lossByCoin) if (isCoveredCoin(rules, coin)) coveredLoss += loss;
-      const coin = isCoveredCoin(rules, ep.coin) ? ep.coin : ([...ep.lossByCoin.keys()].find((c) => isCoveredCoin(rules, c)) ?? ep.coin);
+      // Suspended at that moment: the liquidation falls inside a suspension, which runs for a fixed time up to its end.
+      const until = wallet?.suspended_until ?? null;
+      const suspendedThen = until !== null && l.time < until && l.time >= until - rules.suspensionDays * DAY;
 
       let eligible = false;
       let reason: ReasonCode = 'OK';
       let owedUsd = 0;
       let offsets: TopUpOffset[] = [];
       let offsetMicro = 0;
-      if (!modeSupported(mode, cfg.unifiedAccounts)) reason = 'UNSUPPORTED_ACCOUNT_MODE';
-      else if (!cov.coverage.tier) reason = cov.coverage.reason === 'OK' ? 'NOT_HOLDER' : cov.coverage.reason;
-      else if (wallet?.suspended_until && wallet.suspended_until > ep.ts) reason = 'SUSPENDED';
-      else if (ep.levType === 'isolated' && !rules.refundIsolated) reason = 'ISOLATED_ONLY';
-      else if (coveredLoss <= 0 && ep.lossUsd > 0) reason = 'UNCOVERED_MARKETS';
+      if (!cov.coverage.tier) reason = cov.coverage.reason === 'OK' ? 'NOT_HOLDER' : cov.coverage.reason;
+      else if (suspendedThen) reason = 'SUSPENDED';
+      else if (!isCoveredCoin(rules, coin)) reason = 'UNCOVERED_MARKETS';
+      // A loss the keeper cannot price is not guessed at.
+      else if (!priced || !look) reason = 'STALE_DATA';
+      else if (look.margin_mode === 'isolated' && !rules.refundIsolated) reason = 'ISOLATED_ONLY';
       else {
         eligible = true;
         // What the pool already put into this account is not refunded as if it were the holder's own money.
-        const lossMicro = toMicro(coveredLoss);
         // A top-up lands in the cross account and cannot reach isolated margin, so only
         // what was lost on cross margin can have been the pool's money.
-        let crossLoss = 0;
-        for (const f of ep.fills) if (!f.dir.includes('Isolated') && isCoveredCoin(rules, f.coin)) crossLoss += fillLossUsd(f);
-        offsets = topUpOffsets(db, address, ep.ts, rules.budgetWindowDays, Math.min(lossMicro, toMicro(crossLoss)));
+        offsets = look.margin_mode === 'cross' ? topUpOffsets(db, address, l.time, rules.budgetWindowDays, lossMicro) : [];
         offsetMicro = offsets.reduce((s, o) => s + o.micro, 0);
         const ownLossMicro = lossMicro - offsetMicro;
         owedUsd = refundOwedUsd(fromMicro(ownLossMicro), cov.remainingUsd);
-        if (owedUsd <= 0) reason = coveredLoss <= 0 ? 'TOO_SMALL' : ownLossMicro <= 0 ? 'ALREADY_TOPPED_UP' : 'NO_BUDGET';
+        if (owedUsd <= 0) reason = lossMicro <= 0 ? 'TOO_SMALL' : ownLossMicro <= 0 ? 'ALREADY_TOPPED_UP' : 'NO_BUDGET';
       }
 
       const tier = cov.coverage.tier?.id ?? null;
       const liqId = db.run(
-        `INSERT INTO liquidations (address, hl_hash, ts, lev_type, coin, loss, tier_at_event, eligible, reason_code)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO liquidations (address, venue_key, ts, symbol, coin, margin_mode, qty, mark_px, entry_px, fee, loss,
+                                   tier_at_event, eligible, reason_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         address,
-        key,
-        ep.ts,
-        ep.levType,
+        l.key,
+        l.time,
+        l.symbol,
         coin,
-        toMicro(ep.lossUsd),
+        look?.margin_mode ?? null,
+        l.qty,
+        l.markPx,
+        priced?.entryPx ?? null,
+        toMicro(priced?.feeUsd ?? 0),
+        lossMicro,
         tier,
         eligible,
         reason,
@@ -269,13 +254,13 @@ export class LiquidationDetector {
           liqId,
           address,
           o.micro,
-          ep.ts,
+          l.time,
         );
       }
 
       let note: string = reason;
       if (eligible && owedUsd > 0) {
-        const seq = (db.get<{ s: number }>('SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM refund_queue')?.s ?? 1);
+        const seq = db.get<{ s: number }>('SELECT COALESCE(MAX(seq), 0) + 1 AS s FROM refund_queue')?.s ?? 1;
         const queueId = db.run(
           `INSERT INTO refund_queue (seq, address, tier, coin, loss, owed, paid, status, ts)
            VALUES (?, ?, ?, ?, ?, ?, 0, 'open', ?)`,
@@ -283,18 +268,40 @@ export class LiquidationDetector {
           address,
           tier,
           coin,
-          toMicro(coveredLoss),
+          lossMicro,
           toMicro(owedUsd),
-          ep.ts,
+          l.time,
         ).lastId;
         db.run('UPDATE liquidations SET queue_id = ? WHERE id = ?', queueId, liqId);
         note = `queued #${seq}`;
       }
-      emitEvent(db, { ts: ep.ts, type: 'liquidation', address, amount: toMicro(ep.lossUsd), coin, note });
+      emitEvent(db, { ts: l.time, type: 'liquidation', address, amount: lossMicro, coin, note });
+
+      if (unpriced !== null) {
+        // Said loudly: this is a liquidation of one of our wallets that the pool could not work out a refund for.
+        log.error('a liquidation could not be priced, so no refund was worked out for it', {
+          address,
+          key: l.key,
+          symbol: l.symbol,
+          side: l.side,
+          qty: l.qty,
+          markPx: l.markPx,
+          why: unpriced,
+        });
+      } else if (priced && priced.qty < l.qty) {
+        log.warn('a liquidation took more size than the keeper had seen: the loss is counted on what it saw', {
+          address,
+          key: l.key,
+          symbol: l.symbol,
+          taken: l.qty,
+          counted: priced.qty,
+        });
+      }
       log.info('liquidation recorded', {
         address,
-        hash: ep.hash,
-        lossUsd: Number(ep.lossUsd.toFixed(2)),
+        key: l.key,
+        symbol: l.symbol,
+        lossUsd: Number(lossUsd.toFixed(2)),
         toppedUpUsd: fromMicro(offsetMicro),
         eligible,
         reason,
@@ -302,81 +309,98 @@ export class LiquidationDetector {
       });
       return true;
     });
+    this.remember(l.key);
+    return fresh;
   }
 
   /**
-   * Looks for liquidations of a wallet since its cursor and records them.
-   * Idempotent: an episode is keyed by its hash.
+   * Reads one market's liquidations since its cursor and records those of our
+   * wallets. Idempotent: a liquidation is keyed by the venue's own id for it.
    *
-   * `minIntervalMs` is how long ago the wallet must last have been checked
-   * for this call to do anything; `force` ignores it.
+   * The cursor is the time of the last read that worked, by our clock, and
+   * each read starts a little before it. On the very first read there is no
+   * cursor and nothing older than the overlap is asked for: the keeper has no
+   * looks from before it started, so it could not price anything older.
    */
-  async check(address: string, opts: { lane?: Lane; force?: boolean; minIntervalMs?: number } = {}): Promise<number> {
-    const { db, clock, exchange, log } = this.ctx;
-    const now = clock.now();
-    if (this.inFlight.has(address)) return 0;
-    const last = this.lastCheck.get(address) ?? Number.NEGATIVE_INFINITY;
-    if (!opts.force && now - last < (opts.minIntervalMs ?? CHECK_DEBOUNCE_MS)) return 0;
-    this.lastCheck.set(address, now);
-    this.inFlight.add(address);
-    const lane = opts.lane ?? 'ledger';
+  async check(symbol: string, opts: { sinceMs?: number } = {}): Promise<number> {
+    const { db, clock, venue, log } = this.ctx;
+    if (this.inFlight.has(symbol)) return 0;
+    this.inFlight.add(symbol);
+    this.prompted.delete(symbol);
+    const startedAt = clock.now();
+    this.lastCheck.set(symbol, startedAt);
+    const cursorKey = `liq_cursor:${symbol}`;
     try {
-      db.run("INSERT OR IGNORE INTO wallets (address, class, next_poll_at) VALUES (?, 'C0', 0)", address);
-      const wallet = db.get<WalletRow>('SELECT * FROM wallets WHERE address = ?', address);
-      const cursor = wallet?.ledger_cursor_ms ?? now - INITIAL_LOOKBACK_MS;
-      const updates = await this.readLedger(address, Math.max(0, cursor - CURSOR_OVERLAP_MS), now, lane);
-
-      // One ledger entry per liquidation, at the time of its fills.
-      const times = new Set<number>();
-      for (const u of updates) {
-        if (u.delta.type !== 'liquidation') continue;
-        const known = db.get<{ x: number }>('SELECT 1 AS x FROM liquidations WHERE address = ? AND ts = ? LIMIT 1', address, u.time);
-        if (!known) times.add(u.time);
-      }
-      const fills: HlFill[] = [];
-      for (const t of times) fills.push(...(await exchange.fills(address, t - FILL_WINDOW_MS, t + FILL_WINDOW_MS, { lane })));
-
-      const episodes = liquidationEpisodes(fills, address);
+      const cursor = db.kvNum(cursorKey);
+      const since = opts.sinceMs ?? Math.max(0, (cursor ?? startedAt) - CURSOR_OVERLAP_MS);
+      const list = await venue.liquidations(symbol, since, { lane: 'ledger' });
+      // Oldest first: what an earlier liquidation took is counted before a later one is priced.
+      list.sort((a, b) => a.time - b.time || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       let fresh = 0;
-      if (episodes.length > 0) {
-        const mode = await this.modeOf(address, wallet);
-        // Without the account mode eligibility cannot be judged; leave the cursor and try again later.
-        if (mode === null) return 0;
-        for (const ep of episodes) if (this.record(address, ep, mode, wallet)) fresh++;
-      }
-      if (times.size > 0 && episodes.length === 0) {
-        log.warn('liquidation in the ledger without matching fills', { address, times: [...times] });
-        // Fills can trail the ledger by a moment: leave the cursor so the next check looks again.
-        // After an hour they are not coming, and the cursor moves on.
-        if ([...times].some((t) => now - t < HOUR)) return 0;
-      }
-      const hlExists = updates.length > 0 ? 1 : (wallet?.hl_exists ?? null);
-      db.run('UPDATE wallets SET ledger_cursor_ms = ?, hl_exists = COALESCE(?, hl_exists) WHERE address = ?', Math.max(cursor, now), hlExists, address);
+      for (const l of list) if (l.symbol === symbol && this.record(l)) fresh++;
+      if (cursor === null || startedAt > cursor) db.kvSet(cursorKey, startedAt);
       return fresh;
     } catch (e) {
-      log.warn('liquidation check failed', { address, error: errMsg(e) });
+      log.warn('could not read liquidations', { symbol, error: errMsg(e) });
       return 0;
     } finally {
-      this.inFlight.delete(address);
+      this.inFlight.delete(symbol);
     }
   }
 
-  /** The slow pass over every wallet that could be owed a refund, in case a poll missed one. */
+  /**
+   * Called by the scan when a covered holder's position got smaller or was
+   * gone: that market's liquidations are read at once instead of at the next
+   * turn of the timer.
+   */
+  prompt(symbol: string): void {
+    const { clock, venue, rules } = this.ctx;
+    if (!isCoveredSymbol(rules, symbol)) return;
+    this.prompted.add(symbol);
+    const last = this.lastCheck.get(symbol) ?? Number.NEGATIVE_INFINITY;
+    if (clock.now() - last >= PROMPT_GAP_MS && venue.hasBudget('ledger', VENUE_WEIGHT.liquidations)) void this.check(symbol);
+  }
+
+  /**
+   * One turn of the timer: reads every covered market that is due, the ones
+   * the scan asked for first, for as long as the venue's budget for history
+   * has room. Returns how many new liquidations it recorded.
+   */
+  async run(): Promise<number> {
+    if (this.running) return 0;
+    this.running = true;
+    try {
+      const { clock, venue } = this.ctx;
+      const now = clock.now();
+      const lastOf = (s: string): number => this.lastCheck.get(s) ?? Number.NEGATIVE_INFINITY;
+      const due = this.coveredSymbols().filter((s) => now - lastOf(s) >= (this.prompted.has(s) ? PROMPT_GAP_MS : LIQUIDATIONS_EVERY_MS));
+      due.sort((a, b) => Number(this.prompted.has(b)) - Number(this.prompted.has(a)) || lastOf(a) - lastOf(b));
+      let fresh = 0;
+      for (const symbol of due) {
+        if (!venue.hasBudget('ledger', VENUE_WEIGHT.liquidations)) break;
+        fresh += await this.check(symbol);
+      }
+      return fresh;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /**
+   * The slow pass: every covered market again, from well before its cursor.
+   * It finds what the venue listed late, and what happened while the keeper
+   * was not running (the looks it took before it stopped are still on file).
+   * A market that has never been read has nothing before it to catch up on,
+   * and gets an ordinary first read.
+   */
   async sweep(): Promise<number> {
-    const { db, cfg, clock } = this.ctx;
-    const now = clock.now();
-    const rows = db.all<{ address: string; ledger_cursor_ms: number | null }>(
-      'SELECT address, ledger_cursor_ms FROM wallets WHERE hl_exists IS NULL OR hl_exists != 0',
-    );
+    const { db, clock, venue } = this.ctx;
     let fresh = 0;
-    for (const r of rows) {
-      // Looked at recently enough (a poll saw a position shrink, or the last sweep): nothing new to find.
-      if (r.ledger_cursor_ms !== null && now - r.ledger_cursor_ms < SWEEP_SKIP_FRESH_MS) continue;
-      const cov = walletCoverage({ db, cfg }, r.address, now);
-      if (!cov.coverage.balanceTier) continue;
+    for (const symbol of this.coveredSymbols()) {
       // The sweep is the least urgent thing the keeper does: it takes budget only when there is some.
-      for (let waited = 0; waited < SWEEP_MAX_WAIT_MS && !this.ctx.exchange.hasBudget('ledger', 25); waited += 1_000) await sleep(1_000);
-      fresh += await this.check(r.address, { lane: 'ledger', force: true });
+      for (let waited = 0; waited < SWEEP_MAX_WAIT_MS && !venue.hasBudget('ledger', VENUE_WEIGHT.liquidations); waited += 1_000) await sleep(1_000);
+      const everRead = db.kvNum(`liq_cursor:${symbol}`) !== null;
+      fresh += await this.check(symbol, everRead ? { sinceMs: Math.max(0, clock.now() - SWEEP_LOOKBACK_MS) } : {});
     }
     return fresh;
   }

@@ -1,59 +1,96 @@
 'use client';
 
 import Link from 'next/link';
-import { HL_APP_URL } from '@/lib/env';
+import { BRAND } from '@app/shared';
+import { coverStartText, rescuesText } from '@/lib/cover';
 import { fmtCompact, fmtUsdCompact } from '@/lib/format';
-import { coverStartText, rescuesText } from '@/lib/shield';
+import { coveredWords, fracPct, useDocMarket } from '../market';
 import { B, Callout, DocSection, Ext, Facts, H3, Jump, P, Steps, docLinkClass } from '../parts';
-import { coversEveryMarket, noDollarCap, pct, share, trim, type Rules } from '../rules';
-
-const PILLARS: { title: string; body: string }[] = [
-  {
-    title: 'A terminal',
-    body: 'Long or short on Hyperliquid’s order book. Your margin stays in your own Hyperliquid account; Parry never holds it.',
-  },
-  {
-    title: 'The Shield',
-    body: 'When a holder’s cross-margin position is about to be liquidated, the pool sends USDC to their account to give it room. That is a rescue.',
-  },
-  {
-    title: 'The refund queue',
-    body: 'If a holder is liquidated anyway, the loss is queued and paid back first in, first out as fees arrive.',
-  },
-];
+import { noDollarCap, pct, share, trim, type Rules } from '../rules';
 
 export function Overview({ r }: { r: Rules }) {
   const { cfg } = r;
-  const coins = cfg.coveredCoins;
-  const everyMarket = coversEveryMarket(r);
+  const m = useDocMarket(r);
   const uncapped = noDollarCap(r);
+  const markets = coveredWords(m);
+
+  const pillars: { title: string; body: string }[] = [
+    {
+      title: 'A terminal',
+      body: `Long or short USDC perpetuals on Orderly’s order book, at up to ${m.maxLeverage}× on ${m.ratesFor}. Your collateral sits in your own Orderly account, opened by your Solana wallet.`,
+    },
+    {
+      title: 'A rescue',
+      body: `When a holder’s cross-margin account is ${pct(cfg.triggerBufferPct)} from liquidation, the pool deposits USDC into it. The money takes about half a minute to count, and it is only sent where the leverage setting leaves room for it${
+        m.hasRefundOnly ? `: up to ${m.rescueCap}× on ${m.ratesFor}` : ''
+      }.`,
+    },
+    {
+      title: 'A refund',
+      body: 'If a holder is liquidated anyway, the loss joins a queue. It is paid in USDC to the holder’s Solana wallet, first in, first out, as fees arrive.',
+    },
+  ];
 
   return (
     <DocSection
       id="overview"
       kicker="Start here"
-      title="What Parry is"
-      lead="Parry is a trading terminal for Hyperliquid perps with a protection pool behind it. Hold $PARRY in the wallet you trade with, and the pool works to keep your positions from being liquidated."
+      title={`What ${BRAND.name} is`}
+      lead={`${BRAND.name} is a trading terminal for perpetuals on Orderly, used with a Solana wallet, with a pool behind it that is paid for by fees. Hold ${BRAND.cashtag} in the wallet you trade with: the pool tries to add margin when a position runs close to liquidation, and queues a refund if it is liquidated anyway.`}
     >
-      <ul className="grid gap-px overflow-hidden rounded-lg border border-ink-700 bg-ink-700 md:grid-cols-3">
-        {PILLARS.map((p, i) => (
-          <li key={p.title} className="bg-ink-850 p-5">
-            <div className="num text-xs text-lime">0{i + 1}</div>
-            <h3 className="mt-4 text-base font-semibold text-fog-100">{p.title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-fog-400">{p.body}</p>
+      <ul className="grid gap-px overflow-hidden rounded-lg border border-deep-700 bg-deep-700 md:grid-cols-3">
+        {pillars.map((p, i) => (
+          <li key={p.title} className="bg-deep-850 p-5">
+            <div className="num text-xs text-signal">0{i + 1}</div>
+            <h3 className="mt-4 text-base font-semibold text-chalk-100">{p.title}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-chalk-400">{p.body}</p>
           </li>
         ))}
       </ul>
 
+      <Callout tone="warn" title="Three limits to know first">
+        <ol className="space-y-2.5">
+          <li>
+            {m.hasRefundOnly ? (
+              <>
+                <B>
+                  At {m.maxLeverage}× the pool refunds. It does not rescue.
+                </B>{' '}
+                A rescue needs room and about half a minute. Both exist up to {m.rescueCap}× on {m.ratesFor}, and
+                lower on large positions. Above that leverage setting a position is refund only from the moment it
+                opens. <Jump to="leverage">Leverage and cover</Jump> has the table.
+              </>
+            ) : (
+              <>
+                <B>At high leverage a rescue restores very little.</B> At {m.maxLeverage}× on {m.ratesFor} a top-up
+                can put back at most {fracPct(m.imr - m.mmr)} of room, and it needs about half a minute to count.{' '}
+                <Jump to="leverage">Leverage and cover</Jump> has the table.
+              </>
+            )}
+          </li>
+          <li>
+            <B>Rescues are best-effort. Refunds are paid as fees arrive.</B> Neither is guaranteed. This is not
+            insurance.
+          </li>
+          <li>
+            <B>Refunds depend on fee income.</B> A quiet market pays slowly.
+          </li>
+        </ol>
+        <p className="mt-3">
+          The rest are in <Jump to="risks">Risks and limits</Jump>.
+        </p>
+      </Callout>
+
       <P>
-        The pool is paid for by trading in $PARRY itself. The token’s pool on Montra charges a {pct(r.feePct)} fee on
-        every buy and sell, and the creator share of that fee is what funds rescues and refunds. Nothing is minted
-        and nothing is borrowed.
+        The pool is paid for by fees. {BRAND.cashtag} trades in one Meteora pool that charges {pct(r.feePct)} on every
+        buy and sell, taken in SOL, and {BRAND.name} adds a small fee to trades on this terminal. Both end up as USDC
+        in a public Solana wallet. Nothing is minted and nothing is borrowed: the pool only spends what it has
+        received. More in <Jump to="pool">Where the money comes from</Jump>.
       </P>
       <P>
-        <B>You do not have to trade on this site.</B> Hyperliquid accounts are public, so the Shield sees your
-        position whether you opened it here, in Hyperliquid’s own app, or through a bot. Cover follows the wallet,
-        not the website.
+        <B>Cover applies to the account you open here.</B> An Orderly account belongs to one front end. The pool
+        watches the trading account your wallet opens through {BRAND.name}. The same wallet’s account on another
+        Orderly front end is a different account, and it is not covered.
       </P>
 
       <H3>At a glance</H3>
@@ -61,9 +98,28 @@ export function Overview({ r }: { r: Rules }) {
         items={[
           {
             label: 'A rescue fires at',
-            value: `${pct(cfg.triggerBufferPct)} buffer`,
-            note: `That is the distance left to liquidation. Or sooner, when maintenance margin reaches ${share(cfg.triggerRatio)} of account value.`,
+            value: `${pct(cfg.triggerBufferPct)} from liquidation`,
+            note: `Room left in the cross account, as a share of position size. This point is the ${BRAND.name} line.`,
             accent: true,
+          },
+          {
+            label: 'A rescue restores',
+            value: `Up to ${pct(cfg.targetBufferPct)}`,
+            note: 'Of room before liquidation, and never more than the margin your own positions require.',
+          },
+          {
+            label: 'Rescued up to',
+            value: m.hasRefundOnly ? `${m.rescueCap}×` : 'Any leverage',
+            note: m.hasRefundOnly
+              ? `The leverage setting, on ${m.ratesFor}, and lower on large positions. Above it a position is refund only.`
+              : m.roomRule
+                ? `A top-up has room at every leverage setting on ${m.ratesFor}.`
+                : 'The room check is switched off in the rule set.',
+          },
+          {
+            label: 'A top-up takes',
+            value: 'About 26 seconds',
+            note: 'Typical, measured on real deposits from Solana to Orderly. Never under 19 seconds, 99% under a minute.',
           },
           {
             label: 'Rescues per position',
@@ -71,44 +127,40 @@ export function Overview({ r }: { r: Rules }) {
             note: r.tiers.map((t) => t.name).join(' · '),
           },
           {
+            label: 'Covered markets',
+            value: m.everyMarket ? 'All' : m.coins.length <= 4 ? m.coins.join(' · ') : String(m.coins.length),
+            note: m.everyMarket
+              ? 'Every market on the terminal, on cross margin.'
+              : `On cross margin, with at least ${share(cfg.minCoveredNotionalShare)} of the account’s cross exposure in ${m.coins.length <= 4 ? 'them' : markets}.`,
+          },
+          {
             label: 'Cover starts',
             value: coverStartText(cfg.minHoldHours, cfg.rampDays),
             note: 'No staking, no lock-up, nothing to claim.',
           },
           {
-            label: 'Dollar limit per wallet',
-            value: uncapped ? 'None' : 'Set per tier',
-            note: uncapped ? 'No weekly or monthly limit. The pool is the only budget.' : 'See Tiers for each tier’s limit.',
-          },
-          {
             label: 'Fee split',
             value: `${trim(cfg.protectionShare * 100)} / ${trim((1 - cfg.protectionShare) * 100)}`,
-            note: 'Live protection / refund queue.',
+            note: 'Rescues / refunds, on every arrival in the pool’s wallet.',
           },
           {
-            label: 'Covered markets',
-            value: everyMarket ? 'All' : String(coins.length),
-            note: everyMarket
-              ? 'Every Hyperliquid perp market.'
-              : `${coins.slice(0, 4).join(', ')}${coins.length > 4 ? ` and ${coins.length - 4} more` : ''}.`,
+            label: 'Limit per wallet',
+            value: uncapped ? 'None' : 'Set per tier',
+            note: uncapped ? 'No dollar limit today. The rules can add one.' : 'See Tiers for each tier’s limit.',
           },
         ]}
       />
-
-      <Callout tone="warn" title="Not a guarantee">
-        Rescues are best-effort and refunds are paid only as fees arrive. Read{' '}
-        <Jump to="risks">Risks and limits</Jump> before you size a trade around either.
-      </Callout>
     </DocSection>
   );
 }
 
 export function QuickStart({ r }: { r: Rules }) {
+  const m = useDocMarket(r);
   const bronze = r.tiers[0];
   const bronzeAmount = bronze
     ? `${trim(bronze.minSupplyPct, 4)}% of supply${
         bronze.minTokens != null
-          ? `, which is ${fmtCompact(bronze.minTokens)} PARRY${bronze.minUsd != null ? ` (about ${fmtUsdCompact(bronze.minUsd)})` : ''} right now`
+          ? `, which is ${fmtCompact(bronze.minTokens)} ${BRAND.ticker}${bronze.minUsd != null ? ` (about ${fmtUsdCompact(bronze.minUsd)})` : ''} right now`
           : ''
       }`
     : null;
@@ -118,20 +170,67 @@ export function QuickStart({ r }: { r: Rules }) {
       id="quick-start"
       kicker="Start here"
       title="Quick start"
-      lead="Two short paths: getting covered, and trading here. You can do the first without ever doing the second."
+      lead="Two short lists: start trading, then get covered. Cover needs both halves: the tokens in your wallet, and a trading account opened here with that same wallet."
     >
+      <H3>Start trading</H3>
+      <Steps
+        items={[
+          {
+            title: 'Connect a Solana wallet',
+            body: (
+              <>
+                Phantom, Solflare, Backpack or any other Solana wallet your browser has. Pick the one that holds, or
+                will hold, your {BRAND.cashtag}. On a phone, open this site inside the wallet app’s own browser.
+              </>
+            ),
+          },
+          {
+            title: 'Press Enable trading',
+            body: (
+              <>
+                Your wallet asks for two signatures: one opens your Orderly account, one creates a trading key that
+                is kept in this browser. No transaction and no fee. More in{' '}
+                <Jump to="account">Your trading account</Jump>.
+              </>
+            ),
+          },
+          {
+            title: 'Deposit USDC',
+            body: (
+              <>
+                Press Deposit in the terminal to move USDC from your wallet into the trading account. It costs a small
+                fee in SOL and usually shows within a minute. More in{' '}
+                <Jump to="funds">Deposits and withdrawals</Jump>.
+              </>
+            ),
+          },
+          {
+            title: 'Place an order',
+            body: (
+              <>
+                Market or limit, at the leverage you set, in the{' '}
+                <Link href="/trade" className={docLinkClass}>
+                  terminal
+                </Link>
+                . The order form says what the pool would do for that position before you send it.
+              </>
+            ),
+          },
+        ]}
+      />
+
       <H3>Get covered</H3>
       <Steps
         items={[
           {
-            title: 'Buy $PARRY on Montra',
+            title: `Buy ${BRAND.cashtag} with the same wallet`,
             body: (
               <>
-                Use the wallet you trade with. The token lives on Elysium and is paired with HYPE.{' '}
+                It trades against SOL in one Meteora pool.{' '}
                 {r.buyUrl ? (
-                  <Ext href={r.buyUrl}>Buy on Montra</Ext>
+                  <Ext href={r.buyUrl}>Buy {BRAND.cashtag}</Ext>
                 ) : (
-                  <span className="text-fog-500">The buy link appears here when the token launches.</span>
+                  <span className="text-chalk-500">The buy link appears here when the token launches.</span>
                 )}
               </>
             ),
@@ -146,11 +245,13 @@ export function QuickStart({ r }: { r: Rules }) {
             ),
           },
           {
-            title: 'Trade with cross margin on a covered market',
+            title: 'Keep the position where a rescue can reach it',
             body: (
               <>
-                Here or on Hyperliquid, it makes no difference. Isolated positions cannot be rescued:{' '}
-                <Jump to="coverage">what is covered</Jump>.
+                Cross margin, on {coveredWords(m)}
+                {m.hasRefundOnly ? `, at a leverage setting of ${m.rescueCap}× or less` : ''}. On isolated margin
+                {m.hasRefundOnly ? ', or at a higher setting,' : ''} the position is refund only:{' '}
+                <Jump to="leverage">Leverage and cover</Jump>.
               </>
             ),
           },
@@ -159,61 +260,22 @@ export function QuickStart({ r }: { r: Rules }) {
             body: (
               <>
                 Open{' '}
-                <Link href="/shield" className={docLinkClass}>
-                  Shield
+                <Link href="/rescue" className={docLinkClass}>
+                  Rescue
                 </Link>{' '}
-                and connect, or paste any address. It shows your tier, the rescues your position has left, and what
-                is holding cover back if anything is.
+                and connect, or paste any address. It shows the tier, the rescues a position has left, and what is
+                holding cover back if anything is.
               </>
             ),
           },
         ]}
       />
 
-      <Callout title="The same address on both sides">
-        Tiers are read from the address that holds $PARRY on Elysium, and cover applies to the Hyperliquid account
-        at that same address. Tokens kept in another wallet, on an exchange or in a sub-account do not count.
+      <Callout title="One wallet, one account">
+        Tiers are read from the Solana wallet that holds {BRAND.cashtag}. Cover applies to the trading account that
+        same wallet opened on {BRAND.name}. Tokens kept in another wallet or on an exchange do not count, and an
+        account the wallet opened on another Orderly front end is a different account that the pool does not watch.
       </Callout>
-
-      <H3>Trade on Parry</H3>
-      <Steps
-        items={[
-          {
-            title: 'Connect your wallet',
-            body: 'Any browser wallet works. Parry never asks it to switch networks.',
-          },
-          {
-            title: 'Fund your Hyperliquid account',
-            body: (
-              <>
-                Deposits and withdrawals happen on <Ext href={HL_APP_URL}>Hyperliquid</Ext>, not here. USDC you
-                deposit there shows up in the terminal straight away.
-              </>
-            ),
-          },
-          {
-            title: 'Press Enable trading',
-            body: (
-              <>
-                One signature approves a trading key that lives in your browser. After that, orders need no wallet
-                pop-ups. More in <Jump to="agent">Enable trading</Jump>.
-              </>
-            ),
-          },
-          {
-            title: 'Place an order',
-            body: (
-              <>
-                Market or limit, at the leverage you choose, in the{' '}
-                <Link href="/trade" className={docLinkClass}>
-                  terminal
-                </Link>
-                . Keep the margin mode on Cross to stay shielded.
-              </>
-            ),
-          },
-        ]}
-      />
     </DocSection>
   );
 }

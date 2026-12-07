@@ -5,7 +5,7 @@ import { errMsg } from './util';
 
 /**
  * Entry point for the public read API. It never loads the signing key and
- * never talks to Hyperliquid or Elysium: it serves what the keeper wrote.
+ * never talks to the venue or to Solana: it serves what the keeper wrote.
  */
 async function main(): Promise<void> {
   let cfg;

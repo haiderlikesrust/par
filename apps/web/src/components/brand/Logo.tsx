@@ -1,19 +1,27 @@
 import type { CSSProperties } from 'react';
+import { BRAND } from '@app/shared';
 import { cx } from '@/lib/format';
 
 /**
- * The Parry mark: a strike comes down, meets the line, and is turned away.
+ * The Mayday mark: a square above a ball.
  *
- * It is drawn like a letter of the wordmark, not a badge beside it: the same
- * heavy stroke, terminals cut flat like the capitals, a forward lean, and a
- * bar that sits on the baseline. The same motif marks the rescue point on
- * every health meter.
+ * It is one of the oldest distress signals at sea: a square flag with a ball
+ * hung below it means "I need help", in any language, with no radio. Stood on
+ * end it also reads as an exclamation mark. The same two shapes mark the point
+ * on a health meter where the pool steps in.
  */
-const STRIKE = 'M2.2 5h7.6l5.9 9.6L27 0h8L19.8 19.8h-8.4z';
-const LINE = 'M.7 22.8H29V28H.7z';
-/** Both shapes lean with the italic wordmark. */
-const LEAN = 'translate(3.9 0) skewX(-8)';
-const VIEWBOX = '0 0 39.6 28';
+const SQUARE = { x: 0, y: 0, size: 17 };
+const BALL = { cx: 8.5, cy: 26.5, r: 5.5 };
+const VIEWBOX = '0 0 17 32';
+
+function Shapes() {
+  return (
+    <>
+      <rect x={SQUARE.x} y={SQUARE.y} width={SQUARE.size} height={SQUARE.size} />
+      <circle cx={BALL.cx} cy={BALL.cy} r={BALL.r} />
+    </>
+  );
+}
 
 /** The mark alone, in the current text color, on nothing. */
 export function LogoGlyph({
@@ -35,32 +43,26 @@ export function LogoGlyph({
       aria-label={title}
       aria-hidden={title ? undefined : true}
     >
-      <g transform={LEAN}>
-        <path d={STRIKE} />
-        <path d={LINE} />
-      </g>
+      <Shapes />
     </svg>
   );
 }
 
-/** The mark on a lime tile, for app icons and other places that need a solid shape. */
+/** The mark on a signal tile, for app icons and other places that need a solid shape. */
 export function LogoMark({ size = 28, className }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className={className}>
-      <rect width="48" height="48" rx="12" fill="var(--color-lime)" />
-      <g transform="translate(4.4 10)" fill="var(--color-lime-ink)">
-        <g transform={LEAN}>
-          <path d={STRIKE} />
-          <path d={LINE} />
-        </g>
+      <rect width="48" height="48" rx="6" fill="var(--color-signal)" />
+      <g transform="translate(15.5 8)" fill="var(--color-signal-ink)">
+        <Shapes />
       </g>
     </svg>
   );
 }
 
 /**
- * The lockup. `size` is the wordmark's font size; the mark is sized from it
- * so the two always share a baseline and a weight.
+ * The lockup. `size` sets the scale; the mark is as tall as the wordmark's
+ * capital, and the two share a middle, so they always stand on the same line.
  */
 export function Logo({
   size = 22,
@@ -74,15 +76,16 @@ export function Logo({
 }) {
   return (
     <span
-      className={cx('inline-flex items-baseline leading-none select-none', className)}
-      style={{ fontSize: size, gap: '0.36em' }}
+      className={cx('inline-flex items-center leading-none select-none', className)}
+      style={{ fontSize: size, gap: '0.34em' }}
     >
-      <LogoGlyph className="shrink-0 text-lime" style={{ height: '0.94em', width: 'auto' }} />
+      <LogoGlyph className="shrink-0 text-signal" style={{ height: '0.8em', width: 'auto' }} />
       <span
-        className={cx('display text-fog-100 italic', compact && 'hidden min-[440px]:inline')}
-        style={{ fontSize: '1em', letterSpacing: '-0.025em', lineHeight: 1 }}
+        className={cx('display text-chalk-100', compact && 'hidden min-[440px]:inline')}
+        // In this face the middle of a line is the middle of a capital, which is what the mark is centred on.
+        style={{ fontSize: '1.14em', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1 }}
       >
-        PARRY
+        {BRAND.name}
       </span>
     </span>
   );

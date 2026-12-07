@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync, type SQLInputValue } from 'node:sqlite';
-import type { ActivityType, CapReason, KeeperMode, QueueStatus, TierId } from '@parry/shared';
+import type { ActivityType, CapReason, KeeperMode, QueueStatus, TierId } from '@app/shared';
 
 /* --------------------------------- rows ---------------------------------- */
 
@@ -10,59 +10,83 @@ export type LedgerReason = 'deposit' | 'rescue' | 'refund' | 'adjust';
 export type SendKind = 'rescue' | 'refund';
 export type SendStatus = 'intent' | 'submitted' | 'confirmed' | 'rejected' | 'unknown' | 'dry';
 export type RescueStatus = 'sent' | 'pending' | 'would-send' | 'skipped' | 'failed';
-export type WalletClass = 'C0' | 'C1' | 'C2' | 'C3' | 'C4';
+export type MarginMode = 'cross' | 'isolated';
 
 export const OPEN_SEND_STATUSES = "('intent','submitted','unknown')";
 
 export interface HolderRow {
   address: string;
   balance: string;
-  updated_block: number;
+  updated_slot: number;
 }
 
 export interface CheckpointRow {
   address: string;
-  block: number;
-  log_index: number;
+  /** The slot of the scan that saw the balance change. */
+  slot: number;
   ts: number;
   balance: string;
 }
 
 export interface WalletRow {
   address: string;
-  hl_exists: number | null;
-  account_mode: string | null;
-  mode_checked_at: number | null;
-  class: WalletClass;
-  next_poll_at: number;
-  last_poll_at: number | null;
+  /** 1 while cover applies to the wallet: only these accounts are read one by one. */
+  watched: number;
+  /** Whether the wallet has a trading account under our broker. Null until the keeper has looked. */
+  has_account: number | null;
+  /** When the figures below were last brought up to date, by a scan or by a read. */
+  checked_at: number | null;
+  /** The last read of the account itself. */
+  read_at: number | null;
+  /** 1 when the figures are from a read of the account, 0 when they are a scan's estimate. */
+  exact: number;
   av: number | null;
   mm: number | null;
+  im: number | null;
   ntl: number | null;
-  isolated_margin: number | null;
   ratio: number | null;
   buffer: number | null;
+  /** The most room a top-up could restore, as a fraction of notional. */
+  restorable: number | null;
   cross_positions: number;
   isolated_positions: number;
-  mids_ref_json: string | null;
-  ledger_cursor_ms: number | null;
   suspended_until: number | null;
   reason_code: string | null;
 }
 
 export interface PositionRow {
   address: string;
-  coin: string;
-  szi: number;
+  /** The venue's name for the market, for example PERP_BTC_USDC. */
+  symbol: string;
+  /** Signed size in the coin: positive long, negative short. */
+  qty: number;
   entry_px: number | null;
-  lev_type: 'cross' | 'isolated';
-  leverage: number | null;
+  mark_px: number;
+  margin_mode: MarginMode;
+  leverage: number;
   liq_px: number | null;
-  position_value: number;
+  /** Micro USD at the mark. */
+  notional: number;
+  /** Margin rates the keeper works out for the position; null while the market's rules are not known. */
+  imr: number | null;
+  mmr: number | null;
+  opened_ts: number | null;
   first_seen_ts: number;
   seen_count: number;
   last_increase_ts: number;
   updated_ts: number;
+}
+
+/** What the keeper saw of a position at one moment. A size of 0 means it was gone. */
+export interface PositionLookRow {
+  id: number;
+  address: string;
+  symbol: string;
+  ts: number;
+  qty: number;
+  entry_px: number | null;
+  margin_mode: MarginMode;
+  leverage: number;
 }
 
 export interface RescueRow {
@@ -82,29 +106,48 @@ export interface RescueRow {
   status: RescueStatus;
   skip_reason: string | null;
   send_id: number | null;
+  /** The leverage setting of each cross position when the rescue was decided, JSON by market. */
+  leverage: string | null;
 }
 
 export interface SendRow {
   id: number;
   kind: SendKind;
   ref_id: number;
+  /** The holder's wallet. */
   destination: string;
+  /** Rescue only: the holder's account at the venue. */
+  account_id: string | null;
   amount: number;
-  nonce: number;
   status: SendStatus;
   ts_created: number;
   ts_confirmed: number | null;
-  hl_hash: string | null;
+  /** The transaction's signature. Null until signed; one per row for life. */
+  sig: string | null;
+  /** The signed bytes, base64, kept so the identical transaction can be sent again. */
+  raw: string | null;
+  last_valid_height: number | null;
+  /** Rescue only: the nonce the venue's vault gave this deposit, once it has been read from the transaction. */
+  deposit_nonce: string | null;
+  /** Rescue only: when the venue credited that deposit. */
+  credited_at: number | null;
   error: string | null;
 }
 
 export interface LiquidationRow {
   id: number;
   address: string;
-  hl_hash: string;
+  /** The venue's own id for the liquidation. */
+  venue_key: string;
   ts: number;
-  lev_type: 'cross' | 'isolated';
+  symbol: string;
   coin: string | null;
+  /** Null when the keeper never saw the position. */
+  margin_mode: MarginMode | null;
+  qty: number;
+  mark_px: number;
+  entry_px: number | null;
+  fee: number;
   loss: number;
   tier_at_event: TierId | null;
   eligible: number;
@@ -147,8 +190,8 @@ export interface EventRow {
 
 export interface FeeSnapshotRow {
   ts: number;
-  claimable_wei: string | null;
-  hype_usd: number | null;
+  unclaimed_sol: number | null;
+  sol_usd: number | null;
   token_usd: number | null;
   mcap_usd: number | null;
   holders: number | null;
@@ -286,13 +329,49 @@ export class WrongModeError extends Error {
   }
 }
 
+/**
+ * Thrown for a database file made by an earlier version of the keeper: for
+ * Hyperliquid, or part of the way through the move to Orderly and Solana. Its
+ * addresses, cursors and records are laid out differently and nothing in it
+ * can be carried over, so it is refused instead of being half understood.
+ */
+export class OldDatabaseError extends Error {
+  constructor(path: string) {
+    super(`database ${path} was made by an earlier version of the keeper; move it away and start with a fresh one`);
+    this.name = 'OldDatabaseError';
+  }
+}
+
+/** Columns that only an earlier layout has. One is enough to know the file. */
+const OLD_COLUMNS: readonly [table: string, column: string][] = [
+  ['sends', 'nonce'], // the Hyperliquid keeper
+  ['sends', 'venue_balance_before'], // part of the way through the move
+  ['wallets', 'hl_exists'],
+  ['positions', 'szi'],
+  ['liquidations', 'hl_hash'],
+  ['fee_batches', 'claimed_wei'], // the fee collector on the old chains
+  ['fee_txs', 'nonce'],
+  ['fee_transfers', 'request_id'],
+];
+
+/** True for a file laid out by an earlier version of the keeper. */
+function isOldLayout(raw: DatabaseSync): boolean {
+  const columns = raw.prepare('SELECT name FROM pragma_table_info(?)');
+  return OLD_COLUMNS.some(([table, column]) => (columns.all(table) as { name: string }[]).some((c) => c.name === column));
+}
+
 /** Opens (and creates) the keeper's read-write database. */
 export function openDb(path: string, mode: KeeperMode): Store {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const raw = new DatabaseSync(path);
+  raw.exec('PRAGMA busy_timeout = 5000');
+  // Looked at before anything is set or created, so a refused file is left exactly as it was.
+  if (isOldLayout(raw)) {
+    raw.close();
+    throw new OldDatabaseError(path);
+  }
   raw.exec('PRAGMA journal_mode = WAL');
   raw.exec('PRAGMA synchronous = FULL');
-  raw.exec('PRAGMA busy_timeout = 5000');
   raw.exec('PRAGMA foreign_keys = ON');
   raw.exec(SCHEMA);
   const store = new Store(raw, false);
@@ -316,18 +395,20 @@ export function openReadOnly(path: string, mode: KeeperMode): Store | null {
   raw.exec('PRAGMA query_only = ON');
   const store = new Store(raw, true);
   try {
+    // The API's queries name columns an old file does not have: refused here, not failed one query at a time.
+    if (isOldLayout(raw)) throw new OldDatabaseError(path);
     const found = store.kvGet('db_mode');
     if (found !== null && found !== mode) throw new WrongModeError(path, found, mode);
   } catch (e) {
     store.close();
-    if (e instanceof WrongModeError) throw e;
+    if (e instanceof WrongModeError || e instanceof OldDatabaseError) throw e;
     return null; // schema not there yet
   }
   return store;
 }
 
 /**
- * The one write the API is allowed: leaving a "poll this holder sooner"
+ * The one write the API is allowed: leaving a "look at this holder sooner"
  * note for the keeper. It is a separate handle that can run exactly one
  * statement, so the read handle stays read-only.
  */
@@ -408,6 +489,7 @@ export function openSendsTotal(db: Store): number {
   return row?.s ?? 0;
 }
 
+/** True while a payment to the wallet is in flight: written down, and not yet known to have landed or to be dead. */
 export function hasOpenSend(db: Store, destination: string): boolean {
   return (
     db.get<{ x: number }>(
@@ -415,6 +497,39 @@ export function hasOpenSend(db: Store, destination: string): boolean {
       destination,
     ) !== undefined
   );
+}
+
+/** True when a refund to the wallet was turned down where it is signed (nothing moved) after `since`. */
+export function refundRejectedSince(db: Store, destination: string, since: number): boolean {
+  return (
+    db.get<{ x: number }>(
+      "SELECT 1 AS x FROM sends WHERE destination = ? AND kind = 'refund' AND status = 'rejected' AND ts_created > ? LIMIT 1",
+      destination,
+      since,
+    ) !== undefined
+  );
+}
+
+/** True when a rescue to the wallet has landed and the venue has not credited it yet. */
+export function awaitingCredit(db: Store, destination: string): boolean {
+  return (
+    db.get<{ x: number }>(
+      "SELECT 1 AS x FROM sends WHERE destination = ? AND kind = 'rescue' AND status = 'confirmed' AND credited_at IS NULL LIMIT 1",
+      destination,
+    ) !== undefined
+  );
+}
+
+/**
+ * True while the wallet can get no rescue: a payment to it is in flight, or
+ * its last rescue has landed and the venue has not credited it yet. Either
+ * way a rescue now would be sized on figures that are about to change.
+ *
+ * This is about rescues only. A refund goes to the holder's own wallet and
+ * never waits on the venue, so the refund queue asks `hasOpenSend`.
+ */
+export function rescueBusy(db: Store, destination: string): boolean {
+  return hasOpenSend(db, destination) || awaitingCredit(db, destination);
 }
 
 export function emitEvent(
@@ -472,6 +587,47 @@ export function clearPaused(db: Store, now: number, note: string, source?: strin
     db.kvDel('pause_source');
     db.kvDel('pause_reason');
     db.kvDel('paused_at');
+    emitEvent(db, { ts: now, type: 'resume', note });
+  });
+  return true;
+}
+
+/* ------------------------------- rescue hold ------------------------------ */
+
+/**
+ * A stop for rescues only. Refunds go on: they are paid to the holder's own
+ * wallet and do not pass through the venue. It is kept apart from the pause,
+ * so that neither can hide the other and lifting one never lifts the other.
+ */
+export function rescueHold(db: Store): { held: boolean; reason: string | null } {
+  const reason = db.kvGet('rescue_hold_reason');
+  return { held: reason !== null, reason };
+}
+
+/**
+ * Puts rescues on hold, or brings the reason of a standing hold up to date.
+ * Returns true if this call started the hold.
+ */
+export function setRescueHold(db: Store, now: number, reason: string): boolean {
+  const standing = rescueHold(db);
+  if (standing.held) {
+    if (standing.reason !== reason) db.kvSet('rescue_hold_reason', reason);
+    return false;
+  }
+  db.tx(() => {
+    db.kvSet('rescue_hold_reason', reason);
+    db.kvSet('rescue_hold_at', now);
+    emitEvent(db, { ts: now, type: 'pause', note: reason });
+  });
+  return true;
+}
+
+/** Ends the hold on rescues. Returns true if there was one. */
+export function clearRescueHold(db: Store, now: number, note: string): boolean {
+  if (!rescueHold(db).held) return false;
+  db.tx(() => {
+    db.kvDel('rescue_hold_reason');
+    db.kvDel('rescue_hold_at');
     emitEvent(db, { ts: now, type: 'resume', note });
   });
   return true;

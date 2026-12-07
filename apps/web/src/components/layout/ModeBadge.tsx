@@ -5,7 +5,7 @@ import { IS_TESTNET } from '@/lib/env';
 import { useKeeperHealth, usePrelaunch } from '@/lib/keeper';
 
 /**
- * Says plainly when the Shield numbers are not real money: sample data in
+ * Says plainly when the pool's numbers are not real money: sample data in
  * demo mode, a rehearsal in dry-run, or nothing at all if the keeper is down.
  * Before the token has an address it says that instead: the numbers are real,
  * but there is nothing to cover yet.
@@ -15,13 +15,13 @@ export function ModeBadge() {
   const prelaunch = usePrelaunch();
 
   return (
-    <span className="hidden items-center gap-2 sm:flex">
+    <span className="hidden items-center gap-2 lg:flex">
       {IS_TESTNET && <Pill tone="warn">Testnet</Pill>}
-      {isError && <Pill tone="down">Shield offline</Pill>}
+      {isError && <Pill tone="down">Pool offline</Pill>}
       {data?.mode === 'demo' && <Pill tone="warn">Demo data</Pill>}
-      {prelaunch && <Pill tone="warn">Token not launched</Pill>}
+      {prelaunch && <Pill tone="warn">Pre-launch</Pill>}
       {data?.mode === 'dry-run' && <Pill tone="warn">Dry run</Pill>}
-      {data?.mode === 'live' && data.paused && <Pill tone="down">Shield paused</Pill>}
+      {data?.mode === 'live' && data.paused && <Pill tone="down">Payouts paused</Pill>}
     </span>
   );
 }
@@ -32,7 +32,7 @@ export function ModeNote({ className }: { className?: string }) {
   if (isError) {
     return (
       <p className={className} role="status">
-        The Shield service is unreachable, so pool and coverage figures cannot be shown right now.
+        The pool service is unreachable, so pool and cover figures cannot be shown right now.
       </p>
     );
   }
@@ -48,7 +48,7 @@ export function ModeNote({ className }: { className?: string }) {
     return (
       <p className={className} role="status">
         Dry run. The keeper is watching real accounts and recording what it would send, but no
-        transfers are being made.
+        money is being moved.
       </p>
     );
   }

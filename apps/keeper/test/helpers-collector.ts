@@ -1,349 +1,395 @@
+import type { VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { FakeClock } from '../src/adapters/fake/clock';
+import { floorMicro, usdToLamports } from '../src/collector/amounts';
 import { Collector, type CollectorDeps } from '../src/collector/collector';
 import {
-  RelayRefusal,
-  WouldRevert,
+  ClaimRefusal,
+  ForwardRefusal,
+  SwapRefusal,
+  type ClaimResult,
   type CollectorSettings,
-  type EvmWallet,
+  type CollectorWallet,
   type FeeSource,
-  type Hex,
-  type PayoutLedger,
-  type PoolFacts,
-  type PreparedTx,
-  type Relay,
-  type RelayQuote,
-  type RelayState,
-  type TxLog,
-  type TxReceipt,
-  type TxRequest,
+  type ForwardResult,
+  type Forwarder,
+  type SwapOffer,
+  type SwapQuote,
+  type SwapResult,
+  type SwapTerms,
+  type Swapper,
+  type UnsignedTx,
 } from '../src/collector/types';
 import { openDb, type Store } from '../src/db';
-import { silentLogger } from '../src/log';
+import type { Logger } from '../src/log';
+import type { Settlement, SignedTx, TxOutcome } from '../src/ports';
 import { addr } from './helpers';
+import { recordingLogger, type LogLine } from './helpers-live';
 
 /**
- * A pretend Elysium, Relay and payout wallet, joined up the way the real
- * ones are: a claim pays the dev wallet, a deposit to Relay's router leaves
- * it, and Relay then pays USDC into the payout wallet's ledger. No key is
- * involved anywhere.
+ * A pretend pool, exchange and chain, joined up the way the real ones are: a
+ * claim pays the collector wallet in SOL, a swap takes SOL from it and pays
+ * USDC into the payout wallet, and every transaction lands at most once and
+ * only until its last valid block height. No key is involved anywhere.
  */
 
-export const DEV = addr(0xde5);
+export const COLLECTOR = addr(0xc011);
 export const PAYOUT = addr(0xaa);
-export const HOOK = addr(0x400c);
-export const ROUTER = addr(0x7e1a);
 
-export const HYPE = 10n ** 18n;
-/** What every pretend transaction costs in gas. */
-export const GAS = 2n * 10n ** 14n;
-/** The fee cap per unit of gas the pretend chain quotes: 1 gwei. */
-export const FEE_PER_GAS = 10n ** 9n;
-/** HYPE's price on the pretend Hyperliquid. */
-export const PX = 50;
-/** What the pretend Relay keeps of a transfer. */
-export const RELAY_FEE = 0.002;
+export const SOL = 1_000_000_000n;
+/** What every pretend transaction costs. */
+export const TX_FEE = 6_000n;
+/** SOL's price at the pretend venue. */
+export const PX = 60;
+/** What the pretend exchange keeps of a swap, as a fraction. */
+export const SWAP_COST = 0.001;
+/** What the pretend wallet keeps for fees. */
+export const RESERVE = SOL / 10n;
+/** What a swap may cost on top of its SOL, as the pretend swapper states it. */
+export const OVERHEAD = 20_000n;
+/** How many blocks a pretend transaction stays valid for. */
+export const VALID_FOR = 150;
 
-type Effect = (req: TxRequest) => { ok: boolean; logs: TxLog[] };
+/** What a pretend transaction would do when it lands. */
+export type Plan = { kind: 'claim' } | { kind: 'swap'; lamports: bigint } | { kind: 'forward'; micro: number };
 
-export class FakeWallet implements EvmWallet {
-  balance: bigint;
-  nonce = 0;
-  /** Set to make the next broadcasts fail without the transaction being lost. */
-  dropBroadcasts = 0;
-  /** Set to make `prepare` fail as a node that is down would. */
-  simulationError: string | null = null;
-  /** Set to make `prepare` find that the transaction would revert. */
-  wouldRevert: string | null = null;
-  /** False holds transactions in the mempool until `mineAll` is called. */
-  autoMine = true;
-  readonly prepared: (PreparedTx & { req: TxRequest })[] = [];
-  readonly broadcasts: Hex[] = [];
-  readonly mined: (PreparedTx & { req: TxRequest; ok: boolean })[] = [];
-  private readonly receipts = new Map<string, TxReceipt>();
-  private readonly pool = new Map<string, PreparedTx & { req: TxRequest }>();
-  private readonly effect: Effect;
-  private counter = 0;
+interface Landed {
+  ok: boolean;
+  plan: Plan;
+  /** SOL the claim paid, before its fee. */
+  paidLamports: bigint;
+  /** USDC the swap delivered, or the forward moved. */
+  micro: number;
+}
 
-  constructor(balance: bigint, effect: Effect) {
-    this.balance = balance;
-    this.effect = effect;
+/** A pretend transaction stands in for a real one: the engine never looks inside, and these tests prove it. */
+const pretend = (plan: Plan): VersionedTransaction => ({ plan }) as unknown as VersionedTransaction;
+const planOf = (tx: VersionedTransaction): Plan => (tx as unknown as { plan: Plan }).plan;
+
+/** The chain: balances, block height, and every transaction that was ever signed. */
+export class FakeChain implements Pick<Settlement, 'broadcast' | 'outcome'> {
+  height = 1_000;
+  /** The collector wallet's SOL. */
+  sol: bigint;
+  /** Fees waiting in the pool. */
+  poolFees: bigint;
+  collectorUsdc = 0;
+  payoutUsdc = 0;
+  /** Where swaps pay. */
+  deliversTo: 'payout' | 'collector' = 'payout';
+  /** The exchange's own price for SOL. */
+  marketPx = PX;
+  /** False holds broadcast transactions back until `land` is called. */
+  autoLand = true;
+  /** The next this-many broadcasts are refused by the RPCs, and nothing reaches the network. */
+  refuseBroadcasts = 0;
+  /** Set to make `outcome` fail as an RPC that is down would. */
+  outcomeDown = false;
+  /** Transactions of these kinds fail on chain when they land: the fee is paid and nothing else moves. */
+  readonly failing: Plan['kind'][] = [];
+  /** A claim pays this instead of what is waiting (somebody else got there first). */
+  claimPays: bigint | null = null;
+  readonly signed = new Map<string, { plan: Plan; lastValidHeight: number }>();
+  /** Every broadcast the network took, by signature, in order. */
+  readonly broadcasts: string[] = [];
+  readonly landed = new Map<string, Landed>();
+
+  constructor(sol: bigint, poolFees: bigint) {
+    this.sol = sol;
+    this.poolFees = poolFees;
   }
 
-  async balanceWei(): Promise<bigint> {
-    return this.balance;
+  static sigOfRaw(raw: string): string {
+    return Buffer.from(raw, 'base64').toString('utf8').replace(/^tx:/, '');
   }
 
-  async nextNonce(): Promise<number> {
-    return this.nonce;
-  }
-
-  async maxFeePerGasWei(): Promise<bigint> {
-    return FEE_PER_GAS;
-  }
-
-  async prepare(req: TxRequest): Promise<PreparedTx> {
-    if (this.simulationError) throw new Error(this.simulationError);
-    if (this.wouldRevert) throw new WouldRevert(this.wouldRevert);
-    const n = ++this.counter;
-    const tx = { raw: `0xraw${n.toString(16)}` as Hex, hash: `0xhash${n.toString(16).padStart(4, '0')}` as Hex, nonce: this.nonce, req };
-    this.prepared.push(tx);
-    return { raw: tx.raw, hash: tx.hash, nonce: tx.nonce };
-  }
-
-  async broadcast(raw: Hex): Promise<void> {
-    this.broadcasts.push(raw);
-    if (this.dropBroadcasts > 0) {
-      this.dropBroadcasts--;
-      throw new Error('connection reset');
+  async broadcast(raw: string): Promise<void> {
+    if (this.refuseBroadcasts > 0) {
+      this.refuseBroadcasts--;
+      throw new Error('503 Service Unavailable');
     }
-    const tx = this.prepared.find((p) => p.raw === raw);
-    if (!tx) throw new Error('unknown transaction');
-    if (this.receipts.has(tx.hash)) throw new Error('already known');
-    this.pool.set(tx.hash, tx);
-    if (this.autoMine) this.mineAll();
+    const sig = FakeChain.sigOfRaw(raw);
+    this.broadcasts.push(sig);
+    if (this.autoLand) this.land(sig);
   }
 
-  mineAll(): void {
-    for (const tx of [...this.pool.values()].sort((a, b) => a.nonce - b.nonce)) {
-      this.pool.delete(tx.hash);
-      // A nonce is used once: a second transaction at it is simply never mined.
-      if (tx.nonce !== this.nonce) continue;
-      this.nonce++;
-      this.balance -= GAS;
-      const out = this.effect(tx.req);
-      this.receipts.set(tx.hash, { ok: out.ok, gasCostWei: GAS, logs: out.logs });
-      this.mined.push({ ...tx, ok: out.ok });
+  async outcome(tx: Pick<SignedTx, 'sig' | 'lastValidHeight'>): Promise<TxOutcome> {
+    if (this.outcomeDown) throw new Error('fetch failed');
+    const done = this.landed.get(tx.sig);
+    if (done) return { state: 'landed', ok: done.ok, slot: this.height };
+    return this.height > tx.lastValidHeight ? { state: 'expired' } : { state: 'pending' };
+  }
+
+  /** Puts a signed transaction into a block, if it still can be. A transaction lands at most once. */
+  land(sig: string): boolean {
+    const tx = this.signed.get(sig);
+    if (!tx || this.landed.has(sig) || this.height > tx.lastValidHeight) return false;
+    const { plan } = tx;
+    const i = this.failing.indexOf(plan.kind);
+    if (i >= 0) {
+      this.failing.splice(i, 1);
+      this.sol -= TX_FEE;
+      this.landed.set(sig, { ok: false, plan, paidLamports: 0n, micro: 0 });
+      return true;
     }
+    let paid = 0n;
+    let micro = 0;
+    if (plan.kind === 'claim') {
+      paid = this.claimPays ?? this.poolFees;
+      this.poolFees -= paid > this.poolFees ? this.poolFees : paid;
+      this.sol += paid - TX_FEE;
+    } else if (plan.kind === 'swap') {
+      micro = worth(plan.lamports, this.marketPx);
+      this.sol -= plan.lamports + TX_FEE;
+      if (this.deliversTo === 'payout') this.payoutUsdc += micro;
+      else this.collectorUsdc += micro;
+    } else {
+      micro = plan.micro;
+      this.collectorUsdc -= micro;
+      this.payoutUsdc += micro;
+      this.sol -= TX_FEE;
+    }
+    this.landed.set(sig, { ok: true, plan, paidLamports: paid, micro });
+    return true;
   }
 
-  async receipt(hash: Hex): Promise<TxReceipt | null> {
-    return this.receipts.get(hash) ?? null;
+  /** Lands everything that was broadcast and has not landed. */
+  landAll(): void {
+    for (const sig of this.broadcasts) this.land(sig);
+  }
+
+  /** How often a transaction was handed to the network. */
+  timesSent(sig: string): number {
+    return this.broadcasts.filter((s) => s === sig).length;
   }
 }
 
-/** The payout wallet's ledger: only what is written here has "arrived". */
-export class FakePayout implements PayoutLedger {
-  readonly arrivals: { hash: string; micro: number; time: number }[] = [];
+/** What the pretend exchange delivers for an amount of SOL at a price, in micro USDC. */
+export const worth = (lamports: bigint, px = PX): number => Math.floor((Number(lamports) / 1e9) * px * (1 - SWAP_COST) * 1e6);
+
+export class FakeWallet implements CollectorWallet {
+  readonly address = COLLECTOR;
+  /** False is a rehearsal: there is no key, and `sign` throws. */
+  hasKey = true;
+  readonly signedTxs: SignedTx[] = [];
+  private n = 0;
+
+  constructor(private readonly chain: FakeChain) {}
+
+  async solLamports(): Promise<bigint> {
+    return this.chain.sol;
+  }
+
+  async usdcMicro(): Promise<number> {
+    return this.chain.collectorUsdc;
+  }
+
+  async sign(unsigned: UnsignedTx): Promise<SignedTx> {
+    if (!this.hasKey) throw new Error('this is a rehearsal: there is no key to sign with');
+    this.n++;
+    const bytes = new Uint8Array(64).fill(0x33);
+    new DataView(bytes.buffer).setUint32(60, this.n);
+    const sig = bs58.encode(bytes);
+    const tx: SignedTx = { sig, raw: Buffer.from(`tx:${sig}`).toString('base64'), lastValidHeight: unsigned.lastValidHeight };
+    this.chain.signed.set(sig, { plan: planOf(unsigned.tx), lastValidHeight: unsigned.lastValidHeight });
+    this.signedTxs.push(tx);
+    return tx;
+  }
+
+  /** How many transactions of a kind were ever signed. */
+  count(kind: Plan['kind']): number {
+    return this.signedTxs.filter((t) => this.chain.signed.get(t.sig)?.plan.kind === kind).length;
+  }
+}
+
+export class FakeFees implements FeeSource {
+  trouble: string | null = null;
+  /** Set to make reading the pool fail as an RPC that is down would. */
   down = false;
+  /** Set to make the claim one the adapter builds and will not hand over. */
+  refusal: string | null = null;
+  /** Set to make a finalized claim unreadable for now. */
+  unreadable = false;
+  built = 0;
 
-  async inbound(sinceMs: number): Promise<{ hash: string; micro: number; time: number }[]> {
-    if (this.down) throw new Error('hyperliquid is not answering');
-    return this.arrivals.filter((a) => a.time >= sinceMs);
+  constructor(private readonly chain: FakeChain) {}
+
+  async problem(): Promise<string | null> {
+    if (this.down) throw new Error('fetch failed');
+    return this.trouble;
   }
 
-  total(): number {
-    return this.arrivals.reduce((s, a) => s + a.micro, 0);
+  async claimableLamports(): Promise<bigint> {
+    if (this.down) throw new Error('fetch failed');
+    return this.chain.poolFees;
+  }
+
+  async buildClaim(): Promise<UnsignedTx> {
+    if (this.down) throw new Error('fetch failed');
+    if (this.refusal) throw new ClaimRefusal(this.refusal);
+    this.built++;
+    return { tx: pretend({ kind: 'claim' }), lastValidHeight: this.chain.height + VALID_FOR };
+  }
+
+  async claimed(sig: string): Promise<ClaimResult | null> {
+    const done = this.chain.landed.get(sig);
+    if (!done || this.unreadable) return null;
+    return { ok: done.ok, lamports: done.paidLamports, feeLamports: TX_FEE };
   }
 }
 
-/** What the pretend Relay does once a deposit for one of its orders is in a block. */
-export type Outcome = 'deliver' | 'refund' | 'fail' | 'ignore';
-
-interface Order {
-  requestId: Hex;
-  amountWei: bigint;
-  data: Hex;
-  expectedMicro: number;
-  minimumMicro: number;
-  state: RelayState;
-}
-
-export class FakeRelay implements Relay {
-  /** Share of the HYPE's worth Relay keeps. */
-  fee = RELAY_FEE;
-  /** Set to make a quote an answer the collector must refuse. */
-  refuse: string | null = null;
-  /** Set to make every call fail as an unreachable API would. */
+export class FakeSwapper implements Swapper {
+  trouble: string | null = null;
+  /** Set to make the exchange unreachable. */
   down = false;
-  /** What happens to the next funded orders, in turn; then `deliver`. */
-  next: Outcome[] = [];
-  /** How much of what was expected is really delivered. */
-  deliverShare = 1;
-  /** When true the status names a transfer the ledger shows under another name. */
-  misnameHash = false;
-  /** When true the status says delivered before the ledger shows anything; `settleLate` then writes it. */
-  ledgerLag = false;
-  readonly orders: Order[] = [];
-  /** Orders asked for only to see whether Relay would take a transfer. Never funded. */
-  readonly probes: { amountWei: bigint; slippageBps: number }[] = [];
-  /** Orders asked for in order to fund them. */
-  readonly quotes: { amountWei: bigint; slippageBps: number }[] = [];
-  readonly statusCalls: string[] = [];
-  private readonly late: (() => void)[] = [];
-  private readonly payout: FakePayout;
-  private readonly now: () => number;
+  /** Set to make every answer one the adapter refuses. */
+  refusal: string | null = null;
+  /** False makes the adapter hand over whatever the exchange offers, so the engine's own check is what stands. */
+  checksFloor = true;
+  readonly quotes: { lamports: bigint; terms: SwapTerms }[] = [];
+  readonly probes: { lamports: bigint; terms: SwapTerms }[] = [];
 
-  constructor(payout: FakePayout, now: () => number) {
-    this.payout = payout;
-    this.now = now;
+  constructor(private readonly chain: FakeChain) {}
+
+  get deliversTo(): 'payout' | 'collector' {
+    return this.chain.deliversTo;
   }
 
-  private worthMicro(amountWei: bigint): number {
-    return Math.floor((Number(amountWei / 10n ** 10n) / 1e8) * PX * (1 - this.fee) * 1e6);
+  async problem(): Promise<string | null> {
+    return this.trouble;
   }
 
-  /** An order asked for to see whether Relay would take a transfer. It is answered like any other and never kept. */
-  async probe(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
-    if (this.down) throw new Error('Relay could not be reached');
-    if (this.refuse) throw new RelayRefusal(this.refuse);
-    this.probes.push({ amountWei, slippageBps });
-    const n = this.probes.length;
-    const expectedMicro = this.worthMicro(amountWei);
-    return {
-      requestId: `0x${'9'.repeat(8)}${n.toString(16).padStart(56, '0')}` as Hex,
-      tx: { to: ROUTER, data: `0x0bad${n.toString(16).padStart(8, '0')}` as Hex, valueWei: amountWei },
-      expectedMicro,
-      minimumMicro: Math.floor(expectedMicro * (1 - slippageBps / 10_000)),
-    };
+  async overheadLamports(): Promise<bigint> {
+    return OVERHEAD;
   }
 
-  async quote(amountWei: bigint, slippageBps: number): Promise<RelayQuote> {
-    if (this.down) throw new Error('Relay could not be reached');
-    if (this.refuse) throw new RelayRefusal(this.refuse);
-    this.quotes.push({ amountWei, slippageBps });
-    const n = this.orders.length + 1;
-    const requestId = `0x${n.toString(16).padStart(64, '0')}` as Hex;
-    const expectedMicro = this.worthMicro(amountWei);
-    const minimumMicro = Math.floor(expectedMicro * (1 - slippageBps / 10_000));
-    const data = `0xfeed${n.toString(16).padStart(8, '0')}` as Hex;
-    this.orders.push({ requestId, amountWei, data, expectedMicro, minimumMicro, state: { state: 'waiting' } });
-    return { requestId, tx: { to: ROUTER, data, valueWei: amountWei }, expectedMicro, minimumMicro };
+  private figures(lamports: bigint, terms: SwapTerms, keepReserve: boolean): SwapQuote {
+    if (this.down) throw new Error('fetch failed');
+    if (this.refusal) throw new SwapRefusal(this.refusal);
+    const floor = floorMicro(lamports, terms.solPrice, 1);
+    const cap = usdToLamports(2_000, terms.solPrice);
+    if (floor === null || cap === null) throw new SwapRefusal("SOL's price at the venue is not known");
+    // The node would refuse these at simulation: the wallet cannot pay for the swap, or would be left under its reserve.
+    if (this.chain.sol < lamports + OVERHEAD) throw new SwapRefusal('the simulation failed: insufficient lamports');
+    if (keepReserve && this.chain.sol - lamports - TX_FEE < RESERVE) throw new SwapRefusal('the swap would leave the collector wallet with less SOL than its reserve');
+    const expected = worth(lamports, this.chain.marketPx);
+    const minimum = Math.floor(expected * (1 - terms.slippageBps / 10_000));
+    if (this.checksFloor && minimum < floor) throw new SwapRefusal(`Jupiter offers too little: its order may deliver as little as ${minimum / 1e6} USDC where at least ${floor / 1e6} is needed`);
+    return { lamports, route: 'Pretend', expectedMicro: expected, minimumMicro: minimum, floorMicro: floor, simulatedMicro: expected, feeCeilingLamports: OVERHEAD };
   }
 
-  async status(requestId: string): Promise<RelayState> {
-    if (this.down) throw new Error('Relay could not be reached');
-    this.statusCalls.push(requestId);
-    return this.orders.find((o) => o.requestId === requestId)?.state ?? { state: 'waiting' };
+  async quote(lamports: bigint, terms: SwapTerms): Promise<SwapOffer> {
+    this.quotes.push({ lamports, terms });
+    const q = this.figures(lamports, terms, true);
+    return { ...q, tx: pretend({ kind: 'swap', lamports }), lastValidHeight: this.chain.height + VALID_FOR };
   }
 
-  /** Called by the pretend chain when a deposit to the router lands. */
-  onDeposit(req: TxRequest): void {
-    const order = this.orders.find((o) => o.data === req.data);
-    if (!order) return;
-    const outcome = this.next.shift() ?? 'deliver';
-    if (outcome === 'ignore') return;
-    if (outcome === 'refund') {
-      order.state = { state: 'refunded', reason: 'the fill failed' };
-      return;
-    }
-    if (outcome === 'fail') {
-      order.state = { state: 'failed', reason: 'the refund address is blocked' };
-      return;
-    }
-    const n = this.orders.indexOf(order) + 1;
-    const hash = `0xf111${n.toString(16).padStart(60, '0')}`;
-    const micro = Math.floor(order.expectedMicro * this.deliverShare);
-    const write = (): void => {
-      this.payout.arrivals.push({ hash, micro, time: this.now() });
-    };
-    order.state = { state: 'delivered', hashes: [this.misnameHash ? `0xother${n}` : hash] };
-    if (this.ledgerLag) this.late.push(write);
-    else write();
+  async probe(lamports: bigint, terms: SwapTerms): Promise<SwapQuote> {
+    this.probes.push({ lamports, terms });
+    return this.figures(lamports, terms, false);
   }
 
-  /** The ledger catches up with what Relay already reported. */
-  settleLate(): void {
-    for (const write of this.late.splice(0)) write();
+  async delivered(sig: string): Promise<SwapResult | null> {
+    const done = this.chain.landed.get(sig);
+    if (!done || done.plan.kind !== 'swap') return null;
+    return done.ok ? { ok: true, micro: done.micro, spentLamports: done.plan.lamports + TX_FEE } : { ok: false, micro: 0, spentLamports: TX_FEE };
   }
 }
 
-export interface Chains {
-  db: Store;
-  clock: FakeClock;
-  wallet: FakeWallet;
-  relay: FakeRelay;
-  payout: FakePayout;
-  fees: FeeSource & { claimable: bigint; trouble: string | null; claimReverts: boolean };
-  /** What the dev wallet held before anything was collected. */
-  own: bigint;
-  facts: PoolFacts | null;
-  killed: boolean;
-  px: number | null;
-  /** Deposits to the router that revert on chain, counted down. */
-  depositReverts: number;
-}
+export class FakeForwarder implements Forwarder {
+  refusal: string | null = null;
+  readonly built: number[] = [];
 
-export function makeChains(opts: { own?: bigint; claimable?: bigint } = {}): Chains {
-  const clock = new FakeClock(1_800_000_000_000);
-  const db = openDb(':memory:', 'live');
-  const own = opts.own ?? HYPE / 10n;
-  const payout = new FakePayout();
-  const relay = new FakeRelay(payout, () => clock.now());
+  constructor(private readonly chain: FakeChain) {}
 
-  const c: Chains = {
-    db,
-    clock,
-    payout,
-    relay,
-    own,
-    facts: { recipient: DEV, quoteNative: true },
-    killed: false,
-    px: PX,
-    depositReverts: 0,
-    wallet: undefined as unknown as FakeWallet,
-    fees: undefined as unknown as Chains['fees'],
-  };
+  async build(micro: number): Promise<UnsignedTx> {
+    if (this.refusal) throw new ForwardRefusal(this.refusal);
+    this.built.push(micro);
+    return { tx: pretend({ kind: 'forward', micro }), lastValidHeight: this.chain.height + VALID_FOR };
+  }
 
-  const claimLog = (amount: bigint): TxLog => ({ address: HOOK, topics: ['0xc1a1ed'], data: `0x${amount.toString(16)}` as Hex });
-  c.wallet = new FakeWallet(own, (req) => {
-    if (req.to === HOOK) {
-      if (c.fees.claimReverts) return { ok: false, logs: [] };
-      const paid = c.fees.claimable;
-      c.fees.claimable = 0n;
-      c.wallet.balance += paid;
-      return { ok: true, logs: [claimLog(paid)] };
-    }
-    if (req.to === ROUTER) {
-      if (c.depositReverts > 0) {
-        c.depositReverts--;
-        return { ok: false, logs: [] };
-      }
-      c.wallet.balance -= req.valueWei;
-      c.relay.onDeposit(req);
-      return { ok: true, logs: [] };
-    }
-    return { ok: false, logs: [] };
-  });
-
-  c.fees = {
-    claimable: opts.claimable ?? 10n * HYPE,
-    trouble: null,
-    claimReverts: false,
-    problem: async () => c.fees.trouble,
-    claimableWei: async () => c.fees.claimable,
-    claimRequest: () => ({ to: HOOK, data: '0xc1a1' as Hex, valueWei: 0n }),
-    claimedWei: (receipt: TxReceipt) => {
-      const log = receipt.logs.find((l) => l.address === HOOK);
-      return log ? BigInt(log.data) : null;
-    },
-  };
-  return c;
+  async arrived(sig: string): Promise<ForwardResult | null> {
+    const done = this.chain.landed.get(sig);
+    if (!done) return null;
+    return { ok: done.ok, micro: done.ok ? done.micro : 0, feeLamports: TX_FEE };
+  }
 }
 
 export const SETTINGS: CollectorSettings = {
-  devAddress: DEV,
+  collectorAddress: COLLECTOR,
   payoutAddress: PAYOUT,
-  minClaimWei: HYPE,
+  minClaimLamports: SOL / 4n,
   everyMs: 5 * 60_000,
   maxSlippagePct: 1,
-  maxOrderUsd: 2000,
+  maxOrderUsd: 2_000,
+  reserveLamports: RESERVE,
 };
 
-export function makeCollector(c: Chains, over: Partial<Omit<CollectorDeps, 'settings'>> & { settings?: Partial<CollectorSettings> } = {}): Collector {
+export interface World {
+  db: Store;
+  clock: FakeClock;
+  chain: FakeChain;
+  wallet: FakeWallet;
+  fees: FakeFees;
+  swapper: FakeSwapper;
+  forwarder: FakeForwarder;
+  /** SOL's price at the venue, or null while it is not known. */
+  px: number | null;
+  killed: boolean;
+  log: Logger;
+  lines: LogLine[];
+  /** What the wallet held of its own before any fees were claimed. */
+  own: bigint;
+}
+
+export interface WorldOptions {
+  /** Fees waiting in the pool. */
+  claimable?: bigint;
+  /** The collector wallet's own SOL. */
+  sol?: bigint;
+  deliversTo?: 'payout' | 'collector';
+}
+
+export function makeWorld(opts: WorldOptions = {}): World {
+  const own = opts.sol ?? RESERVE + SOL / 100n;
+  const chain = new FakeChain(own, opts.claimable ?? 10n * SOL);
+  chain.deliversTo = opts.deliversTo ?? 'payout';
+  const { log, lines } = recordingLogger();
+  return {
+    db: openDb(':memory:', 'live'),
+    clock: new FakeClock(),
+    chain,
+    wallet: new FakeWallet(chain),
+    fees: new FakeFees(chain),
+    swapper: new FakeSwapper(chain),
+    forwarder: new FakeForwarder(chain),
+    px: PX,
+    killed: false,
+    log,
+    lines,
+    own,
+  };
+}
+
+/**
+ * A collector on a world. Making a second one on the same world is what a
+ * restart is: everything it knew in memory is gone, and the database and the
+ * chain are as they were.
+ */
+export function makeCollector(w: World, over: Partial<Omit<CollectorDeps, 'settings'>> & { settings?: Partial<CollectorSettings> } = {}): Collector {
   const { settings, ...rest } = over;
   return new Collector({
-    db: c.db,
-    clock: c.clock,
-    log: silentLogger,
-    isKilled: () => c.killed,
+    db: w.db,
+    clock: w.clock,
+    log: w.log,
+    isKilled: () => w.killed,
     live: true,
-    elysium: c.wallet,
-    relayWallet: c.wallet,
-    fees: c.fees,
-    relay: c.relay,
-    payout: c.payout,
-    referencePx: () => c.px,
-    poolFacts: () => c.facts,
+    wallet: w.wallet,
+    fees: w.fees,
+    swapper: w.swapper,
+    forwarder: w.chain.deliversTo === 'collector' ? w.forwarder : null,
+    settlement: w.chain,
+    solPrice: () => w.px,
     ...rest,
     settings: { ...SETTINGS, ...settings },
   });
@@ -352,13 +398,21 @@ export function makeCollector(c: Chains, over: Partial<Omit<CollectorDeps, 'sett
 export const TICK_MS = 30_000;
 
 /** Runs the collector the way the keeper does, a pass every 30 seconds, until nothing is in flight. */
-export async function runToEnd(c: Chains, collector: Collector, maxTicks = 60): Promise<number> {
+export async function runToEnd(w: World, collector: Collector, maxTicks = 60): Promise<number> {
   for (let i = 1; i <= maxTicks; i++) {
     await collector.tick();
     if (i > 1 && collector.batches('active').length === 0) return i;
-    c.clock.advance(TICK_MS);
+    w.clock.advance(TICK_MS);
   }
   return maxTicks;
+}
+
+/** One pass, then the half minute to the next. */
+export async function pass(w: World, collector: Collector, n = 1): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await collector.tick();
+    w.clock.advance(TICK_MS);
+  }
 }
 
 export interface BatchView {
@@ -366,20 +420,32 @@ export interface BatchView {
   status: string;
   stage: string;
   error: string | null;
-  claimed_wei: string | null;
+  claimed_lamports: string | null;
   usdc_micro: number | null;
 }
 
-export const batchOf = (c: Chains, id = 1): BatchView | undefined => c.db.get<BatchView>('SELECT * FROM fee_batches WHERE id = ?', id);
+export const batchOf = (w: World, id = 1): BatchView | undefined => w.db.get<BatchView>('SELECT * FROM fee_batches WHERE id = ?', id);
 
-export interface TransferView {
+export interface SwapView {
   seq: number;
   status: string;
-  amount_wei: string;
+  lamports: string;
   out_micro: number;
   note: string | null;
-  request_id: string;
+  sig: string;
 }
 
-export const transfersOf = (c: Chains, id = 1): TransferView[] =>
-  c.db.all<TransferView>('SELECT seq, status, amount_wei, out_micro, note, request_id FROM fee_transfers WHERE batch_id = ? ORDER BY seq', id);
+export const swapsOf = (w: World, id = 1): SwapView[] => w.db.all<SwapView>('SELECT seq, status, lamports, out_micro, note, sig FROM fee_swaps WHERE batch_id = ? ORDER BY seq', id);
+
+export interface TxView {
+  step: string;
+  sig: string;
+  status: string;
+  last_valid_height: number;
+  spent_lamports: string | null;
+}
+
+export const txsOf = (w: World, id = 1): TxView[] => w.db.all<TxView>('SELECT step, sig, status, last_valid_height, spent_lamports FROM fee_txs WHERE batch_id = ? ORDER BY id', id);
+
+/** Warnings and errors the collector wrote, as text. */
+export const said = (w: World, level: LogLine['level'] = 'warn'): string[] => w.lines.filter((l) => l.level === level).map((l) => `${l.msg} ${JSON.stringify(l.data ?? {}, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))}`);

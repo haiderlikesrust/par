@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Mayday</title>
+  <rect width="512" height="512" rx="64" fill="#ff5a1f"/>
+  <g fill="#1c0a02" transform="translate(165.333 85.333) scale(10.6667)">
+    <rect width="17" height="17"/>
+    <circle cx="8.5" cy="26.5" r="5.5"/>
+  </g>
+</svg>

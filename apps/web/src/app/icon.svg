@@ -1,9 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="12" fill="#c8ff2e"/>
-  <g transform="translate(4.4 10)" fill="#0c1002">
-    <g transform="translate(3.9 0) skewX(-8)">
-      <path d="M2.2 5h7.6l5.9 9.6L27 0h8L19.8 19.8h-8.4z"/>
-      <path d="M.7 22.8H29V28H.7z"/>
-    </g>
+  <rect width="48" height="48" rx="6" fill="#ff5a1f"/>
+  <g transform="translate(15.5 8)" fill="#1c0a02">
+    <rect width="17" height="17"/>
+    <circle cx="8.5" cy="26.5" r="5.5"/>
   </g>
 </svg>

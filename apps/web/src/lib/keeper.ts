@@ -11,7 +11,7 @@ import type {
   RescuesResponse,
   TokenResponse,
   WalletResponse,
-} from '@parry/shared';
+} from '@app/shared';
 import { KEEPER_URL } from './env';
 import { useMounted } from './hooks';
 
@@ -32,18 +32,36 @@ async function get<T>(path: string): Promise<T> {
 function useKeeperQuery<T>(options: UseQueryOptions<T, Error, T, readonly unknown[]>): UseQueryResult<T, Error> {
   const mounted = useMounted();
   const query = useQuery(options);
-  if (mounted) return query;
-  return {
-    ...query,
-    data: undefined,
-    error: null,
-    status: 'pending',
-    isPending: true,
-    isLoading: true,
-    isSuccess: false,
-    isError: false,
-  } as UseQueryResult<T, Error>;
+  if (!mounted) {
+    return {
+      ...query,
+      data: undefined,
+      error: null,
+      status: 'pending',
+      isPending: true,
+      isLoading: true,
+      isSuccess: false,
+      isError: false,
+    } as UseQueryResult<T, Error>;
+  }
+  // A question that has never been answered goes back to "loading" each time it is asked again. While
+  // the keeper is down that would flip the screen between "checking" and "unavailable" on every poll.
+  // The last word stands until there is a new one.
+  if (query.isPending && query.errorUpdatedAt > query.dataUpdatedAt) {
+    return {
+      ...query,
+      status: 'error',
+      error: query.failureReason ?? NO_ANSWER,
+      isPending: false,
+      isLoading: false,
+      isError: true,
+      isLoadingError: true,
+    } as unknown as UseQueryResult<T, Error>;
+  }
+  return query;
 }
+
+const NO_ANSWER = new Error('The keeper did not answer.');
 
 const FAST = 5_000;
 const SLOW = 30_000;
@@ -56,7 +74,7 @@ export function useKeeperHealth() {
   });
 }
 
-export function useShieldConfig() {
+export function useRulesConfig() {
   return useKeeperQuery({
     queryKey: ['keeper', 'config'],
     queryFn: () => get<ConfigResponse>('/v1/config'),
@@ -73,11 +91,12 @@ export function usePool() {
   });
 }
 
-export function useWalletShield(address: string | undefined | null) {
-  const a = address?.toLowerCase();
+/** Cover for one wallet. The address is base58: its capitals matter and are kept. */
+export function useWalletCover(address: string | undefined | null) {
+  const a = address?.trim() || undefined;
   return useKeeperQuery({
     queryKey: ['keeper', 'wallet', a],
-    queryFn: () => get<WalletResponse>(`/v1/wallet/${a}`),
+    queryFn: () => get<WalletResponse>(`/v1/wallet/${encodeURIComponent(a ?? '')}`),
     enabled: !!a,
     refetchInterval: FAST,
   });
@@ -139,6 +158,6 @@ export function hintKeeper(address: string): void {
   void fetch(`${KEEPER_URL}/v1/hint`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ address: address.toLowerCase() }),
+    body: JSON.stringify({ address }),
   }).catch(() => undefined);
 }

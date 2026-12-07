@@ -136,6 +136,71 @@ describe('FIFO refunds', () => {
   });
 });
 
+describe("FIFO refunds under the payer's own limits", () => {
+  const capOf =
+    (caps: Record<number, number>) =>
+    (address: string): number => {
+      const id = Number(address.slice(2));
+      return id in caps ? toMicro(caps[id]!) : Number.POSITIVE_INFINITY;
+    };
+  const amounts = (plan: { id: number; amountMicro: number }[]): [number, number][] => plan.map((p) => [p.id, fromMicro(p.amountMicro)]);
+
+  it('sends a limited wallet what its limit allows and keeps the rest of its money aside', () => {
+    // The head is owed 5000 and can be sent 1000 now. The pool holds 6000: 5000 stays the head's, 1000 goes on.
+    const plan = planRefunds([item(1, 5000), item(2, 800), item(3, 800)], toMicro(6000), opts({ capFor: capOf({ 1: 1000 }) }));
+    expect(amounts(plan)).toEqual([
+      [1, 1000],
+      [2, 800],
+      [3, 200],
+    ]);
+  });
+
+  it('moves on past a wallet that has reached its limit, without spending its money', () => {
+    const plan = planRefunds([item(1, 5000), item(2, 800)], toMicro(5500), opts({ capFor: capOf({ 1: 0 }) }));
+    // 5000 of the pool is the head's and waits for it; the next in line gets what is left over.
+    expect(amounts(plan)).toEqual([[2, 500]]);
+  });
+
+  it('pays nobody behind a limited head that the pool cannot cover', () => {
+    const limited = planRefunds([item(1, 5000), item(2, 50)], toMicro(3000), opts({ capFor: capOf({ 1: 1000 }) }));
+    expect(amounts(limited)).toEqual([[1, 1000]]);
+    const atLimit = planRefunds([item(1, 5000), item(2, 50)], toMicro(3000), opts({ capFor: capOf({ 1: 0 }) }));
+    expect(atLimit).toEqual([]);
+  });
+
+  it('does not send a limited payment that is too small to be worth it, and still moves on', () => {
+    const plan = planRefunds([item(1, 100), item(2, 40)], toMicro(500), opts({ capFor: capOf({ 1: 0.5 }) }));
+    expect(amounts(plan)).toEqual([[2, 40]]);
+  });
+
+  it('a limit above what is owed changes nothing', () => {
+    const items = [item(1, 100), item(2, 50), item(3, 70)];
+    expect(planRefunds(items, toMicro(160), opts({ capFor: () => toMicro(1_000_000) }))).toEqual(planRefunds(items, toMicro(160), opts()));
+  });
+
+  it('never sends more than the limit, the pool or what is owed, and never pays out of money set aside', () => {
+    const limitSets: Record<number, number>[] = [{ 1: 0 }, { 1: 10 }, { 2: 5 }, { 1: 20, 3: 0 }, { 1: 0, 2: 0, 3: 0, 4: 0 }];
+    for (const pool of [0, 1, 7.5, 33, 149.99, 150, 1000]) {
+      for (const caps of limitSets) {
+        const items = [item(1, 60), item(2, 40, 15), item(3, 50), item(4, 0.25)];
+        const capFor = capOf(caps);
+        const plan = planRefunds(items, toMicro(pool), opts({ capFor }));
+        let aside = 0;
+        for (const it of items) {
+          const remaining = it.owedMicro - it.paidMicro;
+          const got = plan.find((p) => p.id === it.id)?.amountMicro ?? 0;
+          expect(got).toBeLessThanOrEqual(remaining);
+          expect(got).toBeLessThanOrEqual(capFor(it.address));
+          // An entry is paid only when everything before it is covered in full by what the pool set aside.
+          if (got > 0) expect(aside + got).toBeLessThanOrEqual(toMicro(pool));
+          aside += Math.min(remaining, Math.max(0, toMicro(pool) - aside));
+        }
+        expect(plan.reduce((s, p) => s + p.amountMicro, 0)).toBeLessThanOrEqual(toMicro(pool));
+      }
+    }
+  });
+});
+
 describe('queue position', () => {
   it('counts only entries still waiting', () => {
     const items = [item(1, 10, 10, { status: 'paid' }), item(2, 10), item(3, 10, 0, { status: 'void' }), item(4, 10)];

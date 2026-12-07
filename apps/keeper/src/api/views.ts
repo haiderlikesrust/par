@@ -1,34 +1,38 @@
 import {
+  BRAND,
+  coinOf,
   dailyRemainingMicro,
   fromMicro,
   queuePosition,
   type ActivityResponse,
   type ActivityView,
   type ConfigResponse,
+  type CoverStatus,
   type Envelope,
   type HealthResponse,
   type PoolResponse,
+  type PositionView,
   type PositionsResponse,
   type QueueEntryView,
   type QueueItem,
   type QueueResponse,
+  type Reach,
   type ReasonCode,
   type RescueView,
   type RescuesResponse,
   type SeriesPoint,
-  type ShieldStatus,
   type TierId,
   type TierView,
   type TokenResponse,
   type WalletResponse,
-} from '@parry/shared';
+} from '@app/shared';
 import type { KeeperConfig } from '../config';
-import { KV, getSupply, rescuesUsedNow, tierMinimums, walletCoverage } from '../core/coverage';
-import { modeSupported, storedMode } from '../core/snapshot';
+import { KV, getSupply, rescuesUsedNow, tierMinimums, walletCoverage, wholeTokens } from '../core/coverage';
 import {
   pauseInfo,
   poolBalance,
   poolSpentSince,
+  rescueHold,
   type EventRow,
   type PositionRow,
   type QueueRow,
@@ -38,13 +42,13 @@ import {
 } from '../db';
 import type { UnclaimedFees } from '../jobs/housekeeping';
 import type { MonitorStats } from '../jobs/monitor';
-import type { TokenCard } from '../ports';
-import { DAY, HOUR, startOfUtcDay, tokensToNumber } from '../util';
+import { isCoveredSymbol } from '../jobs/rescue';
+import type { TokenFacts } from '../ports';
+import { DAY, HOUR, startOfUtcDay } from '../util';
 
 /**
  * Everything the read API returns, built from the database alone. Nothing
- * here may call Hyperliquid, Elysium or Montra: the keeper writes, the API
- * reads.
+ * here may call the venue or the chain: the keeper writes, the API reads.
  */
 
 export interface ViewEnv {
@@ -53,7 +57,7 @@ export interface ViewEnv {
 }
 
 const HEARTBEAT_FRESH_MS = 30_000;
-/** The fee tier $PARRY launches with on Montra, shown until the pool itself reports one. */
+/** The trading fee the token's pool launches with, shown until the pool itself reports one. */
 const PLANNED_FEE_PCT = 3;
 const SERIES_DAYS = 30;
 
@@ -68,10 +72,11 @@ const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
   'SELF_INFLICTED',
   'TOO_SMALL',
   'FUTILE',
+  'NO_ROOM',
   'UNCOVERED_MARKETS',
   'UNSEASONED',
   'SUSPENDED',
-  'UNSUPPORTED_ACCOUNT_MODE',
+  'NO_ACCOUNT',
   'ISOLATED_ONLY',
   'STALE_DATA',
   'NOT_LAUNCHED',
@@ -88,6 +93,9 @@ const usd = (micro: number | null | undefined): number => Math.round(fromMicro(m
 
 /** Finite dollars rounded to cents; null for "no limit". Infinity must never reach JSON. */
 const moneyOrNull = (v: number): number | null => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+
+/** A fraction as a percentage with four decimals (0.012345 is 1.2345). */
+const pct4 = (fraction: number): number => Math.round(fraction * 100 * 10_000) / 10_000;
 
 function stats(db: Store): MonitorStats | null {
   return db.kvJson<MonitorStats>('stats');
@@ -118,7 +126,8 @@ export function healthView(env: ViewEnv, now: number): HealthResponse {
     ...envelope(env, now),
     ok: heartbeat !== null && now - heartbeat < HEARTBEAT_FRESH_MS,
     keeperHeartbeat: heartbeat,
-    indexerBlock: db.kvNum('indexer_block'),
+    indexerSlot: db.kvNum('indexer_slot'),
+    lastScanAt: db.kvNum('last_scan_at'),
     weightPerMin: db.kvNum('weight_per_min'),
     paused: pauseInfo(db).paused,
   };
@@ -138,6 +147,7 @@ export function configView(env: ViewEnv, now: number): ConfigResponse {
     triggerRatio: r.triggerRatio,
     targetBufferPct: r.targetBufferPct,
     targetRatio: r.targetRatio,
+    minRestoredBufferPct: r.minRestoredBufferPct,
     minTopUpUsd: r.minTopUpUsd,
     coveredCoins: [...r.coveredCoins],
     minCoveredNotionalShare: r.minCoveredNotionalShare,
@@ -153,8 +163,13 @@ export function configView(env: ViewEnv, now: number): ConfigResponse {
     minRefundPaymentUsd: r.minRefundPaymentUsd,
     pausedExpiryDays: r.pausedExpiryDays,
     refundIsolated: r.refundIsolated,
-    unifiedAccounts: cfg.unifiedAccounts,
+    limits: {
+      maxSendUsd: usd(cfg.limits.maxSendMicro),
+      maxDestDailyUsd: usd(cfg.limits.maxDestDailyMicro),
+      maxAllDailyUsd: Number.isFinite(cfg.limits.maxGlobalDailyMicro) ? usd(cfg.limits.maxGlobalDailyMicro) : null,
+    },
     network: cfg.network,
+    brokerId: cfg.brokerId,
     // The demo's payout wallet is not a real account, so it is not advertised as one.
     payoutAddress: cfg.mode === 'demo' ? null : cfg.payoutAddress,
     tokenAddress: cfg.tokenAddress,
@@ -197,6 +212,7 @@ export function poolView(env: ViewEnv, now: number): PoolResponse {
      FROM rescues WHERE status IN ('sent', 'would-send')`,
   );
   const s = stats(db);
+  // Written by the fee collector once it reads the token's pool. Until then there is no figure, and none is made up.
   const fees = db.kvJson<UnclaimedFees>('unclaimed_fees');
   const pause = pauseInfo(db);
 
@@ -222,7 +238,10 @@ export function poolView(env: ViewEnv, now: number): PoolResponse {
       holdersCovered: s?.holdersCovered ?? 0,
       holdersWatched: s?.holdersWatched ?? 0,
     },
-    unclaimedFees: fees ? { hype: fees.hype, usd: fees.usd === null ? null : Math.round(fees.usd * 100) / 100 } : null,
+    unclaimedFees:
+      fees && typeof fees.sol === 'number' && Number.isFinite(fees.sol)
+        ? { sol: fees.sol, usd: typeof fees.usd === 'number' ? Math.round(fees.usd * 100) / 100 : null }
+        : null,
     inflowDaily: dailySeries(db, now, "reason = 'deposit'", 1),
     spendDaily: dailySeries(db, now, SPEND_WHERE, -1),
     paused: pause.paused,
@@ -230,7 +249,8 @@ export function poolView(env: ViewEnv, now: number): PoolResponse {
   };
 }
 
-type RescueJoin = RescueRow & { hl_hash: string | null };
+/** A rescue with the transfer that carried it: its Solana signature, and when the venue credited it. */
+type RescueJoin = RescueRow & { sig: string | null; credited_at: number | null };
 
 function rescueView(r: RescueJoin): RescueView {
   return {
@@ -241,18 +261,19 @@ function rescueView(r: RescueJoin): RescueView {
     amountUsd: usd(r.granted),
     coin: r.coin,
     ratioBefore: r.ratio,
-    bufferBeforePct: Math.round(r.buffer * 100 * 10_000) / 10_000,
+    bufferBeforePct: pct4(r.buffer),
     status: r.status === 'sent' ? 'sent' : r.status === 'would-send' ? 'would-send' : 'pending',
-    txHash: r.hl_hash,
+    txHash: r.sig,
+    arrivedAt: r.credited_at,
   };
 }
 
 const RESCUE_VISIBLE = "r.status IN ('sent', 'pending', 'would-send')";
+const RESCUE_JOIN = 'SELECT r.*, s.sig AS sig, s.credited_at AS credited_at FROM rescues r LEFT JOIN sends s ON s.id = r.send_id';
 
 export function rescuesView(env: ViewEnv, now: number, cursor: number | null, limit: number): RescuesResponse {
   const rows = env.db.all<RescueJoin>(
-    `SELECT r.*, s.hl_hash AS hl_hash FROM rescues r LEFT JOIN sends s ON s.id = r.send_id
-     WHERE ${RESCUE_VISIBLE} AND r.id < ? ORDER BY r.id DESC LIMIT ?`,
+    `${RESCUE_JOIN} WHERE ${RESCUE_VISIBLE} AND r.id < ? ORDER BY r.id DESC LIMIT ?`,
     cursor ?? Number.MAX_SAFE_INTEGER,
     limit + 1,
   );
@@ -331,64 +352,114 @@ export function queueView(env: ViewEnv, now: number, cursor: number | null, limi
   };
 }
 
+/* ---------------------------------- reach --------------------------------- */
+
 /**
- * A wallet that stopped holding a tier is no longer read, and its last rows
- * stay behind: only wallets the keeper is watching now have current positions.
+ * What the pool can do for each of one wallet's open positions as they stand,
+ * by market. `tierActive` is "holds a tier whose cover has started and is not
+ * suspended".
+ *
+ *   rescue  cross margin, in a covered market, and the cross account's
+ *           leverage settings leave a top-up the room the rules ask for
+ *   refund  a covered market, but isolated (where those are refunded) or with
+ *           no such room
+ *   none    everything else
  */
-const POSITIONS_WHERE = "w.class != 'C0' AND p.szi != 0";
+function reachBySymbol(env: ViewEnv, rows: PositionRow[], tierActive: boolean): Map<string, Reach> {
+  const rules = env.cfg.rules;
+  // The room a top-up could restore: what the cross positions require, less what they are liquidated
+  // at, over their notional. With a market's rates not known it cannot be shown to be enough.
+  let notional = 0;
+  let room = 0;
+  let known = true;
+  for (const p of rows) {
+    if (p.margin_mode !== 'cross') continue;
+    notional += p.notional;
+    if (p.imr === null || p.mmr === null) known = false;
+    else room += p.notional * (p.imr - p.mmr);
+  }
+  const hasRoom = rules.minRestoredBufferPct <= 0 || (known && notional > 0 && room / notional >= rules.minRestoredBufferPct / 100);
 
-/** Every open position of the wallets the keeper watches, largest first. All of it is public on Hyperliquid. */
-export function positionsView(env: ViewEnv, now: number, limit: number): PositionsResponse {
-  const { db, cfg } = env;
-  const rows = db.all<PositionRow>(
-    `SELECT p.* FROM positions p JOIN wallets w ON w.address = p.address
-     WHERE ${POSITIONS_WHERE} ORDER BY p.position_value DESC, p.address, p.coin LIMIT ?`,
-    limit,
-  );
-  const totals = db.get<{ n: number; wallets: number; long_value: number; short_value: number }>(
-    `SELECT COUNT(*) AS n, COUNT(DISTINCT p.address) AS wallets,
-            COALESCE(SUM(CASE WHEN p.szi > 0 THEN p.position_value ELSE 0 END), 0) AS long_value,
-            COALESCE(SUM(CASE WHEN p.szi < 0 THEN p.position_value ELSE 0 END), 0) AS short_value
-     FROM positions p JOIN wallets w ON w.address = p.address WHERE ${POSITIONS_WHERE}`,
-  );
-
-  const covered = new Set(cfg.rules.coveredCoins);
-  const everyMarket = covered.has('*');
-  const tiers = new Map<string, TierId | null>();
-  const tierOf = (address: string): TierId | null => {
-    let tier = tiers.get(address);
-    if (tier === undefined) {
-      tier = (walletCoverage(env, address, now).coverage.tier?.id ?? null) as TierId | null;
-      tiers.set(address, tier);
+  const out = new Map<string, Reach>();
+  for (const p of rows) {
+    let reach: Reach = 'none';
+    if (tierActive && isCoveredSymbol(rules, p.symbol)) {
+      if (p.margin_mode === 'cross') reach = hasRoom ? 'rescue' : 'refund';
+      else if (rules.refundIsolated) reach = 'refund';
     }
-    return tier;
+    out.set(p.symbol, reach);
+  }
+  return out;
+}
+
+const BEST: Record<Reach, number> = { none: 0, refund: 1, rescue: 2 };
+
+function positionView(p: PositionRow, tier: TierId | null, reach: Reach): PositionView {
+  return {
+    address: p.address,
+    tier,
+    coin: coinOf(p.symbol),
+    side: p.qty > 0 ? 'long' : 'short',
+    size: Math.abs(p.qty),
+    valueUsd: usd(p.notional),
+    entryPx: p.entry_px,
+    markPx: p.mark_px,
+    liqPx: p.liq_px,
+    distancePct: p.liq_px !== null && p.mark_px > 0 ? pct4(Math.abs(p.mark_px - p.liq_px) / p.mark_px) : null,
+    leverage: p.leverage,
+    margin: p.margin_mode,
+    reach,
+    openedAt: p.first_seen_ts,
+    checkedAt: p.updated_ts,
   };
+}
+
+/**
+ * Every open position on the terminal as the last scan saw it, largest first:
+ * holders and everyone else. All of it is public at the venue.
+ */
+export function positionsView(env: ViewEnv, now: number, limit: number): PositionsResponse {
+  const { db } = env;
+  const rows = db.all<PositionRow>('SELECT * FROM positions ORDER BY notional DESC, address, symbol LIMIT ?', limit);
+  const totals = db.get<{ n: number; wallets: number; long_value: number; short_value: number }>(
+    `SELECT COUNT(*) AS n, COUNT(DISTINCT address) AS wallets,
+            COALESCE(SUM(CASE WHEN qty > 0 THEN notional ELSE 0 END), 0) AS long_value,
+            COALESCE(SUM(CASE WHEN qty < 0 THEN notional ELSE 0 END), 0) AS short_value
+     FROM positions`,
+  );
+
+  // Only a wallet the keeper knows as a holder can have a tier, so only those are worked out. Everyone else is `none`.
+  const ours = db.all<PositionRow & { suspended_until: number | null }>(
+    'SELECT p.*, w.suspended_until AS suspended_until FROM positions p JOIN wallets w ON w.address = p.address ORDER BY p.address',
+  );
+  const byWallet = new Map<string, (PositionRow & { suspended_until: number | null })[]>();
+  for (const p of ours) {
+    const list = byWallet.get(p.address);
+    if (list) list.push(p);
+    else byWallet.set(p.address, [p]);
+  }
+  const standing = new Map<string, { tier: TierId | null; reach: Map<string, Reach> }>();
+  let covered = 0;
+  for (const [address, list] of byWallet) {
+    const tier = (walletCoverage(env, address, now).coverage.tier?.id ?? null) as TierId | null;
+    const until = list[0]?.suspended_until ?? null;
+    const reach = reachBySymbol(env, list, tier !== null && !(until !== null && until > now));
+    for (const r of reach.values()) if (r !== 'none') covered++;
+    standing.set(address, { tier, reach });
+  }
 
   return {
     ...envelope(env, now),
     items: rows.map((p) => {
-      const tier = tierOf(p.address);
-      return {
-        address: p.address,
-        tier,
-        coin: p.coin,
-        side: p.szi > 0 ? ('long' as const) : ('short' as const),
-        size: Math.abs(p.szi),
-        valueUsd: usd(p.position_value),
-        entryPx: p.entry_px,
-        liqPx: p.liq_px,
-        leverage: p.leverage,
-        margin: p.lev_type,
-        shielded: tier !== null && p.lev_type === 'cross' && (everyMarket || covered.has(p.coin)),
-        openedAt: p.first_seen_ts,
-        checkedAt: p.updated_ts,
-      };
+      const s = standing.get(p.address);
+      return positionView(p, s?.tier ?? null, s?.reach.get(p.symbol) ?? 'none');
     }),
     summary: {
       positions: totals?.n ?? 0,
       wallets: totals?.wallets ?? 0,
       longUsd: usd(totals?.long_value),
       shortUsd: usd(totals?.short_value),
+      covered,
     },
   };
 }
@@ -410,20 +481,21 @@ export function activityView(env: ViewEnv, now: number, limit: number): Activity
 export function tokenView(env: ViewEnv, now: number): TokenResponse {
   const { db, cfg } = env;
   // Before launch there is no token, so nothing saved earlier is shown as its price.
-  const card = cfg.mode === 'demo' || cfg.tokenAddress ? db.kvJson<TokenCard>(KV.tokenCard) : null;
+  const facts = cfg.mode === 'demo' || cfg.tokenAddress ? db.kvJson<TokenFacts>(KV.tokenFacts) : null;
   return {
     ...envelope(env, now),
     configured: cfg.tokenAddress !== null,
     address: cfg.tokenAddress,
-    symbol: card?.symbol || 'PARRY',
-    name: card?.name || 'Parry',
-    priceUsd: card?.priceUsd ?? null,
-    marketCapUsd: card?.marketCapUsd ?? null,
-    volume24hUsd: card?.volume24hUsd ?? null,
-    change24hPct: card?.change24hPct ?? null,
-    holders: card?.holders ?? null,
-    // Fee pips are hundredths of a basis point: 10000 pips is 1%.
-    feePct: card?.totalFeePips ? card.totalFeePips / 10_000 : PLANNED_FEE_PCT,
+    symbol: facts?.symbol || BRAND.ticker,
+    name: facts?.name || BRAND.name,
+    priceUsd: facts?.priceUsd ?? null,
+    marketCapUsd: facts?.marketCapUsd ?? null,
+    liquidityUsd: facts?.liquidityUsd ?? null,
+    volume24hUsd: facts?.volume24hUsd ?? null,
+    change24hPct: facts?.change24hPct ?? null,
+    holders: facts?.holders ?? null,
+    // 100 basis points is 1%. Until the pool says what it charges, the planned fee is shown.
+    feePct: typeof facts?.feeBps === 'number' && facts.feeBps > 0 ? facts.feeBps / 100 : PLANNED_FEE_PCT,
     buyUrl: cfg.buyUrl,
     tiers: tierViews(env),
   };
@@ -434,12 +506,12 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
   const rules = cfg.rules;
   const cov = walletCoverage(env, address, now);
   const wallet = db.get<WalletRow>('SELECT * FROM wallets WHERE address = ?', address);
+  const positions = db.all<PositionRow>('SELECT * FROM positions WHERE address = ?', address);
   const supply = getSupply(db);
   const c = cov.coverage;
   const suspendedUntil = wallet?.suspended_until && wallet.suspended_until > now ? wallet.suspended_until : null;
-  const mode = storedMode(wallet?.account_mode);
 
-  let status: ShieldStatus;
+  let status: CoverStatus;
   let reason: ReasonCode;
   if (supply === null && !cov.standIn) {
     // No holder index to judge by: the token is not out yet, or the index is still catching up.
@@ -451,25 +523,19 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
   } else if (suspendedUntil !== null) {
     status = 'suspended';
     reason = 'SUSPENDED';
-  } else if (mode !== null && !modeSupported(mode, cfg.unifiedAccounts)) {
-    status = 'unsupported';
-    reason = 'UNSUPPORTED_ACCOUNT_MODE';
   } else if (!c.tier) {
     status = 'warming-up';
     reason = 'HOLD_TOO_SHORT';
   } else {
-    status = 'shielded';
-    const polled = wallet?.last_poll_at != null ? asReason(wallet.reason_code) : null;
-    reason = pauseInfo(db).paused ? 'PAUSED' : cov.remainingUsd <= 0 ? 'NO_BUDGET' : (polled ?? 'OK');
+    status = 'covered';
+    const looked = wallet?.checked_at != null ? asReason(wallet.reason_code) : null;
+    // This reason is about rescues, so a hold on rescues alone counts as paused here too.
+    reason = pauseInfo(db).paused || rescueHold(db).held ? 'PAUSED' : cov.remainingUsd <= 0 ? 'NO_BUDGET' : (looked ?? 'OK');
     if (reason === 'NOT_HOLDER' || reason === 'HOLD_TOO_SHORT' || reason === 'SUSPENDED') reason = 'OK';
   }
 
   const rescues = db
-    .all<RescueJoin>(
-      `SELECT r.*, s.hl_hash AS hl_hash FROM rescues r LEFT JOIN sends s ON s.id = r.send_id
-       WHERE r.address = ? AND ${RESCUE_VISIBLE} ORDER BY r.id DESC LIMIT 20`,
-      address,
-    )
+    .all<RescueJoin>(`${RESCUE_JOIN} WHERE r.address = ? AND ${RESCUE_VISIBLE} ORDER BY r.id DESC LIMIT 20`, address)
     .map(rescueView);
 
   const waiting = queueItems(db.all<QueueRow>(`SELECT * FROM refund_queue WHERE ${WAITING_WHERE} ORDER BY seq`));
@@ -477,15 +543,25 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
     .all<QueueRow>('SELECT * FROM refund_queue WHERE address = ? ORDER BY id DESC LIMIT 20', address)
     .map((r) => queueEntryView(r, waiting));
 
-  const tokens = tokensToNumber(cov.balance);
+  const tokens = wholeTokens(db, cov.balance) ?? 0;
   const sharePct = supply !== null && supply > 0n ? Number((cov.balance * 100_000_000n) / supply) / 1_000_000 : 0;
   const heldSince = c.heldSince ?? (c.startsAt !== null ? c.startsAt - rules.minHoldHours * HOUR : null);
+
+  // What the pool can do for the account: the best it can do for any of its positions. With none
+  // open, an active tier means a position opened at an ordinary leverage setting would be rescued.
+  const tierActive = c.tier !== null && suspendedUntil === null;
+  let reach: Reach = positions.length === 0 && tierActive ? 'rescue' : 'none';
+  for (const r of reachBySymbol(env, positions, tierActive).values()) if (BEST[r] > BEST[reach]) reach = r;
+
+  // A wallet seen holding a position on the terminal has an account, whether or not the keeper has read it.
+  const hasAccount = wallet?.has_account != null ? wallet.has_account === 1 : positions.length > 0 ? true : null;
 
   return {
     ...envelope(env, now),
     address,
     status,
     reason,
+    hasAccount,
     bag: { tokens, sharePct, usd: cov.bagUsd === null ? null : Math.round(cov.bagUsd * 100) / 100 },
     balanceTier: (c.balanceTier?.id ?? null) as TierId | null,
     tier: (c.tier?.id ?? null) as TierId | null,
@@ -505,13 +581,15 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
     },
     suspendedUntil,
     account:
-      wallet && wallet.last_poll_at !== null
+      wallet && wallet.checked_at !== null
         ? {
             ratio: wallet.ratio ?? 0,
-            bufferPct: wallet.buffer === null ? null : Math.round(wallet.buffer * 100 * 10_000) / 10_000,
+            bufferPct: wallet.buffer === null ? null : pct4(wallet.buffer),
+            restorablePct: wallet.restorable === null ? null : pct4(wallet.restorable),
+            reach,
             crossPositions: wallet.cross_positions,
             isolatedPositions: wallet.isolated_positions,
-            lastChecked: wallet.last_poll_at,
+            lastChecked: wallet.checked_at,
           }
         : null,
     rescues,

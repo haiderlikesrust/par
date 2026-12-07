@@ -1,40 +1,85 @@
-import type { SendOutcome, Signer, UsdSendRequest } from '../../ports';
-import { norm } from '../../util';
-import type { FakeExchange } from './exchange';
+import { createHash } from 'node:crypto';
+import bs58 from 'bs58';
+import type { SignerLimits } from '../../config';
+import { Refused, type Clock, type Payment, type SignedTx, type Signer } from '../../ports';
+import { PaymentGuard } from '../signer-guard';
+import { FAKE_VALID_BLOCKS, encodeFakeTx, type FakeSettlement } from './settlement';
 
 /**
- * What goes wrong with the next submission:
- *  - "lost-before": the request never arrives and we time out. Nothing moved.
- *  - "lost-after": the exchange applies it but the answer is lost, so we time out.
- *  - "reject": the exchange answers with a definite refusal.
- *  - "throw-before" / "throw-after": as the lost pair, but surfacing as a thrown error.
+ * What goes wrong with the next signing:
+ *  - "refuse": a definite no, as when the simulation shows the transfer would fail.
+ *  - "throw": any other failure on the way to a signature (the node gave no blockhash).
+ * Either way nothing was signed, so nothing can move.
  */
-export type Fault = 'lost-before' | 'lost-after' | 'reject' | 'throw-before' | 'throw-after';
+export type SignFault = 'refuse' | 'throw';
 
-/** Signs nothing: applies transfers straight to the fake exchange, with scriptable faults. */
+export interface FakeSignerOptions {
+  /** With limits the fake enforces them as the real signer does. */
+  limits?: SignerLimits;
+  isKilled?: () => boolean;
+  clock?: Clock;
+  accountIdOf?: (owner: string) => string;
+  /** Goes into every signature. The demo passes one per run so a signature never repeats an earlier run's. */
+  salt?: string;
+}
+
+/**
+ * Holds no key. It "signs" by packing the payment into bytes the fake chain
+ * understands, with a signature that is unique for every signing and a last
+ * valid block height taken from the fake chain. Like the real signer it never
+ * sends anything.
+ */
 export class FakeSigner implements Signer {
   readonly address: string;
   readonly dryRun = false;
-  readonly faults: Fault[] = [];
-  readonly requests: UsdSendRequest[] = [];
-  private readonly exchange: FakeExchange;
+  readonly faults: SignFault[] = [];
+  /** Every payment handed over for signing, in order, signed or not. */
+  readonly requests: Payment[] = [];
+  /** Every transaction signed, in order. */
+  readonly signed: (SignedTx & { payment: Payment })[] = [];
+  /** When true the next signing repeats the previous signature, as an identical transaction on the same blockhash would. */
+  repeatNext = false;
+  private readonly settlement: FakeSettlement;
+  private readonly guard: PaymentGuard | null;
+  private counter = 0;
+  private readonly salt: string;
 
-  constructor(exchange: FakeExchange, address: string) {
-    this.exchange = exchange;
-    this.address = norm(address);
+  constructor(settlement: FakeSettlement, address: string, opts: FakeSignerOptions = {}) {
+    this.settlement = settlement;
+    this.address = address;
+    this.salt = opts.salt ?? '';
+    const clock = opts.clock;
+    this.guard = opts.limits
+      ? new PaymentGuard({
+          address,
+          limits: opts.limits,
+          isKilled: opts.isKilled ?? (() => false),
+          now: () => (clock ? clock.now() : Date.now()),
+          accountIdOf: opts.accountIdOf,
+        })
+      : null;
   }
 
-  async usdSend(req: UsdSendRequest): Promise<SendOutcome> {
-    this.requests.push({ ...req });
+  async sign(payment: Payment): Promise<SignedTx> {
+    this.requests.push({ ...payment });
     const fault = this.faults.shift();
-    if (fault === 'lost-before') return { ok: false, error: 'timeout', definite: false };
-    if (fault === 'throw-before') throw new Error('socket hang up');
-    if (fault === 'reject') return { ok: false, error: 'Insufficient balance for withdrawal', definite: true };
+    if (fault === 'refuse') throw new Refused('Insufficient funds: the simulation failed');
+    if (fault === 'throw') throw new Error('socket hang up');
+    this.guard?.check(payment);
 
-    const res = this.exchange.applyUsdSend(this.address, req.destination, req.amountMicro, req.nonce);
-
-    if (fault === 'lost-after') return { ok: false, error: 'timeout', definite: false };
-    if (fault === 'throw-after') throw new Error('socket hang up');
-    return res.ok ? { ok: true } : { ok: false, error: res.error, definite: true };
+    const last = this.signed[this.signed.length - 1];
+    let tx: SignedTx;
+    if (this.repeatNext && last) {
+      this.repeatNext = false;
+      tx = { sig: last.sig, raw: last.raw, lastValidHeight: last.lastValidHeight };
+    } else {
+      const digest = createHash('sha512').update(`${this.salt}:${this.address}:${++this.counter}:${JSON.stringify(payment)}`).digest();
+      const sig = bs58.encode(digest);
+      const lastValidHeight = this.settlement.height + FAKE_VALID_BLOCKS;
+      tx = { sig, raw: encodeFakeTx({ sig, payer: this.address, payment: { ...payment }, lastValidHeight }), lastValidHeight };
+    }
+    this.guard?.record(payment);
+    this.signed.push({ ...tx, payment: { ...payment } });
+    return tx;
   }
 }

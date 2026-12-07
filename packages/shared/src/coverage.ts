@@ -1,5 +1,5 @@
 import type { ProtectionConfig, TierDef } from './config';
-import { afterTopUp, needsRescue, topUpWanted, type CrossSnapshot } from './risk';
+import { afterTopUp, needsRescue, restorableBuffer, topUpWanted, type CrossSnapshot } from './risk';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -16,10 +16,11 @@ export type ReasonCode =
   | 'SELF_INFLICTED'
   | 'TOO_SMALL'
   | 'FUTILE'
+  | 'NO_ROOM'
   | 'UNCOVERED_MARKETS'
   | 'UNSEASONED'
   | 'SUSPENDED'
-  | 'UNSUPPORTED_ACCOUNT_MODE'
+  | 'NO_ACCOUNT'
   | 'ISOLATED_ONLY'
   | 'STALE_DATA'
   | 'NOT_LAUNCHED'
@@ -185,6 +186,11 @@ export interface RescueInput {
   dailyRemainingUsd: number;
   /** Real USDC the payout wallet can send right now. */
   floatAvailableUsd: number;
+  /**
+   * What the payer's own safety limits still allow this wallet: the most in
+   * one payment, and the most to one wallet in a day. Left out, there is none.
+   */
+  limitRemainingUsd?: number;
   /** Collateral the wallet moved off its cross account inside the lookback. */
   recentOutflowUsd: number;
   /** Rescues this position has already had. */
@@ -195,9 +201,10 @@ export interface RescueInput {
 
 /**
  * Which limit trimmed a rescue: the wallet's dollar budget, the pool's
- * balance, its daily allowance, the per-rescue pacing cap, or the float.
+ * balance, its daily allowance, the per-rescue pacing cap, the float, or the
+ * payer's own safety limit.
  */
-export type CapReason = 'none' | 'budget' | 'pool' | 'daily' | 'pace' | 'float';
+export type CapReason = 'none' | 'budget' | 'pool' | 'daily' | 'pace' | 'float' | 'limit';
 
 export interface RescueDecision {
   /** What a full rescue would take. */
@@ -229,7 +236,16 @@ export function sizeRescue(input: RescueInput, cfg: ProtectionConfig): RescueDec
     skip: reason,
   });
 
-  if (!needsRescue(input.snapshot, cfg) || wantedUsd <= 0) return skip('OK');
+  if (!needsRescue(input.snapshot, cfg)) return skip('OK');
+
+  // At high leverage the margin the positions require sits barely above the
+  // margin they are liquidated at. A top-up may not go past the first, so it
+  // could only buy a sliver of room and would be needed again at once. Such
+  // an account is not rescued at all; its loss goes to the refund queue.
+  if (cfg.minRestoredBufferPct > 0 && restorableBuffer(input.snapshot) < cfg.minRestoredBufferPct / 100) {
+    return skip('NO_ROOM');
+  }
+  if (wantedUsd <= 0) return skip('OK');
 
   // The tier's allowance for this position is spent: it is left to the queue.
   if (input.rescuesAllowed != null && (input.rescuesUsed ?? 0) >= input.rescuesAllowed) {
@@ -249,6 +265,7 @@ export function sizeRescue(input: RescueInput, cfg: ProtectionConfig): RescueDec
     ['daily', input.dailyRemainingUsd],
     ['pace', paceUsd],
     ['float', input.floatAvailableUsd],
+    ['limit', input.limitRemainingUsd ?? Number.POSITIVE_INFINITY],
   ];
   let granted = afterOutflow;
   let capReason: CapReason = 'none';
@@ -264,7 +281,9 @@ export function sizeRescue(input: RescueInput, cfg: ProtectionConfig): RescueDec
   if (granted < cfg.minTopUpUsd) {
     if (capReason === 'budget') return skip('NO_BUDGET');
     if (capReason === 'pool' || capReason === 'pace' || capReason === 'float') return skip('POOL_EMPTY');
-    if (capReason === 'daily') return skip('DAILY_CAP');
+    // The payer's limit leaves this little only when the wallet has had its most for a day:
+    // the pool is not empty, and the wallet is not told that it is.
+    if (capReason === 'daily' || capReason === 'limit') return skip('DAILY_CAP');
     return skip('TOO_SMALL');
   }
 

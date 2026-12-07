@@ -1,0 +1,33 @@
+{
+ "about": "Orderly account ids for a few wallets under a few broker ids, worked out once (2026-12-07) with another library's ABI encoder and keccak: keccak256(abi.encode(bytes32 wallet, bytes32 keccak256(broker))). The keeper's own arithmetic must give the same, byte for byte.",
+ "ids": {
+  "demo": {
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchNf2": "0x835675d6148a6671d4022cc37bf6d84bb4984179f21f51243f62ddaaeb7a0fe5",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciSAECoG": "0xa0d2198702fff976cc25c983dbcb1dd8d349f9c53e26e3b2b313d5f2fd149f54",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKckkpu": "0x0486cb2bf48d346d0137375fd329a9a29f527d2125e0111ab2f93496c60c3ef6",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchfaN": "0xcad237b46b902fde9d46a87393096dbc9e714af3d05cffeec9f6c81157bccbbd",
+   "11111111111111111111111111111111": "0xa0fdb6f44f45e037cf69966fc429673921ca3c688f705e18a58b36b021c536ea"
+  },
+  "orderly": {
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchNf2": "0xdd1fe7ec628403bcade2d24587991e5b2d02755a1c4af6168bef26bc62d64f75",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciSAECoG": "0xbec719767d586e127688faca005591827813c27fc86537f7b02f373c9d7c6d1a",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKckkpu": "0xe350c4dfb5438ad2893222dca248d0ac5387baeef8f0a1cc1280fc4e3fda051b",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchfaN": "0x943884174f853cda9b66daf917ab57aea4bf6d90eecf14b57c633b56d30112f1",
+   "11111111111111111111111111111111": "0xd0e942f9924e4c78df8eb3b49f980f295dc351fdde6aeb95cbe4fb414d52a1c4"
+  },
+  "woofi_pro": {
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchNf2": "0xc6d599d25a298a655e8b6d78445cf627739de1053c3112def30196e84cdb8986",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciSAECoG": "0x3d3416ba46af1103df6156312acc962b240c68f7e366324a6a9cb77a9aecd70e",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKckkpu": "0xd5712c689f280109c1a9f541ea7c2d3149d5372cfbc1607e5c396c490b02c2db",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchfaN": "0xdc3a50acb3ace7bbafe1ac62b4e63ca3d125173930a01edb539e71d4085631c8",
+   "11111111111111111111111111111111": "0x8a12411225713cb2083a79f303a32b8972c461967ef1ac476c12b174b9ef6a87"
+  },
+  "a broker with spaces and ünïcödé": {
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchNf2": "0x0ce4d3bc3579078341b02b19207f34ebc63725946657099a160a64025faa3335",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciSAECoG": "0xc596d28d6203ff8695d14070acef8cd92ec1a27f6054235813d1fe765731767f",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKckkpu": "0x871fc92be19a756820b9a170d4280a324724c7fb22bef33fa9afbcdc20b48b21",
+   "C9cmcgqgaD1P1wGjyHpc1SLsHCiD8VHJCKyGciKchfaN": "0xf1af714b10f09f5b9e3c9c51a12a026e1a4e77c05e4849039631ebed1feb3cbd",
+   "11111111111111111111111111111111": "0x7d9375b20f9793975ac0c001593bbbea6bb7fa250b503a4a39c5f0d94f28ba35"
+  }
+ }
+}

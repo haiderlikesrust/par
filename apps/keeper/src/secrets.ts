@@ -1,5 +1,9 @@
-/** The settings that are keys. They are never stored in the config and never left in the environment. */
-export const SECRET_NAMES = ['PAYOUT_PRIVATE_KEY', 'DEV_PRIVATE_KEY', 'RELAY_API_KEY'] as const;
+/**
+ * The settings that are keys. They are never stored in the config and never
+ * left in the environment. JUPITER_API_KEY only raises a rate limit and can
+ * move nothing, and is still handled like the two that can.
+ */
+export const SECRET_NAMES = ['PAYOUT_PRIVATE_KEY', 'COLLECTOR_PRIVATE_KEY', 'JUPITER_API_KEY'] as const;
 
 export type Secrets = Partial<Record<(typeof SECRET_NAMES)[number], string>>;
 

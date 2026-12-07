@@ -1,4 +1,4 @@
-/** Display formatting. Order formatting for the exchange lives in @parry/shared. */
+/** Display formatting. Order formatting for the exchange lives in @app/shared. */
 
 const DASH = '—';
 
@@ -9,8 +9,24 @@ export function fmtUsd(n: number | null | undefined, opts: { decimals?: number; 
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  const sign = n < 0 ? '-' : opts.sign && n > 0 ? '+' : '';
+  const lean = leanOf(n, decimals);
+  const sign = lean < 0 ? '-' : opts.sign && lean > 0 ? '+' : '';
   return `${sign}$${abs}`;
+}
+
+/**
+ * Which way a number leans once it is rounded for display. A loss too small
+ * to show counts as flat, so the screen never says "-$0.00" in red.
+ */
+export function leanOf(n: number | null | undefined, decimals = 2): -1 | 0 | 1 {
+  if (n == null || !Number.isFinite(n) || Number(Math.abs(n).toFixed(decimals)) === 0) return 0;
+  return n > 0 ? 1 : -1;
+}
+
+/** The colour for a profit or a loss, by the same rounding. */
+export function toneOf(n: number | null | undefined, decimals = 2, flat = ''): string {
+  const lean = leanOf(n, decimals);
+  return lean > 0 ? 'text-up' : lean < 0 ? 'text-down' : flat;
 }
 
 /** $1.2K, $3.4M, $5.6B. */
@@ -61,8 +77,9 @@ export function fmtSize(n: number | string | null | undefined, decimals = 4): st
 
 export function fmtPct(n: number | null | undefined, decimals = 2, sign = false): string {
   if (n == null || !Number.isFinite(n)) return DASH;
-  const s = sign && n > 0 ? '+' : '';
-  return `${s}${n.toFixed(decimals)}%`;
+  const lean = leanOf(n, decimals);
+  const s = sign && lean > 0 ? '+' : '';
+  return `${s}${(lean === 0 ? 0 : n).toFixed(decimals)}%`;
 }
 
 export function shortAddr(a: string | null | undefined, lead = 6, tail = 4): string {

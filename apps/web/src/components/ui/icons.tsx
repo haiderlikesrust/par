@@ -32,27 +32,6 @@ export function TradeIcon(p: IconProps) {
   );
 }
 
-export function ShieldIcon(p: IconProps) {
-  return (
-    <Base {...p}>
-      <path d="M8 1.6 2.6 3.7v3.9c0 3.2 2.2 5.6 5.4 6.8 3.2-1.2 5.4-3.6 5.4-6.8V3.7L8 1.6Z" />
-      <path d="m5.7 7.9 1.7 1.7 3-3.4" />
-    </Base>
-  );
-}
-
-/** Bars above and below a line: longs and shorts, side by side. */
-export function PositionsIcon(p: IconProps) {
-  return (
-    <Base {...p}>
-      <path d="M1.75 8h12.5" />
-      <rect x="3" y="3.5" width="2.5" height="4.5" rx="0.6" />
-      <rect x="6.75" y="8" width="2.5" height="4.5" rx="0.6" />
-      <rect x="10.5" y="1.75" width="2.5" height="6.25" rx="0.6" />
-    </Base>
-  );
-}
-
 /** A line of people waiting: the first is marked. */
 export function QueueIcon(p: IconProps) {
   return (
@@ -65,11 +44,36 @@ export function QueueIcon(p: IconProps) {
   );
 }
 
+/** A coin stamped with the mark: the square above the ball. */
 export function CoinIcon(p: IconProps) {
   return (
     <Base {...p}>
       <circle cx="8" cy="8" r="6.2" />
-      <path d="m5.6 6.4 1.9 3.1 3.1-4M5.4 11h5.2" />
+      <rect x="6.5" y="4.4" width="3" height="3" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="10.4" r="1.15" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+/** A radar scope: two rings, the arm, and one thing it has found. */
+export function RadarIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="8" cy="8" r="6.2" />
+      <circle cx="8" cy="8" r="2.9" />
+      <path d="M8 8 12.4 3.6" />
+      <circle cx="4.9" cy="10.6" r="0.9" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+/** A lifebuoy. */
+export function RescueIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="8" cy="8" r="6.2" />
+      <circle cx="8" cy="8" r="2.6" />
+      <path d="m3.6 3.6 2.5 2.5M12.4 3.6 9.9 6.1M3.6 12.4l2.5-2.5M12.4 12.4 9.9 9.9" />
     </Base>
   );
 }
@@ -84,7 +88,7 @@ export function DocsIcon(p: IconProps) {
   );
 }
 
-/** The X mark, for the link to Parry's account. Filled, unlike the line icons. */
+/** The X mark, for the link to the project's account. Filled, unlike the line icons. */
 export function XIcon({ size = 16, ...rest }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...rest}>
@@ -99,6 +103,16 @@ export function WalletIcon(p: IconProps) {
       <path d="M2.2 4.6A1.6 1.6 0 0 1 3.8 3h7.6v2.2" />
       <rect x="2.2" y="5.2" width="11.6" height="8" rx="1.6" />
       <path d="M11 9.2h.01" strokeWidth="2" />
+    </Base>
+  );
+}
+
+/** An arrow leaving a tray: send this somewhere. */
+export function ShareIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M8 10V2.4M5.3 5 8 2.3 10.7 5" />
+      <path d="M3 8.6v3.3a1.6 1.6 0 0 0 1.6 1.6h6.8a1.6 1.6 0 0 0 1.6-1.6V8.6" />
     </Base>
   );
 }

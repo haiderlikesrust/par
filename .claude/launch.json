@@ -4,13 +4,13 @@
     {
       "name": "web",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@parry/web", "dev", "--port", "3100"],
+      "runtimeArgs": ["--filter", "@app/web", "dev", "--port", "3100"],
       "port": 3100
     },
     {
       "name": "keeper",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@parry/keeper", "dev"],
+      "runtimeArgs": ["--filter", "@app/keeper", "dev"],
       "port": 8787
     }
   ]

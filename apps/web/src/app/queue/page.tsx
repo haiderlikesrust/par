@@ -4,7 +4,7 @@ import { QueueView } from '@/components/queue/QueueView';
 
 export const metadata: Metadata = {
   title: 'Refund queue',
-  description: 'The first-in, first-out line of liquidated holders, and how much of each refund has been paid.',
+  description: 'The first-in, first-out line of liquidated holders, how much of each refund has been paid, and the pace fees are arriving at.',
 };
 
 export default function QueuePage() {

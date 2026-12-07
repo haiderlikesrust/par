@@ -8,7 +8,7 @@ export const MICRO = 1_000_000;
 export const toMicro = (usd: number): number => Math.round(usd * MICRO);
 export const fromMicro = (micro: number): number => micro / MICRO;
 
-/** Hyperliquid amount string for a micro-USDC value, e.g. 12340000 -> "12.34". */
+/** A micro-USDC value as a plain decimal string with no rounding, e.g. 12340000 -> "12.34". */
 export function microToAmount(micro: number): string {
   if (!Number.isInteger(micro) || micro < 0) throw new Error(`bad micro amount: ${micro}`);
   const whole = Math.floor(micro / MICRO);
@@ -42,12 +42,25 @@ export interface RefundPlanOptions {
   hasOpenSend: (address: string) => boolean;
   /** Upper bound on payments per pass. */
   maxPayments?: number;
+  /**
+   * The most a wallet can be sent right now, in micro: the payer's own safety
+   * limits on one payment and on one wallet in a day. With none given there
+   * is no such limit.
+   */
+  capFor?: (address: string) => number;
 }
 
 /**
  * First in, first out: the oldest payable entry is paid before any later
  * one sees a cent. Partial payments are allowed, so the head of the line
  * takes whatever the pool has.
+ *
+ * The pool sets money aside for an entry, as much of what it is owed as the
+ * pool holds, and only what is left after that goes on down the line. What is
+ * set aside is not always what is sent: a wallet that has reached the payer's
+ * limit for now is sent less, or nothing, this pass. Its money stays set
+ * aside, so nobody behind it is paid with it, and the line does not stand
+ * still for everyone because one wallet has to wait for its limit.
  */
 export function planRefunds(
   items: QueueItem[],
@@ -57,7 +70,7 @@ export function planRefunds(
   const payments: RefundPayment[] = [];
   const sorted = [...items].sort((a, b) => a.seq - b.seq);
   const busy = new Set<string>();
-  let available = Math.floor(availableMicro);
+  let available = Math.max(0, Math.floor(availableMicro));
   const max = opts.maxPayments ?? Number.POSITIVE_INFINITY;
 
   for (const item of sorted) {
@@ -70,16 +83,17 @@ export function planRefunds(
     // behind it rather than jump the line.
     if (opts.hasOpenSend(item.address) || busy.has(item.address)) break;
 
-    const amount = Math.min(remaining, available);
+    const setAside = Math.min(remaining, available);
+    const cap = opts.capFor ? Math.max(0, Math.floor(opts.capFor(item.address))) : Number.POSITIVE_INFINITY;
+    const amount = Math.min(setAside, cap);
     // Too little to be worth a transfer, unless it closes the entry.
-    if (amount < opts.minPaymentMicro && amount < remaining) break;
-    if (amount <= 0) break;
-
-    payments.push({ id: item.id, address: item.address, amountMicro: amount });
-    busy.add(item.address);
-    available -= amount;
-    // The head was not paid in full: nobody behind it is paid this pass.
-    if (amount < remaining) break;
+    if (amount > 0 && (amount >= opts.minPaymentMicro || amount === remaining)) {
+      payments.push({ id: item.id, address: item.address, amountMicro: amount });
+      busy.add(item.address);
+    }
+    available -= setAside;
+    // The pool could not cover this entry in full: nobody behind it is paid this pass.
+    if (setAside < remaining) break;
   }
   return payments;
 }

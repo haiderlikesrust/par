@@ -24,7 +24,7 @@ COPY packages/shared/package.json packages/shared/
 # ─────────────────────────────── website ───────────────────────────────────
 
 FROM manifests AS web-dependencies
-RUN pnpm install --frozen-lockfile --filter "@parry/web..."
+RUN pnpm install --frozen-lockfile --filter "@app/web..."
 
 FROM web-dependencies AS web-build
 COPY tsconfig.base.json ./
@@ -32,26 +32,33 @@ COPY packages/shared packages/shared
 COPY apps/web apps/web
 # Next.js bakes NEXT_PUBLIC_* into the site when it is built, so these are
 # build arguments, not runtime settings. None of them is a secret.
-ARG NEXT_PUBLIC_HL_NETWORK=mainnet
-ARG NEXT_PUBLIC_KEEPER_URL=https://api.useparry.trade
-ARG NEXT_PUBLIC_SITE_URL=https://useparry.trade
-ARG NEXT_PUBLIC_BUILDER_ADDRESS=
-ARG NEXT_PUBLIC_BUILDER_FEE_TENTHS_BPS=
+#
+# The network is the test network unless a build says "mainnet": a build with
+# nothing set can never point the terminal at real money.
+ARG NEXT_PUBLIC_VENUE_NETWORK=testnet
+# Our id on Orderly. Empty on the test network means Orderly's own "demo" id.
+ARG NEXT_PUBLIC_BROKER_ID=
+# The Solana RPC the browser uses. Empty means the public one, which is slow
+# and rate-limited: set a paid one for mainnet. A browser can read this
+# address, so it must be one that is safe to publish (locked to this domain).
+ARG NEXT_PUBLIC_SOLANA_RPC=
+ARG NEXT_PUBLIC_KEEPER_URL=https://api.mayday.fast
+ARG NEXT_PUBLIC_SITE_URL=https://mayday.fast
 # A new id per build: a browser still on the previous version reloads on its
 # next navigation instead of mixing old and new code.
 ARG DEPLOYMENT_ID
-ENV NEXT_PUBLIC_HL_NETWORK=$NEXT_PUBLIC_HL_NETWORK \
+ENV NEXT_PUBLIC_VENUE_NETWORK=$NEXT_PUBLIC_VENUE_NETWORK \
+    NEXT_PUBLIC_BROKER_ID=$NEXT_PUBLIC_BROKER_ID \
+    NEXT_PUBLIC_SOLANA_RPC=$NEXT_PUBLIC_SOLANA_RPC \
     NEXT_PUBLIC_KEEPER_URL=$NEXT_PUBLIC_KEEPER_URL \
-    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
-    NEXT_PUBLIC_BUILDER_ADDRESS=$NEXT_PUBLIC_BUILDER_ADDRESS \
-    NEXT_PUBLIC_BUILDER_FEE_TENTHS_BPS=$NEXT_PUBLIC_BUILDER_FEE_TENTHS_BPS
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
 RUN cd apps/web \
  && NEXT_DEPLOYMENT_ID="${DEPLOYMENT_ID:-$(date +%s)}" pnpm build \
  && rm -rf .next/cache \
  && mv .next/static static-build
 
 FROM manifests AS web-production-dependencies
-RUN pnpm install --frozen-lockfile --prod --filter "@parry/web..."
+RUN pnpm install --frozen-lockfile --prod --filter "@app/web..."
 
 FROM node:26-bookworm-slim AS web
 WORKDIR /app
@@ -77,7 +84,7 @@ CMD ["sh", "/app/deploy/start-web.sh"]
 # SQLite file, kept on a volume mounted at /app/apps/keeper/data.
 
 FROM manifests AS keeper-dependencies
-RUN pnpm install --frozen-lockfile --filter "@parry/keeper..."
+RUN pnpm install --frozen-lockfile --filter "@app/keeper..."
 
 FROM node:26-bookworm-slim AS keeper-base
 WORKDIR /app
@@ -107,7 +114,7 @@ FROM keeper-base AS keeper
 # No port: the keeper keeps this file fresh while it is alive. A standby (the
 # new keeper during an update, waiting for the old one to let go of the
 # database) counts as healthy, which is what lets the update proceed.
-ENV KEEPER_HEALTH_FILE=/tmp/parry-keeper.health
+ENV KEEPER_HEALTH_FILE=/tmp/keeper.health
 HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
   CMD ["node", "-e", "const s = require('fs').statSync(process.env.KEEPER_HEALTH_FILE); process.exit(Date.now() - s.mtimeMs < 20000 ? 0 : 1)"]
 CMD ["node", "--import", "tsx", "src/keeper.ts"]

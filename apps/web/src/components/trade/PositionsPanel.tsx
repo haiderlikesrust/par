@@ -1,266 +1,221 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { useOrderStream, usePositionClose } from '@orderly.network/hooks';
+import { OrderStatus, OrderType, type API } from '@orderly.network/types';
 import Link from 'next/link';
-import { useState } from 'react';
-import type { HlPosition } from '@parry/shared';
-import { Empty, Tabs } from '@/components/ui/primitives';
-import { cx, fmtDate, fmtPct, fmtPx, fmtSize, fmtUsd } from '@/lib/format';
-import { useFills, useOpenOrders, type AccountRisk, type OpenOrder } from '@/lib/hl/account';
-import { explainError } from '@/lib/hl/agent';
-import { n } from '@/lib/hl/client';
-import { findMarket, type Market } from '@/lib/hl/markets';
-import { cancelOrder, placeOrder } from '@/lib/hl/trade';
-import type { TradingSession } from '@/lib/hl/useAgent';
+import { useEffect, useState, type ReactNode } from 'react';
+import { coinOf } from '@app/shared';
+import type { CardData } from '@/components/share/card';
+import { PnlCardDialog } from '@/components/share/PnlCardDialog';
+import { CoinLogo } from '@/components/ui/CoinLogo';
+import { ShareIcon } from '@/components/ui/icons';
+import { Empty, Hint, Tabs } from '@/components/ui/primitives';
+import { cx, fmtDate, fmtPct, fmtPx, fmtSize, fmtUsd, toneOf } from '@/lib/format';
+import { pct, type Rules } from '@/lib/rules';
+import type { AccountStage } from '@/lib/venue/account';
+import { explainError } from '@/lib/venue/errors';
+import { useRulesOf } from '@/lib/venue/markets';
+import type { AccountRisk, LivePosition } from '@/lib/venue/risk';
 
-type Tab = 'positions' | 'orders' | 'fills';
+type Tab = 'positions' | 'orders' | 'history';
 
-const th = 'eyebrow px-3 py-2 text-[10px] font-normal whitespace-nowrap';
-const td = 'num px-3 py-2 text-[12px] whitespace-nowrap';
+const TH = 'px-3 py-2 text-left text-[11px] font-normal whitespace-nowrap text-chalk-500';
+const TD = 'num px-3 py-2 whitespace-nowrap text-[12px] text-chalk-200';
 
-export function PositionsPanel({
-  address,
-  risk,
-  markets,
-  mids,
-  session,
-  readOnly,
-  shielded,
-  triggerBufferPct,
-}: {
-  address: string | undefined;
-  risk: AccountRisk | undefined;
-  markets: Market[] | undefined;
-  mids: Record<string, number>;
-  session: TradingSession;
-  readOnly: boolean;
-  shielded: boolean;
-  triggerBufferPct: number;
-}) {
-  const [tab, setTab] = useState<Tab>('positions');
-  const orders = useOpenOrders(address);
-  const fills = useFills(address, tab === 'fills');
-  const positions = risk ? [...risk.view.crossPositions, ...risk.view.isolatedPositions] : [];
-
+/** A position is long or short. An order is a buy or a sell: a sell may only be closing a long. */
+function SideTag({ up, kind = 'position' }: { up: boolean; kind?: 'position' | 'order' }) {
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center border-b border-ink-700 px-2">
-        <Tabs
-          size="sm"
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { id: 'positions', label: 'Positions', count: positions.length },
-            { id: 'orders', label: 'Open orders', count: orders.data?.length },
-            { id: 'fills', label: 'Fills' },
-          ]}
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {!address ? (
-          <Empty title="No account in view">Connect a wallet to see its positions, orders and fills.</Empty>
-        ) : tab === 'positions' ? (
-          <Positions
-            positions={positions}
-            markets={markets}
-            mids={mids}
-            session={session}
-            readOnly={readOnly}
-            shielded={shielded}
-            triggerBufferPct={triggerBufferPct}
-            loading={!risk}
-          />
-        ) : tab === 'orders' ? (
-          <Orders orders={orders.data} markets={markets} session={session} readOnly={readOnly} loading={orders.isLoading} />
-        ) : (
-          <Fills fills={fills.data} loading={fills.isLoading} />
-        )}
-      </div>
-    </div>
+    <span
+      className={cx(
+        'rounded-full px-1.5 text-[10.5px] leading-4 font-medium',
+        up ? 'bg-up-900 text-up' : 'bg-down-900 text-down',
+      )}
+    >
+      {kind === 'order' ? (up ? 'Buy' : 'Sell') : up ? 'Long' : 'Short'}
+    </span>
   );
 }
 
-function Positions({
-  positions,
-  markets,
-  mids,
-  session,
-  readOnly,
-  shielded,
-  triggerBufferPct,
-  loading,
-}: {
-  positions: HlPosition[];
-  markets: Market[] | undefined;
-  mids: Record<string, number>;
-  session: TradingSession;
-  readOnly: boolean;
-  shielded: boolean;
-  triggerBufferPct: number;
-  loading: boolean;
-}) {
-  const qc = useQueryClient();
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+/** Closes the whole position at market. Two clicks, so a slip of the hand does not close a trade. */
+function CloseButton({ p }: { p: LivePosition }) {
+  const [armed, setArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { submit, isMutating } = usePositionClose({
+    position: p.raw,
+    order: { type: OrderType.MARKET, quantity: String(Math.abs(p.qty)), price: '' },
+  });
 
-  if (loading) return <Empty title="Loading positions…" />;
-  if (positions.length === 0) {
-    return <Empty title="No open positions">Positions opened here or on Hyperliquid show up in a few seconds.</Empty>;
-  }
+  useEffect(() => {
+    if (!armed) return;
+    const id = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(id);
+  }, [armed]);
 
-  const close = async (p: HlPosition) => {
-    const market = findMarket(markets, p.coin);
-    if (!market) return;
-    setBusy(p.coin);
-    setError(null);
+  const go = async () => {
+    if (!armed) {
+      setError(null);
+      setArmed(true);
+      return;
+    }
     try {
-      const agent = session.agent ?? (await session.enable());
-      if (!agent) return;
-      const szi = n(p.szi);
-      const out = await placeOrder(agent, {
-        market,
-        isBuy: szi < 0,
-        size: Math.abs(szi),
-        exactSize: p.szi.replace('-', ''),
-        kind: 'market',
-        refPx: mids[p.coin] || market.midPx,
-        slippage: 0.03,
-        reduceOnly: true,
-        withBuilder: session.builderApproved,
-      });
-      if (out.status === 'error') setError(explainError(new Error(out.message)));
-      void qc.invalidateQueries({ queryKey: ['hl'] });
+      await submit();
     } catch (e) {
-      setError(explainError(e));
+      setError(explainError(e, 'Could not close.'));
     } finally {
-      setBusy(null);
-      setConfirm(null);
+      setArmed(false);
     }
   };
 
   return (
+    <span className="inline-flex items-center gap-2">
+      {error && (
+        <span className="max-w-40 truncate text-[11px] text-down" title={error}>
+          {error}
+        </span>
+      )}
+      <button
+        onClick={() => void go()}
+        disabled={isMutating}
+        className={cx(
+          'h-6 rounded-xs border px-2 text-xs font-medium transition-colors disabled:opacity-50',
+          armed
+            ? 'border-down/60 bg-down text-white'
+            : 'border-deep-600 text-chalk-300 hover:border-down/50 hover:text-down',
+        )}
+      >
+        {isMutating ? 'Closing…' : armed ? 'Confirm' : 'Close'}
+      </button>
+    </span>
+  );
+}
+
+/** The figures a result card shows, as they stand at this instant: the card does not move after it is made. */
+function cardOf(p: LivePosition): CardData {
+  return {
+    market: `${p.coin}-PERP`,
+    side: p.qty > 0 ? 'long' : 'short',
+    leverage: p.leverage || null,
+    roePct: p.roi * 100,
+    pnlUsd: p.unrealizedPnl,
+    entryPx: p.entryPx,
+    lastPx: p.markPx,
+    pxDecimals: p.rules?.pxDecimals,
+    closed: false,
+    at: Date.now(),
+  };
+}
+
+function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; covered: boolean }) {
+  const [card, setCard] = useState<CardData | null>(null);
+
+  return (
     <>
-      <table className="w-full min-w-[860px] border-collapse text-left">
-        <thead className="sticky top-0 z-10 bg-ink-850">
-          <tr>
-            <th className={th}>Market</th>
-            <th className={cx(th, 'text-right')}>Size</th>
-            <th className={cx(th, 'text-right')}>Value</th>
-            <th className={cx(th, 'text-right')}>Entry</th>
-            <th className={cx(th, 'text-right')}>Mark</th>
-            <th
-              className={cx(th, 'cursor-help text-right')}
-              title="Hyperliquid’s own figure. On cross margin your whole account balance backs the position, so this can be far from the entry price even at high leverage. The more free balance you hold, the further away it is."
-            >
-              Liq. price
+      <table className="w-full border-collapse">
+        <thead className="sticky top-0 z-10 bg-deep-900">
+          <tr className="border-b border-deep-700">
+            <th className={TH}>Market</th>
+            <th className={cx(TH, 'text-right')}>Size</th>
+            <th className={cx(TH, 'text-right')}>Value</th>
+            <th className={cx(TH, 'text-right')}>Entry</th>
+            <th className={cx(TH, 'text-right')}>Mark</th>
+            <th className={cx(TH, 'text-right')}>Liq. price</th>
+            <th className={cx(TH, 'text-right')}>
+              <span className="inline-flex items-center gap-1.5">
+                Mayday line
+                <Hint>
+                  The price at which the account is {pct(book.cfg.triggerBufferPct)} from liquidation. For a covered
+                  wallet, that is where the pool tries to add margin. Above the leverage a rescue can reach, a position
+                  is refund only.
+                </Hint>
+              </span>
             </th>
-            <th className={cx(th, 'text-right')}>Parry line</th>
-            <th className={cx(th, 'text-right')}>PnL (ROE)</th>
-            <th className={th} />
+            <th className={cx(TH, 'text-right')}>PnL</th>
+            <th className={TH} />
           </tr>
         </thead>
         <tbody>
-          {positions.map((p) => {
-            const szi = n(p.szi);
-            const long = szi > 0;
-            const pnl = n(p.unrealizedPnl);
-            const liq = p.liquidationPx == null ? null : n(p.liquidationPx);
-            const cross = p.leverage.type === 'cross';
-            const parry = liq && cross ? liq * (1 + (long ? 1 : -1) * (triggerBufferPct / 100)) : null;
-            const mark = mids[p.coin] || (szi !== 0 ? Math.abs(n(p.positionValue) / szi) : 0);
+          {risk.positions.map((p) => {
+            const long = p.qty > 0;
+            const dp = p.rules?.pxDecimals;
+            const refundOnly = p.margin === 'isolated' || risk.canRescue === false;
             return (
-              <tr key={p.coin} className="border-t border-ink-700/70 hover:bg-ink-800/60">
-                <td className={cx(td, 'font-sans')}>
-                  <Link href={`/trade/${encodeURIComponent(p.coin)}`} className="font-medium text-fog-100 hover:text-lime">
-                    {p.coin}
+              <tr key={`${p.symbol}:${p.margin}`} className="border-b border-deep-800 hover:bg-deep-850">
+                <td className={cx(TD, 'font-sans')}>
+                  <Link href={`/trade/${encodeURIComponent(p.coin)}`} className="flex items-center gap-2 hover:text-chalk-100">
+                    <CoinLogo coin={p.coin} size={18} />
+                    <span className="font-medium text-chalk-100">{p.coin}</span>
+                    <SideTag up={long} />
+                    <span className="num text-[11px] text-chalk-500">
+                      {p.leverage}× {p.margin === 'isolated' ? 'iso' : 'cross'}
+                    </span>
                   </Link>
-                  <span className={cx('ml-2 text-[11px]', long ? 'text-up' : 'text-down')}>
-                    {long ? 'Long' : 'Short'} {p.leverage.value}×
+                </td>
+                <td className={cx(TD, 'text-right')}>{fmtSize(Math.abs(p.qty), p.rules?.sizeDecimals ?? 4)}</td>
+                <td className={cx(TD, 'text-right')}>{fmtUsd(p.notional)}</td>
+                <td className={cx(TD, 'text-right')}>{fmtPx(p.entryPx, dp)}</td>
+                <td className={cx(TD, 'text-right')}>{fmtPx(p.markPx, dp)}</td>
+                <td className={cx(TD, 'text-right text-down')}>{fmtPx(p.liqPx, dp)}</td>
+                <td className={cx(TD, 'text-right', refundOnly ? 'text-chalk-500' : covered ? 'text-signal-400' : 'text-chalk-300')}>
+                  {refundOnly ? 'Refund only' : fmtPx(p.linePx, dp)}
+                </td>
+                <td className={cx(TD, 'text-right', toneOf(p.unrealizedPnl))}>
+                  {fmtUsd(p.unrealizedPnl, { sign: true })}
+                  <span className="ml-1.5 text-[11px] opacity-80">{fmtPct(p.roi * 100, 1, true)}</span>
+                </td>
+                <td className={cx(TD, 'text-right')}>
+                  <span className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCard(cardOf(p))}
+                      aria-label={`Share this ${p.coin} trade as a picture`}
+                      title="Share as a picture"
+                      className="flex h-6 w-6 items-center justify-center rounded-xs border border-deep-600 text-chalk-300 transition-colors hover:border-deep-500 hover:text-chalk-100"
+                    >
+                      <ShareIcon size={13} />
+                    </button>
+                    <CloseButton p={p} />
                   </span>
-                  {!cross && (
-                    <span className="ml-2 rounded-xs bg-warn-900 px-1.5 py-0.5 text-[10px] text-warn">Isolated</span>
-                  )}
-                </td>
-                <td className={cx(td, 'text-right', long ? 'text-up' : 'text-down')}>{fmtSize(Math.abs(szi), 5)}</td>
-                <td className={cx(td, 'text-right text-fog-200')}>{fmtUsd(n(p.positionValue))}</td>
-                <td className={cx(td, 'text-right text-fog-200')}>{fmtPx(p.entryPx)}</td>
-                <td className={cx(td, 'text-right text-fog-200')}>{fmtPx(mark)}</td>
-                <td className={cx(td, 'text-right text-down')}>{liq ? fmtPx(liq) : '—'}</td>
-                <td className={cx(td, 'text-right')}>
-                  {!cross ? (
-                    <span className="font-sans text-[11px] text-warn">Not shielded</span>
-                  ) : parry ? (
-                    <span className={shielded ? 'text-lime' : 'text-fog-500'}>≈ {fmtPx(parry)}</span>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-                <td className={cx(td, 'text-right', pnl >= 0 ? 'text-up' : 'text-down')}>
-                  {fmtUsd(pnl, { sign: true })}{' '}
-                  <span className="opacity-70">({fmtPct(n(p.returnOnEquity) * 100, 1, true)})</span>
-                </td>
-                <td className={cx(td, 'text-right font-sans')}>
-                  {!readOnly &&
-                    (confirm === p.coin ? (
-                      <button
-                        onClick={() => void close(p)}
-                        disabled={busy === p.coin}
-                        className="h-6 rounded-xs bg-down px-2 text-[11px] font-semibold text-white disabled:opacity-60"
-                      >
-                        {busy === p.coin ? 'Closing…' : 'Confirm close'}
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => setConfirm(p.coin)}
-                        className="h-6 rounded-xs border border-ink-600 px-2 text-[11px] text-fog-200 hover:border-ink-500"
-                      >
-                        Close
-                      </button>
-                    ))}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      {error && <p className="px-3 py-2 text-xs text-down" role="alert">{error}</p>}
+      <PnlCardDialog data={card} onClose={() => setCard(null)} />
     </>
   );
 }
 
-function Orders({
-  orders,
-  markets,
-  session,
-  readOnly,
+type OrderRow = API.Order & { algo_order_id?: number };
+
+function OpenOrders({
+  rows,
   loading,
+  cancelOrder,
+  cancelAlgoOrder,
 }: {
-  orders: OpenOrder[] | undefined;
-  markets: Market[] | undefined;
-  session: TradingSession;
-  readOnly: boolean;
+  rows: OrderRow[];
   loading: boolean;
+  cancelOrder: (orderId: number, symbol?: string) => Promise<unknown>;
+  cancelAlgoOrder: (orderId: number, symbol?: string) => Promise<unknown>;
 }) {
-  const qc = useQueryClient();
+  const rulesOf = useRulesOf();
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  if (loading) return <Empty title="Loading orders…" />;
-  if (!orders || orders.length === 0) return <Empty title="No open orders" />;
+  if (rows.length === 0) {
+    return <Empty title={loading ? 'Loading orders…' : 'No open orders'} className="py-8" />;
+  }
 
-  const cancel = async (o: OpenOrder) => {
-    const market = findMarket(markets, o.coin);
-    if (!market) return;
-    setBusy(o.oid);
+  const cancel = async (o: OrderRow) => {
+    const id = o.algo_order_id ?? o.order_id;
+    setBusy(id);
     setError(null);
     try {
-      const agent = session.agent ?? (await session.enable());
-      if (!agent) return;
-      await cancelOrder(agent, market.index, o.oid);
-      void qc.invalidateQueries({ queryKey: ['hl', 'orders'] });
+      if (o.algo_order_id != null) await cancelAlgoOrder(o.algo_order_id, o.symbol);
+      else await cancelOrder(o.order_id, o.symbol);
     } catch (e) {
-      setError(explainError(e));
+      setError(explainError(e, 'Could not cancel that order.'));
     } finally {
       setBusy(null);
     }
@@ -268,91 +223,188 @@ function Orders({
 
   return (
     <>
-      <table className="w-full min-w-[640px] border-collapse text-left">
-        <thead className="sticky top-0 z-10 bg-ink-850">
-          <tr>
-            <th className={th}>Market</th>
-            <th className={th}>Type</th>
-            <th className={cx(th, 'text-right')}>Price</th>
-            <th className={cx(th, 'text-right')}>Size</th>
-            <th className={cx(th, 'text-right')}>Filled</th>
-            <th className={cx(th, 'text-right')}>Placed</th>
-            <th className={th} />
+      {error && (
+        <p className="px-3 pt-2 text-xs text-down" role="alert">
+          {error}
+        </p>
+      )}
+      <table className="w-full border-collapse">
+        <thead className="sticky top-0 z-10 bg-deep-900">
+          <tr className="border-b border-deep-700">
+            <th className={TH}>Market</th>
+            <th className={TH}>Type</th>
+            <th className={cx(TH, 'text-right')}>Price</th>
+            <th className={cx(TH, 'text-right')}>Size</th>
+            <th className={cx(TH, 'text-right')}>Filled</th>
+            <th className={TH}>Placed</th>
+            <th className={TH} />
           </tr>
         </thead>
         <tbody>
-          {orders.map((o) => (
-            <tr key={o.oid} className="border-t border-ink-700/70 hover:bg-ink-800/60">
-              <td className={cx(td, 'font-sans')}>
-                <span className="font-medium text-fog-100">{o.coin}</span>
-                <span className={cx('ml-2 text-[11px]', o.isBuy ? 'text-up' : 'text-down')}>{o.isBuy ? 'Buy' : 'Sell'}</span>
-              </td>
-              <td className={cx(td, 'font-sans text-fog-300')}>
-                {o.type}
-                {o.reduceOnly && <span className="ml-1.5 text-[10px] text-fog-500">reduce</span>}
-              </td>
-              <td className={cx(td, 'text-right text-fog-200')}>{fmtPx(o.px)}</td>
-              <td className={cx(td, 'text-right text-fog-200')}>{fmtSize(o.origSz, 5)}</td>
-              <td className={cx(td, 'text-right text-fog-400')}>{fmtSize(o.origSz - o.sz, 5)}</td>
-              <td className={cx(td, 'text-right text-fog-500')}>{fmtDate(o.time)}</td>
-              <td className={cx(td, 'text-right font-sans')}>
-                {!readOnly && (
+          {rows.map((o) => {
+            const id = o.algo_order_id ?? o.order_id;
+            const r = rulesOf(o.symbol);
+            const coin = coinOf(o.symbol);
+            return (
+              <tr key={id} className="border-b border-deep-800 hover:bg-deep-850">
+                <td className={cx(TD, 'font-sans')}>
+                  <span className="flex items-center gap-2">
+                    <CoinLogo coin={coin} size={18} />
+                    <span className="font-medium text-chalk-100">{coin}</span>
+                    <SideTag up={o.side === 'BUY'} kind="order" />
+                  </span>
+                </td>
+                <td className={cx(TD, 'font-sans text-chalk-400')}>
+                  {String(o.type).replace(/_/g, ' ').toLowerCase()}
+                  {o.reduce_only ? ' · reduce only' : ''}
+                </td>
+                <td className={cx(TD, 'text-right')}>
+                  {o.price != null ? fmtPx(o.price, r?.pxDecimals) : o.trigger_price ? `@ ${fmtPx(o.trigger_price, r?.pxDecimals)}` : 'Market'}
+                </td>
+                <td className={cx(TD, 'text-right')}>{fmtSize(o.quantity, r?.sizeDecimals ?? 4)}</td>
+                <td className={cx(TD, 'text-right text-chalk-400')}>
+                  {fmtSize(o.total_executed_quantity ?? 0, r?.sizeDecimals ?? 4)}
+                </td>
+                <td className={cx(TD, 'text-chalk-400')}>{fmtDate(o.created_time)}</td>
+                <td className={cx(TD, 'text-right')}>
                   <button
                     onClick={() => void cancel(o)}
-                    disabled={busy === o.oid}
-                    className="h-6 rounded-xs border border-ink-600 px-2 text-[11px] text-fog-200 hover:border-ink-500 disabled:opacity-60"
+                    disabled={busy === id}
+                    className="h-6 rounded-xs border border-deep-600 px-2 text-xs font-medium text-chalk-300 transition-colors hover:border-deep-500 hover:text-chalk-100 disabled:opacity-50"
                   >
-                    {busy === o.oid ? 'Cancelling…' : 'Cancel'}
+                    {busy === id ? 'Cancelling…' : 'Cancel'}
                   </button>
-                )}
-              </td>
-            </tr>
-          ))}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
-      {error && <p className="px-3 py-2 text-xs text-down" role="alert">{error}</p>}
     </>
   );
 }
 
-function Fills({ fills, loading }: { fills: ReturnType<typeof useFills>['data']; loading: boolean }) {
-  if (loading) return <Empty title="Loading fills…" />;
-  if (!fills || fills.length === 0) return <Empty title="No fills yet" />;
+function History() {
+  const rulesOf = useRulesOf();
+  const [orders, { isLoading }] = useOrderStream({ status: OrderStatus.FILLED, size: 40 });
+  const rows = (orders ?? []) as API.Order[];
+
+  if (rows.length === 0) {
+    return <Empty title={isLoading ? 'Loading history…' : 'No filled orders yet'} className="py-8" />;
+  }
+
   return (
-    <table className="w-full min-w-[640px] border-collapse text-left">
-      <thead className="sticky top-0 z-10 bg-ink-850">
-        <tr>
-          <th className={th}>Time</th>
-          <th className={th}>Market</th>
-          <th className={th}>Direction</th>
-          <th className={cx(th, 'text-right')}>Price</th>
-          <th className={cx(th, 'text-right')}>Size</th>
-          <th className={cx(th, 'text-right')}>Closed PnL</th>
-          <th className={cx(th, 'text-right')}>Fee</th>
+    <table className="w-full border-collapse">
+      <thead className="sticky top-0 z-10 bg-deep-900">
+        <tr className="border-b border-deep-700">
+          <th className={TH}>Time</th>
+          <th className={TH}>Market</th>
+          <th className={cx(TH, 'text-right')}>Price</th>
+          <th className={cx(TH, 'text-right')}>Size</th>
+          <th className={cx(TH, 'text-right')}>Fee</th>
+          <th className={cx(TH, 'text-right')}>Realised PnL</th>
         </tr>
       </thead>
       <tbody>
-        {fills.map((f) => (
-          <tr key={f.tid} className={cx('border-t border-ink-700/70', f.liquidated && 'bg-down-900/50')}>
-            <td className={cx(td, 'text-fog-500')}>{fmtDate(f.time)}</td>
-            <td className={cx(td, 'font-sans font-medium text-fog-100')}>{f.coin}</td>
-            <td className={cx(td, 'font-sans', f.liquidated ? 'text-down' : 'text-fog-300')}>
-              {f.dir}
-              {f.liquidated && (
-                <Link href="/queue" className="ml-2 text-[11px] text-lime hover:underline">
-                  Refund queue →
-                </Link>
-              )}
-            </td>
-            <td className={cx(td, 'text-right text-fog-200')}>{fmtPx(f.px)}</td>
-            <td className={cx(td, 'text-right text-fog-200')}>{fmtSize(f.sz, 5)}</td>
-            <td className={cx(td, 'text-right', f.closedPnl > 0 ? 'text-up' : f.closedPnl < 0 ? 'text-down' : 'text-fog-500')}>
-              {f.closedPnl === 0 ? '—' : fmtUsd(f.closedPnl, { sign: true })}
-            </td>
-            <td className={cx(td, 'text-right text-fog-500')}>{fmtUsd(f.fee, { decimals: 4 })}</td>
-          </tr>
-        ))}
+        {rows.map((o) => {
+          const r = rulesOf(o.symbol);
+          const coin = coinOf(o.symbol);
+          const pnl = o.realized_pnl ?? 0;
+          return (
+            <tr key={o.order_id} className="border-b border-deep-800 hover:bg-deep-850">
+              <td className={cx(TD, 'text-chalk-400')}>{fmtDate(o.updated_time || o.created_time)}</td>
+              <td className={cx(TD, 'font-sans')}>
+                <span className="flex items-center gap-2">
+                  <CoinLogo coin={coin} size={18} />
+                  <span className="font-medium text-chalk-100">{coin}</span>
+                  <SideTag up={o.side === 'BUY'} kind="order" />
+                </span>
+              </td>
+              <td className={cx(TD, 'text-right')}>{fmtPx(o.average_executed_price, r?.pxDecimals)}</td>
+              <td className={cx(TD, 'text-right')}>{fmtSize(o.total_executed_quantity, r?.sizeDecimals ?? 4)}</td>
+              <td className={cx(TD, 'text-right text-chalk-400')}>{fmtUsd(o.total_fee, { decimals: 4 })}</td>
+              <td className={cx(TD, 'text-right', toneOf(pnl, 2, 'text-chalk-400'))}>
+                {pnl ? fmtUsd(pnl, { sign: true }) : '—'}
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
+  );
+}
+
+/** Positions, resting orders and fills, under the chart. */
+export function PositionsPanel({
+  stage,
+  risk,
+  book,
+  covered,
+}: {
+  stage: AccountStage;
+  risk: AccountRisk;
+  book: Rules;
+  /** Whether the keeper says this wallet is covered now. */
+  covered: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>('positions');
+  const ready = stage === 'ready';
+  // Read here, not in the tab, so the tab can show how many orders are resting before it is opened.
+  const [openOrders, orderActions] = useOrderStream({ status: OrderStatus.INCOMPLETE });
+  const orderRows = ready ? ((openOrders ?? []) as OrderRow[]) : [];
+
+  let body: ReactNode;
+  if (!ready) {
+    body = (
+      <Empty title={stage === 'no-wallet' ? 'Connect a wallet to see your positions' : 'Enable trading to see your positions'} className="py-8">
+        Positions, open orders and fills for this wallet appear here.
+      </Empty>
+    );
+  } else if (tab === 'positions') {
+    body =
+      risk.positions.length === 0 ? (
+        <Empty title={risk.loading ? 'Loading positions…' : 'No open positions'} className="py-8" />
+      ) : (
+        <Positions risk={risk} book={book} covered={covered} />
+      );
+  } else if (tab === 'orders') {
+    body = (
+      <OpenOrders
+        rows={orderRows}
+        loading={orderActions.isLoading}
+        cancelOrder={orderActions.cancelOrder}
+        cancelAlgoOrder={orderActions.cancelAlgoOrder}
+      />
+    );
+  } else {
+    body = <History />;
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-deep-700 px-2">
+        <Tabs
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          className="whitespace-nowrap"
+          tabs={[
+            { id: 'positions', label: 'Positions', count: ready ? risk.positions.length : 0 },
+            { id: 'orders', label: 'Open orders', count: orderRows.length },
+            { id: 'history', label: 'History' },
+          ]}
+        />
+        {ready && risk.positions.length > 0 && (
+          <span className="num shrink-0 pr-2 text-[11px] whitespace-nowrap text-chalk-500">
+            {/* The word is dropped where the tabs need the room; the number speaks for itself. */}
+            <span className="max-sm:hidden">Unrealised </span>
+            <span className={toneOf(risk.unrealizedPnl, 2, 'text-chalk-200')}>
+              {fmtUsd(risk.unrealizedPnl, { sign: true })}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+    </div>
   );
 }

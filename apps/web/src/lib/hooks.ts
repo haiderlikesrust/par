@@ -14,6 +14,26 @@ export function useMounted(): boolean {
 }
 
 /**
+ * Whether a CSS media query matches, kept up to date. False on the server
+ * and during hydration.
+ */
+export function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const m = window.matchMedia(query);
+      m.addEventListener('change', onChange);
+      return () => m.removeEventListener('change', onChange);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+/**
  * The current time, ticking every `everyMs`. Null on the server and during
  * hydration so both renders agree.
  */

@@ -1,41 +1,60 @@
-import { fromMicro, splitDeposit, toMicro } from '@parry/shared';
+import { fromMicro, splitDeposit, toMicro } from '@app/shared';
 import type { Ctx } from '../core/context';
-import { classifyTreasury } from '../core/ledger';
-import { parseMode } from '../core/snapshot';
-import { emitEvent, ledgerAdd, openSendsTotal, poolBalance, poolsTotal, setPaused } from '../db';
-import type { HlLedgerUpdate } from '../ports';
-import { HOUR, MINUTE, errMsg, num } from '../util';
+import { clearPaused, emitEvent, ledgerAdd, openSendsTotal, poolBalance, poolsTotal, setPaused } from '../db';
 import type { Sender } from './sender';
 
-/** Re-read this much history every pass; booking is idempotent, so overlap is free. */
-const OVERLAP_MS = 10 * MINUTE;
-/** A full page means there may be more. */
-const PAGE_SIZE = 500;
-const MAX_PAGES = 40;
 /** Float readings older than this are not trusted for sizing a transfer. */
 export const FLOAT_STALE_MS = 90_000;
-/** Pools and wallet may differ by this much before it counts as a mismatch. */
-const TOLERANCE_MICRO = 10_000;
 /** Consecutive mismatches before sends are paused (one can be a deposit landing mid-read). */
 const STRIKES_TO_PAUSE = 2;
 const PAUSE_SOURCE = 'pool-mismatch';
+const FEE_PAUSE_SOURCE = 'fee-reserve';
+const LAMPORTS_PER_SOL = 1_000_000_000;
+
+/** Lamports written as SOL, exactly: a balance one lamport under 0.1 reads "0.099999999", never a rounded "0.1". */
+function solText(lamports: bigint): string {
+  const per = BigInt(LAMPORTS_PER_SOL);
+  const rest = (lamports % per).toString().padStart(9, '0').replace(/0+$/, '');
+  return rest === '' ? (lamports / per).toString() : `${lamports / per}.${rest}`;
+}
+
+/** Where the treasury keeps its place and its last readings in `meta_kv`. */
+export const TREASURY_KV = {
+  /** Signature of the last move of the payout wallet that was booked. */
+  cursorSig: 'treasury_cursor_sig',
+  /** Slot of that move. A balance read at an earlier slot cannot be compared with the pools. */
+  cursorSlot: 'treasury_cursor_slot',
+  balance: 'payout_usdc_micro',
+  balanceSlot: 'payout_usdc_slot',
+  checkedAt: 'payout_checked_at',
+  feeLamports: 'payout_fee_lamports',
+} as const;
 
 export interface TreasuryResult {
   deposits: number;
   ownerOutflows: number;
-  withdrawableMicro: number | null;
+  /** The payout wallet's USDC, micro. Null when it was not read, or was read at a slot older than the last move. */
+  balanceMicro: number | null;
   mismatch: boolean;
+  /** True when the wallet's SOL is under the reserve kept for transaction fees. */
+  feeLow: boolean;
 }
 
 /**
  * Keeps the two pools equal to the money that is really in the payout
- * wallet. Every inbound USDC entry is a deposit split between the pools;
- * outbound entries are either our own sends or the owner moving funds.
+ * wallet, to the micro.
+ *
+ * The wallet's own history is the source: every transaction that changed its
+ * USDC, by signature. Money in is a deposit, split between the pools. Money
+ * out is either one of our own sends, known by its signature and by nothing
+ * else, or the owner moving funds, which comes off both pools. Each
+ * signature is booked once, however often it is read.
  */
 export class Treasury {
   private strikes = 0;
-  private readonly warned = new Set<string>();
-  private modeCheckedAt = 0;
+  /** What the last comparison found wrong, or null while the pools and the wallet agree. */
+  private mismatch: string | null = null;
+  private feeWarned = false;
   private readonly ctx: Ctx;
   private readonly sender: Sender;
 
@@ -74,36 +93,14 @@ export class Treasury {
   floatAvailableMicro(now = this.ctx.clock.now()): number {
     const { db, cfg } = this.ctx;
     if (!cfg.payoutAddress) return cfg.mode === 'dry-run' ? Math.max(0, poolsTotal(db)) : 0;
-    const w = db.kvNum('payout_withdrawable_micro');
-    const at = db.kvNum('payout_checked_at');
+    const w = db.kvNum(TREASURY_KV.balance);
+    const at = db.kvNum(TREASURY_KV.checkedAt);
     if (w === null || at === null || now - at > FLOAT_STALE_MS) return 0;
     return Math.max(0, w - this.drySendsTotal() - openSendsTotal(db));
   }
 
-  private async readLedger(payout: string, start: number): Promise<HlLedgerUpdate[]> {
-    const { exchange } = this.ctx;
-    const seen = new Set<string>();
-    const out: HlLedgerUpdate[] = [];
-    let from = start;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const batch = await exchange.ledgerUpdates(payout, from, undefined, { lane: 'critical' });
-      let last = from;
-      for (const u of batch) {
-        const key = `${u.hash}|${u.time}|${JSON.stringify(u.delta)}`;
-        if (u.time > last) last = u.time;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(u);
-      }
-      if (batch.length < PAGE_SIZE || last <= from) break;
-      from = last;
-    }
-    return out.sort((a, b) => a.time - b.time);
-  }
-
-  private bookDeposit(ref: string, ts: number, usd: number): boolean {
+  private bookDeposit(ref: string, ts: number, amount: number): boolean {
     const { db, rules } = this.ctx;
-    const amount = toMicro(usd);
     if (amount <= 0) return false;
     const split = splitDeposit(amount, rules.protectionShare);
     return db.tx(() => {
@@ -116,9 +113,8 @@ export class Treasury {
   }
 
   /** Money that left the wallet and was not one of our sends: taken from both pools in proportion. */
-  private bookOwnerOutflow(ref: string, ts: number, usd: number): boolean {
+  private bookOwnerOutflow(ref: string, ts: number, amount: number): boolean {
     const { db, log } = this.ctx;
-    const amount = toMicro(usd);
     if (amount <= 0) return false;
     return db.tx(() => {
       const protection = Math.max(0, poolBalance(db, 'protection'));
@@ -134,75 +130,99 @@ export class Treasury {
   }
 
   async runOnce(): Promise<TreasuryResult> {
-    const { db, cfg, clock, exchange, log, signer } = this.ctx;
-    const result: TreasuryResult = { deposits: 0, ownerOutflows: 0, withdrawableMicro: null, mismatch: false };
+    const { db, cfg, clock, settlement, log, signer } = this.ctx;
+    const result: TreasuryResult = { deposits: 0, ownerOutflows: 0, balanceMicro: null, mismatch: false, feeLow: false };
     const payout = cfg.payoutAddress;
     if (!payout) {
       this.ensureVirtualPool();
       return result;
     }
 
-    /* 1. replay the ledger */
-    const cursor = db.kvNum('treasury_cursor_ms') ?? 0;
-    const updates = await this.readLedger(payout, Math.max(0, cursor - OVERLAP_MS));
-    const notOurs = new Set(this.sender.reconcileWithLedger(updates));
-    const ordinals = new Map<string, number>();
-    let maxTime = cursor;
-    for (const u of updates) {
-      if (u.time > maxTime) maxTime = u.time;
-      const n = ordinals.get(u.hash) ?? 0;
-      ordinals.set(u.hash, n + 1);
-      const ref = n === 0 ? u.hash : `${u.hash}#${n}`;
-      const move = classifyTreasury(u, payout);
-      if (move.kind === 'in') {
-        if (this.bookDeposit(ref, u.time, move.usd)) {
-          result.deposits++;
-          log.info('deposit', { usd: move.usd, hash: u.hash });
+    /* 1. book every move of the wallet's USDC since the last one booked */
+    const moves = await settlement.usdcMoves(payout, db.kvGet(TREASURY_KV.cursorSig));
+    for (const m of moves) {
+      db.tx(() => {
+        if (m.deltaMicro > 0) {
+          if (this.bookDeposit(m.sig, m.time, m.deltaMicro)) {
+            result.deposits++;
+            log.info('deposit', { usd: fromMicro(m.deltaMicro), sig: m.sig });
+          }
+        } else if (m.deltaMicro < 0) {
+          // Ours only if the signature is one we signed. Who was paid, how much and when prove nothing.
+          if (!this.sender.ownOutflow(m.sig) && this.bookOwnerOutflow(m.sig, m.time, -m.deltaMicro)) result.ownerOutflows++;
         }
-      } else if (move.kind === 'out') {
-        if (notOurs.has(u) && this.bookOwnerOutflow(ref, u.time, move.usd + move.feeUsd)) result.ownerOutflows++;
-      } else if (move.kind === 'unknown' && !this.warned.has(u.hash)) {
-        this.warned.add(u.hash);
-        log.warn('unknown ledger entry on the payout wallet', { type: u.delta.type, hash: u.hash });
-      }
+        // The cursor moves with each booking, so a crash half way resumes after the last move
+        // booked. Reading one twice would change nothing anyway: every booking is keyed by signature.
+        db.kvSet(TREASURY_KV.cursorSig, m.sig);
+        db.kvSet(TREASURY_KV.cursorSlot, Math.max(m.slot, db.kvNum(TREASURY_KV.cursorSlot) ?? 0));
+      });
     }
-    if (maxTime > cursor) db.kvSet('treasury_cursor_ms', maxTime);
 
     /* 2. read the wallet */
-    const state = await exchange.clearinghouseState(payout, { lane: 'critical' });
+    const read = await settlement.usdcBalance(payout);
     const now = clock.now();
-    const withdrawable = toMicro(num(state.withdrawable));
-    result.withdrawableMicro = withdrawable;
-    db.kvSet('payout_withdrawable_micro', withdrawable);
-    db.kvSet('payout_checked_at', now);
-    if (state.assetPositions.some((p) => num(p.position.szi) !== 0) && !this.warned.has('positions')) {
-      this.warned.add('positions');
-      log.warn('the payout wallet holds positions; it must hold only idle USDC');
-    }
-    if (now - this.modeCheckedAt > HOUR) {
-      this.modeCheckedAt = now;
-      try {
-        const mode = parseMode(await exchange.userAbstraction(payout, { lane: 'misc' }));
-        db.kvSet('payout_mode', mode ?? 'unknown');
-        if (mode !== 'standard') log.warn('the payout wallet is not a standard account', { mode });
-      } catch (e) {
-        log.warn('could not read the payout wallet mode', { error: errMsg(e) });
+    const lastMoveSlot = db.kvNum(TREASURY_KV.cursorSlot) ?? 0;
+    if (read.slot < lastMoveSlot) {
+      // The node that answered is behind the history just booked. Its figure is from before
+      // the last move, so comparing it with the pools would prove nothing either way. The
+      // float is left to go stale, which stops new transfers being sized on an old reading.
+      log.warn('payout balance was read at an older slot than the last move; not compared', { slot: read.slot, lastMoveSlot });
+    } else {
+      result.balanceMicro = read.micro;
+      db.kvSet(TREASURY_KV.balance, read.micro);
+      db.kvSet(TREASURY_KV.balanceSlot, read.slot);
+      db.kvSet(TREASURY_KV.checkedAt, now);
+
+      /* 3. pools must equal the wallet, to the micro */
+      const pools = poolsTotal(db) + (signer.dryRun ? this.drySendsTotal() : 0);
+      const open = openSendsTotal(db);
+      // An open send is debited from its pool and may or may not have left the wallet yet.
+      const ok = read.micro >= pools && read.micro <= pools + open;
+      if (ok) {
+        this.strikes = 0;
+        this.mismatch = null;
+      } else {
+        this.strikes++;
+        result.mismatch = true;
+        this.mismatch = `pools hold ${fromMicro(pools).toFixed(2)} but the payout wallet has ${fromMicro(read.micro).toFixed(2)} USDC`;
+        log.error('pool mismatch', { reason: this.mismatch, strikes: this.strikes });
+        this.pauseOnMismatch(now);
       }
     }
 
-    /* 3. pools must equal the wallet */
-    const pools = poolsTotal(db) + (signer.dryRun ? this.drySendsTotal() : 0);
-    const open = openSendsTotal(db);
-    const ok = withdrawable >= pools - TOLERANCE_MICRO && withdrawable <= pools + open + TOLERANCE_MICRO;
-    if (ok) {
-      this.strikes = 0;
+    /* 4. the wallet must keep SOL for fees */
+    const lamports = await settlement.feeBalance(payout);
+    db.kvSet(TREASURY_KV.feeLamports, lamports.toString());
+    const reserve = BigInt(Math.round(cfg.feeReserveSol * LAMPORTS_PER_SOL));
+    if (lamports < reserve) {
+      result.feeLow = true;
+      const reason = `the payout wallet has ${solText(lamports)} SOL for fees, under the reserve of ${solText(reserve)} SOL`;
+      if (signer.dryRun) {
+        // A rehearsal pays no fees, so it is told and carries on.
+        if (!this.feeWarned) log.warn('fee reserve is low', { reason });
+        this.feeWarned = true;
+      } else if (setPaused(db, now, FEE_PAUSE_SOURCE, reason)) {
+        // A transaction the wallet cannot pay the fee for never lands. Better to stop and say so
+        // than to find out one rescue at a time.
+        log.error('paused', { reason });
+      }
     } else {
-      this.strikes++;
-      result.mismatch = true;
-      const reason = `pools hold ${fromMicro(pools).toFixed(2)} but the payout wallet has ${fromMicro(withdrawable).toFixed(2)} USDC`;
-      log.error('pool mismatch', { reason, strikes: this.strikes });
-      if (this.strikes >= STRIKES_TO_PAUSE && setPaused(db, now, PAUSE_SOURCE, reason)) log.error('paused', { reason });
+      this.feeWarned = false;
+      // Unlike missing USDC, this explains itself and is put right by topping the wallet up.
+      if (clearPaused(db, now, 'the payout wallet has SOL for fees again', FEE_PAUSE_SOURCE)) {
+        log.info('fee reserve restored');
+        // Only one reason for a pause is kept at a time. If money was also found missing while
+        // the fee pause stood, that pause starts now: lifting one must never hide the other.
+        this.pauseOnMismatch(now);
+      }
     }
     return result;
+  }
+
+  /** Pauses sending once the pools and the wallet have disagreed twice in a row. Never lifted here. */
+  private pauseOnMismatch(now: number): void {
+    const reason = this.mismatch;
+    if (reason === null || this.strikes < STRIKES_TO_PAUSE) return;
+    if (setPaused(this.ctx.db, now, PAUSE_SOURCE, reason)) this.ctx.log.error('paused', { reason });
   }
 }

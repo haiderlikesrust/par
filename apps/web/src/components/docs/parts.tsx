@@ -31,20 +31,20 @@ export function DocSection({
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className={cx(ANCHOR_OFFSET, 'border-t border-ink-700 py-14 first:border-t-0 first:pt-0')}
+      className={cx(ANCHOR_OFFSET, 'border-t border-deep-700 py-14 first:border-t-0 first:pt-0')}
     >
-      <div className="eyebrow text-lime">{kicker}</div>
-      <h2 id={`${id}-title`} className="group display mt-3 text-[2rem] text-fog-100 sm:text-[2.5rem]">
+      <div className="eyebrow text-signal">{kicker}</div>
+      <h2 id={`${id}-title`} className="group display mt-3 text-[1.625rem] text-chalk-100 sm:text-[2rem]">
         {title}
         <a
           href={`#${id}`}
           aria-label={`Link to “${title}”`}
-          className="num ml-3 align-middle text-lg font-normal tracking-normal text-fog-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-lime focus-visible:opacity-100"
+          className="num ml-3 align-middle text-lg font-normal tracking-normal text-chalk-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-signal focus-visible:opacity-100"
         >
           #
         </a>
       </h2>
-      {lead && <p className="mt-5 max-w-2xl text-[17px] leading-relaxed text-fog-200">{lead}</p>}
+      {lead && <p className="mt-5 max-w-2xl text-[17px] leading-relaxed text-chalk-200">{lead}</p>}
       <div className="mt-8 space-y-5">{children}</div>
     </section>
   );
@@ -52,40 +52,40 @@ export function DocSection({
 
 export function H3({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <h3 id={id} className={cx(ANCHOR_OFFSET, 'pt-5 text-lg font-semibold tracking-tight text-fog-100')}>
+    <h3 id={id} className={cx(ANCHOR_OFFSET, 'pt-5 text-lg font-semibold tracking-tight text-chalk-100')}>
       {children}
     </h3>
   );
 }
 
 export function P({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx('max-w-2xl text-[15px] leading-[1.75] text-fog-300', className)}>{children}</p>;
+  return <p className={cx('max-w-2xl text-[15px] leading-[1.75] text-chalk-300', className)}>{children}</p>;
 }
 
 /** A footnote under a table or figure. */
 export function Small({ children }: { children: ReactNode }) {
-  return <p className="max-w-2xl text-[13px] leading-relaxed text-fog-500">{children}</p>;
+  return <p className="max-w-2xl text-[13px] leading-relaxed text-chalk-500">{children}</p>;
 }
 
 /** Emphasis inside prose. */
 export function B({ children }: { children: ReactNode }) {
-  return <strong className="font-semibold text-fog-100">{children}</strong>;
+  return <strong className="font-semibold text-chalk-100">{children}</strong>;
 }
 
 /** A figure inside prose: mono, so numbers read as numbers. */
 export function N({ children }: { children: ReactNode }) {
-  return <span className="num text-fog-100">{children}</span>;
+  return <span className="num text-chalk-100">{children}</span>;
 }
 
 export function InlineCode({ children }: { children: ReactNode }) {
   return (
-    <code className="num rounded-xs border border-ink-700 bg-ink-850 px-1.5 py-0.5 text-[0.86em] text-fog-200">
+    <code className="num rounded-xs border border-deep-700 bg-deep-850 px-1.5 py-0.5 text-[0.86em] text-chalk-200">
       {children}
     </code>
   );
 }
 
-const LINK = 'text-lime underline decoration-lime/30 underline-offset-4 transition-colors hover:decoration-lime';
+const LINK = 'text-signal underline decoration-signal/30 underline-offset-4 transition-colors hover:decoration-signal';
 
 /** A link to another section of this page. */
 export function Jump({ to, children }: { to: string; children: ReactNode }) {
@@ -112,9 +112,9 @@ export const docLinkClass = LINK;
 type CalloutTone = 'key' | 'warn' | 'note';
 
 const CALLOUT: Record<CalloutTone, { box: string; title: string }> = {
-  key: { box: 'border-lime/30 bg-lime-900/50', title: 'text-lime' },
+  key: { box: 'border-signal/30 bg-signal-900/50', title: 'text-signal' },
   warn: { box: 'border-warn/30 bg-warn-900/50', title: 'text-warn' },
-  note: { box: 'border-ink-600 bg-ink-850', title: 'text-fog-100' },
+  note: { box: 'border-deep-600 bg-deep-850', title: 'text-chalk-100' },
 };
 
 function CalloutIcon({ tone }: { tone: CalloutTone }) {
@@ -148,7 +148,7 @@ export function Callout({ tone = 'note', title, children }: { tone?: CalloutTone
         <CalloutIcon tone={tone} />
         {title}
       </div>
-      <div className="mt-2 text-sm leading-relaxed text-fog-300">{children}</div>
+      <div className="mt-2 text-sm leading-relaxed text-chalk-300">{children}</div>
     </aside>
   );
 }
@@ -159,10 +159,10 @@ type Mark = 'dot' | 'yes' | 'no';
 
 function ListMark({ mark }: { mark: Mark }) {
   if (mark === 'dot') {
-    return <span className="mt-[0.7em] h-px w-3 shrink-0 bg-lime" aria-hidden="true" />;
+    return <span className="mt-[0.7em] h-px w-3 shrink-0 bg-signal" aria-hidden="true" />;
   }
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cx('mt-[0.3em] shrink-0', mark === 'yes' ? 'text-lime' : 'text-fog-500')} stroke="currentColor">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cx('mt-[0.3em] shrink-0', mark === 'yes' ? 'text-up' : 'text-chalk-500')} stroke="currentColor">
       {mark === 'yes' ? <path d="M3 8.5 6.5 12 13 4.5" /> : <path d="m4 4 8 8M12 4l-8 8" />}
     </svg>
   );
@@ -172,7 +172,7 @@ export function Bullets({ items, mark = 'dot' }: { items: ReactNode[]; mark?: Ma
   return (
     <ul className="max-w-2xl space-y-2.5">
       {items.map((item, i) => (
-        <li key={i} className="flex gap-3 text-[15px] leading-[1.7] text-fog-300">
+        <li key={i} className="flex gap-3 text-[15px] leading-[1.7] text-chalk-300">
           <ListMark mark={mark} />
           <span className="min-w-0">{item}</span>
         </li>
@@ -187,14 +187,14 @@ export function Steps({ items }: { items: { title: ReactNode; body: ReactNode }[
       {items.map((s, i) => (
         <li
           key={i}
-          className="relative flex gap-4 pb-7 before:absolute before:top-9 before:bottom-1 before:left-[13.5px] before:w-px before:bg-ink-700 last:pb-0 last:before:hidden"
+          className="relative flex gap-4 pb-7 before:absolute before:top-9 before:bottom-1 before:left-[13.5px] before:w-px before:bg-deep-700 last:pb-0 last:before:hidden"
         >
-          <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-lime/40 bg-lime-900 text-xs text-lime">
+          <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-signal/40 bg-signal-900 text-xs text-signal">
             {i + 1}
           </span>
           <div className="min-w-0 pt-0.5">
-            <div className="text-[15px] font-semibold text-fog-100">{s.title}</div>
-            <div className="mt-1.5 text-sm leading-relaxed text-fog-400">{s.body}</div>
+            <div className="text-[15px] font-semibold text-chalk-100">{s.title}</div>
+            <div className="mt-1.5 text-sm leading-relaxed text-chalk-400">{s.body}</div>
           </div>
         </li>
       ))}
@@ -216,15 +216,15 @@ export function Facts({ items, cols = 3 }: { items: Fact[]; cols?: 2 | 3 }) {
   return (
     <dl
       className={cx(
-        'grid gap-px overflow-hidden rounded-lg border border-ink-700 bg-ink-700 sm:grid-cols-2',
+        'grid gap-px overflow-hidden rounded-lg border border-deep-700 bg-deep-700 sm:grid-cols-2',
         cols === 3 && 'xl:grid-cols-3',
       )}
     >
       {items.map((f) => (
-        <div key={f.label} className="bg-ink-850 p-5">
+        <div key={f.label} className="bg-deep-850 p-5">
           <dt className="eyebrow">{f.label}</dt>
-          <dd className={cx('num mt-2.5 text-xl', f.accent ? 'text-lime' : 'text-fog-100')}>{f.value}</dd>
-          {f.note && <dd className="mt-1.5 text-[13px] leading-relaxed text-fog-400">{f.note}</dd>}
+          <dd className={cx('num mt-2.5 text-xl', f.accent ? 'text-signal' : 'text-chalk-100')}>{f.value}</dd>
+          {f.note && <dd className="mt-1.5 text-[13px] leading-relaxed text-chalk-400">{f.note}</dd>}
         </div>
       ))}
     </dl>
@@ -234,11 +234,11 @@ export function Facts({ items, cols = 3 }: { items: Fact[]; cols?: 2 | 3 }) {
 /** Term and meaning, side by side on wide screens. */
 export function Terms({ items }: { items: { term: ReactNode; body: ReactNode }[] }) {
   return (
-    <dl className="divide-y divide-ink-700/70 border-y border-ink-700/70">
+    <dl className="divide-y divide-deep-700/70 border-y border-deep-700/70">
       {items.map((t, i) => (
         <div key={i} className="grid gap-1 py-4 sm:grid-cols-[11rem_1fr] sm:gap-6">
-          <dt className="text-[15px] font-medium text-fog-100">{t.term}</dt>
-          <dd className="text-sm leading-relaxed text-fog-400">{t.body}</dd>
+          <dt className="text-[15px] font-medium text-chalk-100">{t.term}</dt>
+          <dd className="text-sm leading-relaxed text-chalk-400">{t.body}</dd>
         </div>
       ))}
     </dl>
@@ -260,11 +260,11 @@ export function DocTable({
   minWidth?: string;
 }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-ink-700">
+    <div className="overflow-x-auto rounded-lg border border-deep-700">
       <table className="w-full border-collapse text-left text-sm" style={{ minWidth }}>
         <caption className="sr-only">{caption}</caption>
         <thead>
-          <tr className="border-b border-ink-700 bg-ink-850">
+          <tr className="border-b border-deep-700 bg-deep-850">
             {head.map((h, i) => (
               <th key={i} scope="col" className="eyebrow px-4 py-3 font-normal whitespace-nowrap">
                 {h}
@@ -272,16 +272,16 @@ export function DocTable({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-ink-700/70">
+        <tbody className="divide-y divide-deep-700/70">
           {rows.map((row, i) => (
             <tr key={i}>
               {row.map((cell, j) =>
                 j === 0 ? (
-                  <th key={j} scope="row" className="px-4 py-3.5 align-top font-medium whitespace-nowrap text-fog-100">
+                  <th key={j} scope="row" className="px-4 py-3.5 align-top font-medium whitespace-nowrap text-chalk-100">
                     {cell}
                   </th>
                 ) : (
-                  <td key={j} className="px-4 py-3.5 align-top leading-relaxed text-fog-300">
+                  <td key={j} className="px-4 py-3.5 align-top leading-relaxed text-chalk-300">
                     {cell}
                   </td>
                 ),
@@ -311,8 +311,8 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
           .catch(() => undefined);
       }}
       className={cx(
-        'num rounded-xs px-2 py-1 text-[11px] tracking-wide uppercase transition-colors',
-        copied ? 'text-lime' : 'text-fog-500 hover:bg-ink-800 hover:text-fog-200',
+        'rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+        copied ? 'text-up' : 'text-chalk-500 hover:bg-deep-800 hover:text-chalk-200',
       )}
     >
       <span aria-live="polite">{copied ? 'Copied' : label}</span>
@@ -322,12 +322,12 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 
 export function Code({ label, children }: { label: string; children: string }) {
   return (
-    <div className="max-w-2xl overflow-hidden rounded-lg border border-ink-700 bg-ink-950">
-      <div className="flex items-center justify-between border-b border-ink-700 py-1.5 pr-2 pl-4">
+    <div className="max-w-2xl overflow-hidden rounded-lg border border-deep-700 bg-deep-950">
+      <div className="flex items-center justify-between border-b border-deep-700 py-1.5 pr-2 pl-4">
         <span className="eyebrow">{label}</span>
         <CopyButton text={children} />
       </div>
-      <pre className="overflow-x-auto p-4 text-[12.5px] leading-relaxed text-fog-200">
+      <pre className="overflow-x-auto p-4 text-[12.5px] leading-relaxed text-chalk-200">
         <code className="font-mono">{children}</code>
       </pre>
     </div>
@@ -337,12 +337,12 @@ export function Code({ label, children }: { label: string; children: string }) {
 /** Named quantities and how each is worked out. */
 export function Formula({ rows }: { rows: { name: string; equals: string }[] }) {
   return (
-    <dl className="max-w-2xl overflow-x-auto rounded-lg border border-ink-700 bg-ink-950 px-5 py-4">
+    <dl className="max-w-2xl overflow-x-auto rounded-lg border border-deep-700 bg-deep-950 px-5 py-4">
       {rows.map((r) => (
         <div key={r.name} className="num flex gap-3 py-1 text-[13px] leading-6 whitespace-nowrap">
-          <dt className="w-28 shrink-0 text-lime">{r.name}</dt>
-          <dd className="text-fog-200">
-            <span className="mr-3 text-fog-500">=</span>
+          <dt className="w-28 shrink-0 text-signal">{r.name}</dt>
+          <dd className="text-chalk-200">
+            <span className="mr-3 text-chalk-500">=</span>
             {r.equals}
           </dd>
         </div>
@@ -355,14 +355,14 @@ export function Formula({ rows }: { rows: { name: string; equals: string }[] }) 
 
 export function Faq({ items }: { items: { q: string; a: ReactNode }[] }) {
   return (
-    <div className="max-w-2xl border-t border-ink-700">
+    <div className="max-w-2xl border-t border-deep-700">
       {items.map((item) => (
-        <details key={item.q} className="group border-b border-ink-700">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[15px] font-medium text-fog-100 transition-colors hover:text-lime [&::-webkit-details-marker]:hidden">
+        <details key={item.q} className="group border-b border-deep-700">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[15px] font-medium text-chalk-100 transition-colors hover:text-signal [&::-webkit-details-marker]:hidden">
             {item.q}
-            <ChevronDown className="shrink-0 text-fog-500 transition-transform group-open:rotate-180" />
+            <ChevronDown className="shrink-0 text-chalk-500 transition-transform group-open:rotate-180" />
           </summary>
-          <div className="pr-8 pb-5 text-sm leading-relaxed text-fog-400">{item.a}</div>
+          <div className="pr-8 pb-5 text-sm leading-relaxed text-chalk-400">{item.a}</div>
         </details>
       ))}
     </div>

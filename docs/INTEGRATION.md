@@ -1,0 +1,244 @@
+# Integration facts: Orderly, Solana, Meteora, Jupiter
+
+What the code relies on, where each fact comes from, and how sure we are.
+Checked 2026-12-06; what the keeper's live adapters rely on was added 2026-12-07. Marks: **[live]** measured or called by us, **[docs]** read in official docs or source, **[open]** not proven yet.
+
+## Orderly
+
+**Endpoints**
+
+| | Mainnet | Testnet |
+| --- | --- | --- |
+| REST | `https://api.orderly.org` | `https://testnet-api.orderly.org` |
+| Public stream | `wss://ws-evm.orderly.org/ws/stream/{account_id}` [docs] | `wss://testnet-ws-evm.orderly.org/ws/stream/{account_id}` |
+| Private stream | `wss://ws-private-evm.orderly.org/v2/ws/private/stream/{account_id}` [docs] | `wss://testnet-ws-private-evm.orderly.org/v2/ws/private/stream/{account_id}` |
+| Solana chain id | `900900900` | `901901901` |
+| Builder console | `https://dex.orderly.network` | `https://testnet-dex.orderly.network` |
+
+- The public stream wants an account id Orderly knows: with a made-up one, or one worked out for a wallet that never registered, the socket is closed at once (code 1000). Orderly's SDK uses one shared id for public topics, `OqdphuyCtYWxwzhxyLLjOWNdFP7sQt8RPWzmb5xY`, and it works on both networks; the keeper uses it too (`PUBLIC_STREAM_ID` in `adapters/live/orderly.ts`), because the payout wallet has no Orderly account. Subscribe with `{ id, event: "subscribe", topic: "markprices" }`; messages are `{ topic, ts, data: [{ symbol, price }] }`. [live]
+- Is a broker id real: `GET /v1/public/broker/name?broker_id=X` answers 200 with a row when it is, and HTTP 500 with code `-1101` when it is not. [live]
+
+**Accounts**
+- A Solana wallet registers with `POST /v1/register_account` and `POST /v1/orderly_key`, `chainType: "SOL"`; the wallet signs a text message (ed25519), not EIP-712. [docs]
+- What the wallet signs, for registration, a new key, a withdrawal and a PnL settlement alike: the 64 ASCII characters of a keccak256 digest written as hex with no `0x`. The signature goes up as `0x` hex. So a wallet shows the user 64 letters and digits, not a readable sentence. [live, testnet]
+- `account_id = keccak256(32-byte public key ‖ keccak256(utf8 broker_id))`, written as 0x hex. Recomputed for three live accounts. [live]
+- An account belongs to one broker id. The same wallet on another front-end is a different account.
+- The "Orderly key" is an ed25519 key made in the browser and bound by a wallet-signed message; scopes `read` and `trading`; at most 365 days. Withdrawals also need a wallet signature, so the key alone cannot withdraw. [docs]
+
+**Reading, with no login** — `POST /v1/public/query` with a `type`:
+
+| type | weight | what it gives |
+| --- | --- | --- |
+| `platformPositions` | 20 | Every open position; filters `broker_id`, `symbol`, `min_notional`; up to 5000 rows a page. Fields: `address`, `account_id`, `broker_id`, `symbol`, `side`, `position_qty`, `notional`, `average_open_price`, `mark_price`, `est_liq_price` (can be null), `unrealized_pnl`, `unsettled_pnl`, `leverage`, `margin_mode`, `opened_at` [live] |
+| `accountState` | 5 | One account (by `address`, optional `broker_id` / `account_id`): collateral and positions |
+| `positionContext` | 2 | One account's positions with context |
+| `liquidations` | 2 | By symbol: `address`, `account_id`, `broker_id`, `side`, `position_qty`, `notional`, `mark_price`, `timestamp`. No loss figure |
+| `rateLimitStatus` | 0 | What is left of the budget |
+
+- Budget: 1200 weight a minute per IP; a 429 carries `Retry-After`; answers are cached about 5 seconds. Solana addresses are accepted and returned (base58). [live]
+- Paging is by cursor: send `limit`, read `next_cursor` from the answer, send it back as `cursor`. There is no page number. Numbers come as decimal strings. `est_liq_price` of `"0"` means none. An unknown broker gives an empty list and `success: true`, not an error. [live]
+- `ts` in an answer is the moment Orderly sent it, not the age of the figures in it. Nothing says how old the figures are, so the keeper stamps an account with its own clock, taken just before the request left. Orderly's clock read about 2 s behind this machine's on 2026-12-07. [live]
+- `accountState` for a wallet with no account under the broker: HTTP 404, code `ADDRESS_NOT_FOUND`. **The address lookup ignores letter case**: a lower-cased base58 address finds the same account, and base58 is case-sensitive, so two different wallets could be confused. The keeper checks the `account_id` in every answer against the one it worked out itself and treats a mismatch as "no account". [live]
+- `liquidations` has no row id, and ignores a time filter and a broker filter; `limit` up to 500, newest first. **One liquidation is several rows**: the account that lost the position; then, 27 ms to 2 s later, whoever took it (a liquidator, the insurance fund under broker `root`, or ordinary traders it was pushed onto) with the opposite `side` and the same quantity; then a zero-quantity insurance row. **`side` is the direction that row traded, not the side of the position lost: a liquidated long shows as `SHORT`.** The docs say the reverse. Checked against the fills of 14 accounts (one: net fills of −3.25307 BTC, shown as 8 rows marked `LONG` adding up to 3.25307). The keeper pairs each taker row with the earlier row of the same market and quantity, opposite side and another account, at most 30 s before it, and drops the taker and the zero rows; that rule explained all 4,000 rows read. The 30 s is a judgement (the longest gap seen was 1.95 s). [live, mainnet]
+- The test network also lists liquidation rows with every figure null (`side`, `position_qty`, `notional`, `mark_price`): 70 of the 200 newest SOL rows on 2026-12-07, all four days old, all of one EVM account under broker `orderly`. None seen on mainnet. The keeper leaves such a row out, and warns once if it falls inside the time it was asked about. [live, testnet]
+- Do not size anything from `accountState.free_collateral` or `maintenance_margin_ratio`: both are approximations. Compute margins from positions. [docs]
+- Market rules: `GET /v1/public/info/{symbol}` gives `base_imr`, `base_mmr`, `imr_factor`; `GET /v1/public/futures` gives `24h_amount`, `open_interest`, `mark_price`. [live]
+- Mark prices: public stream topic `markprices`, once a second. Other users' positions cannot be streamed without their key, except through the Broker Data Stream, which Orderly must switch on for a broker. [docs]
+
+**Margin rules** [docs; liquidation price formula reproduced on a live account]
+```
+IMR_i = max(1 / leverage setting, base IMR_i, IMR factor_i × |notional_i|^0.8)
+MMR_i = max(base MMR_i, (base MMR_i / base IMR_i) × IMR factor_i × |notional_i|^0.8)
+account margin ratio = total collateral value / Σ|notional_i|      (collateral = balance + unrealised PnL)
+liquidated when the ratio is below the notional-weighted MMR, at mark price
+est. liquidation price = max(mark + (collateral − Σ|notional| × MMR) / (|Q_i| × MMR_i − Q_i), 0)
+```
+- BTC, ETH, SOL: base IMR 1% (100×), base MMR 0.6%. IMR factors: BTC 9.10e-8, ETH 1.724e-7, SOL 1.0667e-6. [live]
+- Liquidation is partial: enough is handed to liquidators to restore the IMR. Fee 0.6% of the liquidated notional on BTC/ETH/SOL (1.2% or 1.5% on most others: see "Markets on mainnet"). [docs, live]
+- Withdrawable = balance − total initial margin (open orders included) − positive unrealised PnL. The docs disagree with themselves when PnL is negative. [open]
+- Leverage is set per symbol and margin mode (`POST /v1/client/leverages`), up to `1 / base IMR`. Raising it lowers the initial margin and so frees collateral.
+- Isolated margin exists. Money added to the account reaches cross positions only.
+
+**Markets on mainnet** [live, 2026-12-06] — `GET /v1/public/info`, one row a market
+- 144 perpetual markets. By top leverage (`1 / base_imr`): 100× on 4 (BTC, ETH, SOL, and one that belongs to a single broker), 50× on 3, 20× on 27, 10× on 106, 5× on 4. "Up to 100×" is true of three markets we can list; most of the list tops out at 10×.
+- Only 67 of the 144 are open to every front end (`broker_id: null`). The other 77 each belong to one broker (74 of them to the same one) and other front ends cannot trade them. The site lists a market only when `broker_id` is null or ours (`lib/venue/public.ts`, `lib/venue/markets.ts`).
+- The liquidation fee is set per market, in `std_liquidation_fee`: 0.6% on BTC, ETH and SOL, 0.7% on one market, 1.2% on 64, 1.5% on 76. `liquidator_fee` is half of it (the liquidator's share; the rest goes to the insurance fund). A refund's fee part is read from the market's own row, never assumed to be 0.6% (`MarketSpec.liquidationFee`, used in `jobs/liquidations.ts` and on the site in `lib/venue/shape.ts`).
+
+**Adding margin to someone else's account**
+- Solana vault program `ErBmAD61mGFKvrFNaTJuxoPwqrS8GgtwtqJTJVjFWx9Q` (devnet `9shwxWDUNhtwkHocsUAmrNAQfBH2DHh4njdAEdHZZkF2`), instruction `deposit` with `DepositParams { account_id[32], broker_hash[32], token_hash[32], user_address[32], token_amount u64 }` and `OAppSendParams { native_fee, lz_token_fee }`. One signer pays the USDC from its own token account plus the cross-chain fee. The program checks that the three ids agree with each other, not that the signer is the user. [docs, by reading the source]
+- **Is such a deposit credited to the other account? Yes, on the evidence; our own run is still owed.** Orderly's own test faucet works exactly this way: its wallet `4VDbQGnvBWWbfBmnMRKBBPBjaWhx4zVCk5KhZmCmJf9a` signs the vault `deposit` and names the claimant in `user_address`, and the claimant's account is credited. The instruction we build by hand matches the faucet's byte for byte, and our A-pays-for-B transaction simulates clean (`err: null`). The live A→B send waits for devnet SOL (see "Proofs"). [live for the faucet, simulated for ours]
+- What marks the credit: the event `AccountDepositSol(accountId, depositNonce, eventId, pubkey, tokenHash, tokenAmount, srcChainId, srcChainDepositNonce, brokerHash)` on Orderly's own chain, from the Ledger contract, with `accountId` as the first topic. After it, `GET /v1/client/holding` and the public `accountState` show the balance. `srcChainDepositNonce` equals the `VaultDeposited` nonce in the Solana transaction's logs, so one deposit can be followed end to end. [live, testnet]
+- Reading that event with `eth_getLogs` and no library: four topics, of which topic 0 is `0x5616dca7…c594` (written out in `adapters/live/orderly.ts`) and topic 1 the account id; the deposit nonce and the event id are the other two. The data is six words, from 0: wallet public key, token hash, amount, source chain id (`900900900` / `901901901`), source chain deposit nonce, broker hash. The keeper checks the contract, topics 0 and 1, the chain id (word 3) and the nonce (word 4), and skips a log marked `removed`. Orderly's chain makes a block every 2 s on both networks and answered a 5,000,000-block range in 0.7 s with no range limit met; the keeper looks back 14 days in pieces of 200,000 blocks, newest first, and cuts a piece into quarters if a node refuses the range. On mainnet, deposit `5UvgDoTL…` (nonce 78233) was credited 21 s after it landed. [live, both networks]
+- `VaultDeposited`, as the vault program writes it into the transaction's logs (`Program data:`, base64), 168 bytes: discriminator[8] `3b3e2bc8dc686443`, `account_id`[32], `broker_hash`[32], `user_address`[32], `token_hash`[32], `src_chain_id` u128 LE, `token_amount` u64 LE, `src_chain_deposit_nonce` u64 LE at byte 160. Only a line the vault program itself wrote counts. [docs for the layout, live for the bytes: devnet nonce 6406, mainnet nonce 78233]
+- Time, testnet: Solana transaction to the Ledger event 15 to 23 s when the line is clear. **One deposit took 78 min 53 s**: delivery is in order, so one stuck message holds back every deposit behind it, ours included. A rescue must be treated as "sent, not yet landed" for as long as that takes, and never be sent twice. [live]
+- Time, mainnet: 861 real deposits from Solana, 2026-11-22 to 2026-12-06: fastest 19 s, 10% under 23 s, median 26 s, 90% under 32 s, 99% under 51 s, slowest 136 s (Solana transaction to arrival on Orderly's chain). [live] Source: `https://scan.layerzero-api.com/v1/messages/oapp/30213/0xCecAe061aa078e13b5e70D5F9eCee90a3F2B6AeA` (Solana is endpoint 30168, Orderly 30213).
+- Cost: mainnet about 0.017 to 0.019 SOL of LayerZero fee per deposit, plus the transaction fee. Devnet quotes 207,593 lamports (212,593 all in). Orderly's own deposit fee is 0. The `native_fee` passed in is a ceiling: only the quoted fee is charged, so pass the quote plus a margin.
+- Errors met in simulation: 6004 `InvalidAccountId` (the account id does not match the wallet and broker named), 3012 `AccountNotInitialized` on `allowed_broker` (that broker id is not switched on in the vault), 6007 for an amount of 0.
+- The EVM routes (a per-account receiver address, `depositTo`) do not work for accounts opened with a Solana wallet. [docs]
+
+*The deposit, piece by piece* (devnet values; the same seeds on mainnet with the mainnet ids):
+```
+transaction: version 0, with the lookup table; two instructions:
+  ComputeBudget.setComputeUnitLimit(400_000)
+  vault.deposit
+
+data  = sha256("global:deposit")[0..8]   (f223c68952e1f2b6)
+      ‖ account_id[32] ‖ keccak256(broker_id) ‖ keccak256("USDC") ‖ credited wallet's public key[32]
+      ‖ amount u64 LE ‖ native_fee u64 LE ‖ lz_token_fee u64 LE (0)
+
+fee quote: simulate vault.oapp_quote (same params, no fee fields); the first u64 of its return data is native_fee
+
+programs: endpoint 76y77prsiCMvXMjuoZ5VRrhG5qYBrUMYTE5WgHqgjEn6, send library (ULN302) 7a4WjyR8VZ7yZz5XJAKm39BUGn5iT9CKcv2pmG9tdXVH,
+          executor 6doghB248px58JSSwG4qejQ46kFMW4AMj7vzJnWZHNZn, price feed 8ahPGPjEbpgGaZx2NV1iG5Shj7TDwvsjkEDcGWjt94TP,
+          DVN HtEYV4xB4wvsj5fgTkcfuChYpvGYzgzwvNhgDZQNh7wW
+eid  = Orderly's LayerZero endpoint id as 4 bytes, big-endian (testnet 40200, mainnet 30213)
+peer = Orderly's SolConnector address left-padded to 32 bytes (testnet 0x5Bf771A65d057e778C5f0Ed52A0003316f94322D)
+
+seeds, vault program:   oapp ["OApp"] · authority ["VaultAuthority"] · peer ["Peer", oapp, eid] · options ["EnforcedOptions", oapp, eid]
+                        broker ["Broker", keccak256(broker_id)] · token ["Token", keccak256("USDC")]
+seeds, endpoint:        sendLibConfig ["SendLibraryConfig", oapp, eid] · defaultSendLibConfig ["SendLibraryConfig", eid]
+                        sendLibInfo ["MessageLib", uln] · settings ["Endpoint"] · nonce ["Nonce", oapp, eid, peer] · events ["__event_authority"]
+seeds, send library:    uln ["MessageLib"] · sendConfig ["SendConfig", eid, oapp] · defaultSendConfig ["SendConfig", eid] · events ["__event_authority"]
+seeds, workers:         executor ["ExecutorConfig"] · price feed ["PriceFeed"] · DVN ["DvnConfig"]
+
+accounts, in order (s = signs, w = writable):
+   0 payer (s, w)                 1 payer's USDC account (w)      2 authority (w)              3 authority's USDC account (w)
+   4 USDC mint                    5 peer                          6 options                    7 oapp
+   8 broker                       9 token                        10 token program             11 associated token program
+  12 system program
+  then, passed through to LayerZero:
+  13 endpoint program            14 oapp                         15 send library program      16 sendLibConfig
+  17 defaultSendLibConfig        18 sendLibInfo                  19 settings                  20 nonce (w)
+  21 endpoint events             22 endpoint program             23 uln                       24 sendConfig
+  25 defaultSendConfig           26 payer again (s)              27 send library program      28 system program
+  29 send library events         30 send library program         31 executor program          32 executor (w)
+  33 price feed program          34 price feed                   35 DVN program               36 DVN (w)
+  37 price feed program          38 price feed
+```
+Devnet has one verifier (DVN); mainnet has three, so a mainnet deposit has 47 accounts where devnet has 39. The first 31 (0 to 30 above) follow the seeds on both (mainnet peer `0xCecAe061aa078e13b5e70D5F9eCee90a3F2B6AeA`, eid 30213). **The tail is read from the chain, not written down** (`readRoute` in `adapters/live/vault.ts`), by LayerZero's own rule:
+- Read the send library's `SendConfig` for this app (`["SendConfig", eid, oapp]`) and the default one (`["SendConfig", eid]`). A verifier count of 0 in the app's own config means "use the default list", 255 means "none"; an executor of all zeros means "use the default executor".
+- The tail is the executor, then the required verifiers, then the optional ones. Each is four accounts: the program that owns its config account, the config account (writable), the program that owns its price feed, the price feed.
+- Mainnet today: the app's own config names three verifiers, `4VDjp6XQaxoZf5RGwiPU9NR1EXSZn2TP4ATMmiSzLfhb`, `7jMeX5mzXnSSKYd8DxBDP4xMnkNFZZZm5W28FWUTbwU3`, `GPjyWr8vCotGuFubDpTxDxy9Vj1ZeEN4F2dwRmFiaGab`; the default list has four. The rule rebuilds a real mainnet deposit (`5UvgDoTL…`, broker `raydium`, 47 accounts) and Orderly's devnet faucet deposit (`4XEL8puQ…`, 39 accounts) byte for byte: `test/live-payments.test.ts`. [live]
+- Compute units: 346,303 used by a real mainnet deposit, 225,576 by the devnet faucet's. The keeper allows 500,000 and 400,000. Wallets put the compute-budget instruction after the vault instruction and allow 800,000; the order does not matter. [live]
+- A simulated 1 USDC deposit from a funded mainnet wallet to another wallet's account, built by the keeper: no error, 346,345 units, 902 bytes, LayerZero fee 0.016839 SOL, 0.016849 SOL out in all. Not signed, not sent. [simulated, mainnet]
+
+**Moving money inside Orderly (instant)**
+- `POST /v2/internal_transfer` moves USDC from one Orderly account to another with no chain in between. On the test network, from an account opened with an EVM wallet to an account opened with a Solana wallet: accepted in 443 and 477 ms, and listed as `COMPLETED` about half a second after it was made. Brokers `woofi_pro` and `demo`, nobody asked to whitelist anything. [live, testnet]
+- The sender's wallet signs each transfer (EVM: EIP-712 `InternalTransfer { receiver bytes32, token string, amount uint256, transferNonce uint64 }` on the domain `{ name "Orderly", version "1", chainId, verifyingContract: the Ledger }`), with the nonce from `GET /v1/transfer_nonce`; the request itself is signed with the Orderly key. History: `GET /v1/internal_transfer_history?side=OUT`.
+- Not tried: a sender that is a Solana wallet, and mainnet. The docs say a transfer between two accounts of one broker needs that broker to be "whitelisted" and do not say who grants it. **This is the question for Orderly that matters most: half a second instead of half a minute decides whether rescues work at high leverage.** [open]
+
+**Taking money out**
+- A withdrawal needs the wallet's signature as well as the Orderly key. Fee 1 USDC, taken from the amount: 5 asked for, 4 arrive. [live, testnet]
+- It lands on Solana as one transaction of the vault program (instruction `LzReceive`), signed and paid for by Orderly's relayer, in which the vault's USDC account goes down and the holder's USDC account goes up by the same amount. **Orderly creates the holder's USDC account if there is none**: both test wallets held no SOL and no USDC account. Request to arrival: 26 to 31 s in the runs we timed. [live, devnet: `4HWreS8G8KBGUesKrAwzudxLBR15fabbVtgBKq1NomM3AGvofFV18eGzJQqdkobbmigJbqZuF6MEPe8ZmWb6Hzy1`, `2Ga3kQiDiyPi6dKhnXkyCzcnPWPF2MfrEowyRHxTRt8jmsWwPTXTL8xiqhAvMocWuafjDoLH2CKuKnfNv3p72DLZ`]
+- So the keeper sees a holder's withdrawal exactly, on chain: a transaction on the holder's USDC account in which the vault's USDC account falls by the amount. Money moved inside Orderly (the instant transfer above) is not visible this way.
+- The same on mainnet: `zE1vCvnR…` paid 836 USDC for a withdrawal of 837 (fee 1). **Mainnet withdrawals are version 1 transactions**: `getTransaction` must be asked with `maxSupportedTransactionVersion: 1`, or it refuses them. web3.js 1.99 reads them. [live]
+- Which account the money left is in the vault's event `VaultWithdrawn`, 217 bytes: discriminator[8] `ee09dbacbc4d4868`, `account_id`[32], `sender_chain_type` u8, `sender`[32], `receiver`[32], `broker_hash`[32], `token_hash`[32], `token_amount` u64 LE, `fee` u128 LE, `chain_id` u128 LE, `withdraw_nonce` u64 LE. `token_amount − fee` arrives. One wallet can have an account under several brokers, and all of them pay into the same USDC account, so the keeper counts a payout only when the event's `account_id` is the wallet's account under our broker. A vault payout whose event cannot be read is counted, with a warning: counting too much makes a refund smaller, counting too little would overpay. [docs for the layout, live for the bytes]
+- Not seen by the keeper: a withdrawal sent to another wallet, and a withdrawal in a token other than USDC. [open]
+- Our own refunds are plain USDC transfers and get no such help: the keeper must create the holder's USDC account itself when it is missing, and pay the rent for it.
+
+**Solana addresses (mainnet / devnet)**
+
+| | Mainnet | Devnet |
+| --- | --- | --- |
+| USDC mint | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` |
+| Vault program | `ErBmAD61mGFKvrFNaTJuxoPwqrS8GgtwtqJTJVjFWx9Q` | `9shwxWDUNhtwkHocsUAmrNAQfBH2DHh4njdAEdHZZkF2` |
+| Vault authority | `2AoLiH5kVBG2ot1qKoh4ro8F95KQb7HEBbJmkxrwYBec` | `CT9AgCVpWQCuPyVMriYKxTdrkH5DFmn2oiYhGKcNwPCm` |
+| OApp config | `4ffJMy1qwt9bD9r9Ty1VsdYECaDR88sP6JD1EFM7T1Np` | `5YsvfmqrMY9KWskY1e1uU2haJJZZHK7UAw8V6qpDsYm5` |
+| Vault USDC account | `77puyQ4K4ov82qzBuda4q9iMh2Ux49YnnBNWqxQkcrXE` | `HL4NkDbY9FgQySWJwpK92W8iXq1b5wovLvL7K3roedCj` |
+| Lookup table | `8iq7xCQt3bLdRRn4A46d5GuaXYinBoiAhbe2sUmZVzwg` | `BbGKfxuPwDmu58BjPpd7PMG69TqnZjSpKaLDMgf9E9Dr` |
+
+Orderly's own chain: id 291, `https://rpc.orderly.network`, Ledger `0x6F7a338F2aA472838dEFD3283eB360d4Dff5D203`. Contract ABIs: `github.com/OrderlyNetwork/contract-evm-abi`. Solana vault source: `github.com/OrderlyNetwork/solana-vault`.
+
+**Builders**
+- A broker id costs a one-time $10 through Orderly One; no staking. A custom front-end with the SDK is allowed at every tier. [docs]
+- Base taker fee 3 bps (Public tier). The builder sets its own rate at or above the base (`POST /v1/broker/fee_rate/default`, 0.1 bps steps) and keeps the difference, settled daily to the builder's admin account.
+- Whether a new broker id is switched on for the Solana vault automatically: [open].
+- SDK, all 3.4.2 on 2026-11-24: `@orderly.network/hooks`, `types`, `core`, `net`, `utils`, `default-solana-adapter`; `@orderly.network/perp` 5.4.2 (pure formulas). The hooks have no UI dependency.
+- On the `demo` broker the taker and maker fee both read 10 bps. `useAccountInfo()` gives fee rates in bps.
+
+**Test network**
+- Brokers `demo` and `woofi_pro`. Solana devnet is chain `901901901`; Orderly's test chain is id 4460, `https://testnet-rpc.orderly.org`, Ledger `0x1826B75e2ef249173FC735149AE4B8e9ea10abff`; LayerZero's test explorer is `https://scan-testnet.layerzero-api.com/v1`.
+- Test USDC for a Solana wallet: `POST https://testnet-operator-sol.orderly.org/v1/faucet/usdc` with `{ user_address, broker_id }`. It was empty on 2026-12-06 (`… failed with err: Some(InstructionError(0, Custom(1)))`), and it answers HTTP 200 with `success: false`.
+- The way round: an EVM wallet on Arbitrum Sepolia (`chain_id "421614"`) registers, claims from `POST https://testnet-operator-evm.orderly.org/v1/faucet/usdc` with `{ chain_id, user_address, broker_id }` (1,000 test USDC, credited 35 s later), and passes it to the Solana wallet's account with an internal transfer. [live]
+- Devnet SOL is the missing piece for anything that sends a Solana transaction (a deposit, a pool): the RPC faucet is closed (HTTP 410) and the web faucet needs a login.
+
+**Size:** about $23M traded in 24 hours on 2026-12-06 (BTC $8M, SOL $1M). [live]
+
+## The site and Orderly's SDK
+
+Proven on the test network through our own screens with a Solana wallet: connect, enable trading, set leverage, market and limit orders, cancel, close, withdraw, settle PnL. [live]
+
+- **What the wallet is asked for.** Enabling trading: two signatures (the account, then the trading key). A withdrawal: one. Settling PnL: one. Leverage, orders and cancels: none, the trading key in the browser signs them. A return visit reconnects and asks for nothing.
+- **The trading key** has scope `read,trading`, lasts 365 days and lives in the browser's local storage (`orderly_<network>_<address>`). It cannot withdraw.
+- **Where the SDK loads.** `OrderlyConfigProvider` renders nothing until it has run in a browser, so nothing inside it can be server-rendered. It wraps the trading screen only (`components/venue/OrderlyProviders.tsx`); the wallet layer that every page needs is separate and light (`components/venue/WalletProviders.tsx`). In the production build the SDK is one chunk of about 2 MB before compression, loaded by `/trade/[coin]` and by no other page. Any page that imports from `@orderly.network/hooks` pulls that chunk in: public figures elsewhere (the landing page's prices) come from Orderly's REST with plain `fetch`.
+- **A new account's first money does not show.** The SDK merges a balance update only into tokens the account already lists, so an account that has never held anything stays at $0.00 until `/v1/client/holding` is fetched again. `lib/venue/balance.ts` refetches it on every balance or wallet message, every 45 s while the tab is in view, and every 5 s for a few minutes after a deposit, withdrawal or settlement.
+- **A hidden tab does no sums.** The SDK does its account maths in `requestIdleCallback` and skips price-driven sums while `document.visibilityState` is not `visible`. In a background tab the balance and positions stand still until the tab is shown. Harmless for a user; it matters for automated checks in a browser that is not on screen. For those: before the trading screen first loads, set `window.requestIdleCallback = undefined`, then move to it without a reload, so the SDK takes its timer fallback.
+- **Chart data.** REST `GET /v1/tv/history` with resolutions `1, 5, 15, 30, 60, 4h, 12h, 1D, 1W, 1M`; live candles on the public stream, topic `{symbol}@kline_{1m|5m|15m|30m|1h|4h|12h|1d|1w|1M}`.
+- **Small things.** `useDeposit` needs `dstToken: 'USDC'`. The SDK's usage reporting is switched off in our setup. A close is sent as `{ symbol, order_type: "MARKET", side, order_quantity, reduce_only: true, margin_mode }` to `POST /v1/order`. Coin logos: `https://oss.orderly.network/static/symbol_logo/{COIN}.png`.
+- **Our figures against Orderly's.** On an open test position the liquidation price Orderly printed (58.143) equalled ours for zero room, and "room before liquidation" is (account value − maintenance margin) / notional. [live]
+
+Next.js 16 habits that bit us:
+- A page left by a link stays in the document, hidden (`display: none`), so the old page's buttons and forms are still there. Anything that searches the page for an element must skip the hidden ones.
+- `next dev` writes to `.next/dev`, so a production build can run beside it. `next typegen` rebuilds the route types without a build; `pnpm typecheck` runs it first.
+- `next/font` warns on every build for a face it has no size figures for, unless a `fallback` is named. Outfit, the headline face, has them and needs none.
+- `next dev` sometimes keeps serving the style sheet from before the last save of `globals.css` (seen several times, with one save and with two close together). If a change does not show, save the file once more with a real difference in it; saving the same text again does nothing.
+- A number worked out with `Math.log` (and its relatives) can differ in its last digit between the server and the browser, which is enough to fail hydration when it is printed into an SVG attribute. Round such numbers before they are drawn (`round` in `components/radar/scope.tsx`).
+- The share picture (`/opengraph-image`, `/twitter-image`), the token's logo (`/token-logo.png`) and the home-screen icon are drawn in code from the brand file (`lib/social-image.tsx`) and written once, at build time. The renderer is not a browser: no stylesheet, no CSS variables, flexbox only, and fonts from files (`@fontsource/*`, `.woff`). In `next dev` an edited drawing can keep being served from the old code until the server restarts; the build is always right.
+
+## Meteora (the token's pool)
+
+- Product: DAMM v2 (cp-amm), program `cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG`, a *customizable* pool (no config key).
+- Settings: token A = the token (plain SPL mint), token B = wrapped SOL `So11111111111111111111111111111111111111112`, base fee 300 bps flat, collect fee mode 1 (`OnlyB`: the fee is taken in SOL on buys and on sells), dynamic fee off. [docs]
+- Meteora keeps 20% of the fee. The liquidity provider gets 80%, so 2.4% of volume while we hold essentially all the liquidity. Permanently locked liquidity still earns and can claim.
+- SDK `@meteora-ag/cp-amm-sdk` 1.5.1, class `CpAmm`: `getUserPositionByPool(pool, user)`, `fetchPoolState`, `fetchPositionState`, `getUnClaimLpFee(poolState, positionState)` → `{ feeTokenA, feeTokenB }` (SOL is `feeTokenB`), `claimPositionFee` / `claimPositionFee2`. The position NFT's holder signs, or a Token-2022 delegate with the `ClaimPositionFee` or `ClaimPositionFeeToOwner` permission. [docs]
+- The fee exists only in this pool. Anyone can open another pool for the token: devnet lists 672 public configs, among them `OnlyB` at 25 to 600 bps, and a config pool is addressed per (config, pair). [live, read-only]
+- Fee maths, from the program source: `OnlyB` takes the fee on the SOL going in on a buy and on the SOL coming out on a sell; the protocol's share is `floor(fee × 20 / 100)`. So the position gets 2.4% of SOL in on a buy and 2.4% of gross SOL out on a sell. [docs]
+- Pool creation that passes the SDK's validator (not yet the program) [open]:
+  ```js
+  const baseFee = getBaseFeeParams({
+    baseFeeMode: BaseFeeMode.FeeTimeSchedulerLinear, // 0
+    // start and end equal means flat; the SDK then insists on zero periods and zero duration
+    feeTimeSchedulerParam: { startingFeeBps: 300, endingFeeBps: 300, numberOfPeriod: 0, totalDuration: 0 },
+  });
+  const { initSqrtPrice, liquidityDelta } = cpAmm.preparePoolCreationParams({
+    tokenAAmount, tokenBAmount, minSqrtPrice: MIN_SQRT_PRICE, maxSqrtPrice: MAX_SQRT_PRICE, collectFeeMode: 1 });
+  cpAmm.createCustomPool({ payer, creator, positionNft /* new keypair, co-signs */,
+    tokenAMint, tokenBMint: NATIVE_MINT, tokenAAmount, tokenBAmount,
+    sqrtMinPrice: MIN_SQRT_PRICE, sqrtMaxPrice: MAX_SQRT_PRICE, initSqrtPrice, liquidityDelta,
+    poolFees: { baseFee, compoundingFeeBps: 0, padding: 0, dynamicFee: null },
+    hasAlphaVault: false, collectFeeMode: 1, activationPoint: null, activationType: 1,
+    tokenAProgram: TOKEN_PROGRAM_ID, tokenBProgram: TOKEN_PROGRAM_ID });
+  ```
+- Letting a second key claim: `cpAmm.updateDelegatePermission({ owner, position, positionNftAccount, delegate, permission })`, signed by the owner. `ClaimPositionFee` (bit 8) lets the delegate send the fees anywhere, itself included. `ClaimPositionFeeToOwner` (bit 16) forces them into the NFT owner's own token accounts, as wrapped SOL only the owner can unwrap. The delegate then calls `claimPositionFee` with itself as `owner`. It cannot move the NFT or the liquidity. The instruction exists in the deployed devnet program. [live, simulated only]
+- An owner's claim arrives as wrapped SOL which the SDK then unwraps by closing the owner's whole wrapped-SOL account. `claimPositionFee2({ receiver })` pays native SOL to another wallet.
+- To record at launch: token mint, pool, position, position NFT mint and its token account, the two vaults, the claim signer.
+- Pool data with no key: `https://damm-v2.datapi.meteora.ag` (`/pools/{address}`, `/ohlcv`, `/volume/history`), 10 requests a second.
+
+## Jupiter
+
+- Swap: `GET https://api.jup.ag/swap/v2/order` (`inputMint`, `outputMint`, `amount`, `taker`, `slippageBps`) returns an unsigned transaction and a `requestId`; `POST /swap/v2/execute` with `{ signedTransaction, requestId }` returns `status`, `signature`, `code` (0 is success), `outputAmountResult`. The order expires at its `lastValidBlockHeight`. [docs]
+- No key: 0.5 requests a second. With a free key (`x-api-key`): 1 a second. Jupiter's own fee on SOL to stablecoin is 2 bps.
+- Token figures for the site: `GET https://api.jup.ag/tokens/v2/search?query=<mint>` gives `usdPrice`, `mcap`, `fdv`, `liquidity`, `holderCount`, `totalSupply`, `stats24h`.
+
+## Solana
+
+- Holders of a mint: `getProgramAccounts` on the token program with `dataSize 165` and a `memcmp` on the mint at offset 0; or a provider's paged variant (Helius `getProgramAccountsV2` with `changedSinceSlot`, DAS `getTokenAccounts`). Sum per owner. Supply from `getTokenSupply`.
+- The public RPC allows about 100 requests per 10 seconds per IP and 40 per method, and is not meant for this. A paid RPC is needed for the holder list.
+- Measured on the public RPC, 2026-12-07: `getTransaction` about one a second before a 429; `getTokenAccountsByOwner` and `getProgramAccounts` are limited harder still ("Too many requests for a specific RPC call"). A wallet's seven days of USDC history can take dozens of transaction reads, so a keeper on the public RPC falls behind. The smoke command runs on it only because it paces itself. [live]
+- A transaction can land only until its `lastValidBlockHeight`. Past that height, and absent from history, it never will.
+- How the keeper decides (`outcome` in `adapters/live/settlement.ts`): at each of two RPC providers it reads the block height first and the signature's status second, both at `finalized`, with history searched. Landed: only when the first provider shows it finalized. Expired: only when both providers are past the height and neither knows the signature. Anything else is "still pending"; a provider that cannot be read is an error, never a guess.
+- `simulateTransaction` gives balances before and after (`preBalances`, `postBalances`, `preTokenBalances`, `postTokenBalances`) on current nodes, so a payment can be checked to the last unit before it is signed. It charges the priority fee on the unit **limit**, not on the units used: 5,200 lamports for a transfer with a 20,000 limit at 10,000 micro-lamports. [live, mainnet]
+- Rent for a token account is 1,488,440 lamports now (it was 2,039,280). Read it from the RPC, never write it down. [live, mainnet]
+- Mainnet has version 1 transactions. Anything that reads history asks with `maxSupportedTransactionVersion: 1`. [live]
+- Addresses are base58 and case-sensitive.
+
+## Proofs
+
+| | What | State |
+| --- | --- | --- |
+| a | A deposit signed by wallet A is credited to wallet B's Orderly account (devnet + Orderly testnet) | shown by Orderly's own faucet, which does exactly this; our instruction matches it byte for byte and simulates clean. The keeper's own builder (`adapters/live/payments.ts`) rebuilds that faucet deposit and a real mainnet deposit byte for byte, and its mainnet A-pays-for-B deposit simulates clean. Our own live send is still owed: nothing has been signed or sent |
+| b | The Orderly SDK builds in this app; a Solana wallet opens a test account and trades | done on the test network, desktop and phone width: account, leverage, market and limit orders, cancel, close, withdraw, settle. A deposit from the wallet waits for devnet SOL |
+| c | A 3% `OnlyB` pool pays SOL on buys and sells; a limited key can claim (devnet) | waiting for devnet SOL: the RPC faucet is closed (HTTP 410) and the web faucet needs a login |
+| d | Our margin formulas reproduce Orderly's liquidation prices | done: five live accounts, within 0.01%, in `packages/shared/test/venue.test.ts`. Account value for margin is Orderly's margin ratio × total notional (its balance figure ignores the discount on collateral that is not USDC) |
+| e | A holder's withdrawal from Orderly shows in their wallet | done on devnet, two withdrawals: one vault transaction each, the vault's USDC account down and the holder's up by the same amount. Read on mainnet too (`zE1vCvnR…`, 836 USDC), with the account it left named in the `VaultWithdrawn` event |
+| f | Money can be moved from one Orderly account to another at once | done on the test network (about half a second), from an EVM wallet's account. From a Solana wallet, and on mainnet, not yet |

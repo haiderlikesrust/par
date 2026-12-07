@@ -1,46 +1,55 @@
 import Link from 'next/link';
+import { BRAND } from '@app/shared';
 import { Logo } from '@/components/brand/Logo';
 import { XIcon } from '@/components/ui/icons';
-import { HL_APP_URL, MONTRA_URL, X_HANDLE, X_URL } from '@/lib/env';
+import { METEORA_URL, ORDERLY_URL, SOLANA_URL, X_HANDLE, X_URL } from '@/lib/env';
+
+const link = 'text-chalk-400 transition-colors hover:text-chalk-100';
 
 export function Footer() {
-  const link = 'text-fog-400 hover:text-fog-100 transition-colors';
   return (
-    <footer className="relative overflow-hidden border-t border-ink-700 bg-ink-950">
-      <div className="hairline-lime absolute inset-x-0 top-0 opacity-60" aria-hidden="true" />
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 pt-14 pb-10 sm:grid-cols-[1.4fr_1fr_1fr]">
+    <footer className="relative border-t border-deep-700/70 bg-deep-950">
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 pt-14 pb-12 sm:grid-cols-[1.5fr_1fr_1fr]">
         <div>
           <Logo size={22} />
-          <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-fog-500">
-            Parry is an interface to Hyperliquid and a holder-funded protection pool. Rescues are
-            best-effort and refunds are paid as fees arrive; neither is guaranteed. Perpetuals are
-            high risk and you can lose your entire margin.
+          <div className="morse mt-6 text-signal" role="img" aria-label="S O S in morse code" />
+          <p className="mt-6 max-w-sm text-[13px] leading-relaxed text-chalk-500">
+            {BRAND.name} is an interface to Orderly and a holder-funded pool. Rescues are best-effort and refunds
+            are paid as fees arrive; neither is guaranteed. Perpetuals at high leverage are very high risk and you
+            can lose your entire margin.
           </p>
         </div>
+
         <nav aria-label="Product" className="flex flex-col gap-2.5 text-[13px]">
           <span className="eyebrow mb-1">Product</span>
           <Link href="/trade" className={link}>Trade</Link>
-          <Link href="/shield" className={link}>Shield</Link>
+          <Link href="/radar" className={link}>Radar</Link>
+          <Link href="/rescue" className={link}>Rescue</Link>
           <Link href="/queue" className={link}>Refund queue</Link>
           <Link href="/docs" className={link}>Docs</Link>
         </nav>
+
         <nav aria-label="Elsewhere" className="flex flex-col gap-2.5 text-[13px]">
           <span className="eyebrow mb-1">Built on</span>
-          <a href={HL_APP_URL} target="_blank" rel="noreferrer" className={link}>Hyperliquid</a>
-          <a href={MONTRA_URL} target="_blank" rel="noreferrer" className={link}>Montra on Elysium</a>
-          <span className="eyebrow mt-4 mb-1">Follow</span>
-          <a href={X_URL} target="_blank" rel="noreferrer" className={`${link} inline-flex items-center gap-2`}>
-            <XIcon size={12} />
-            {X_HANDLE}
-          </a>
+          <a href={ORDERLY_URL} target="_blank" rel="noreferrer" className={link}>Orderly</a>
+          <a href={METEORA_URL} target="_blank" rel="noreferrer" className={link}>Meteora</a>
+          <a href={SOLANA_URL} target="_blank" rel="noreferrer" className={link}>Solana</a>
+          {X_URL && X_HANDLE && (
+            <>
+              <span className="eyebrow mt-4 mb-1">Follow</span>
+              <a href={X_URL} target="_blank" rel="noreferrer" className={`${link} inline-flex items-center gap-2`}>
+                <XIcon size={12} />
+                {X_HANDLE}
+              </a>
+            </>
+          )}
         </nav>
       </div>
-      {/* the name, drawn in outline and cut off by the bottom of the page */}
-      <div
-        aria-hidden="true"
-        className="display pointer-events-none mx-auto -mb-[0.2em] max-w-6xl px-5 text-center text-[clamp(4.5rem,21vw,17rem)] leading-[0.82] text-transparent italic select-none [-webkit-text-stroke:1px_rgb(255_255_255/0.08)]"
-      >
-        PARRY
+
+      <div className="hairline mx-auto max-w-6xl" aria-hidden="true" />
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 py-4 text-xs text-chalk-500">
+        <span>{BRAND.name} · {BRAND.cashtag}</span>
+        <span>Not advice · Trade what you can lose</span>
       </div>
     </footer>
   );

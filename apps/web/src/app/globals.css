@@ -1,56 +1,67 @@
 @import "tailwindcss";
 
 /*
- * Parry design tokens.
- * Ink is the surface scale, fog the text scale. Lime is the one accent:
- * it means "Parry is acting" — the brand, the buy side, the rescue line.
+ * Mayday design tokens.
+ *
+ * The look is a quiet control room: soft blue-black surfaces (`deep`) that
+ * sit close to each other in tone, cool white text (`chalk`), and one accent,
+ * international orange (`signal`), the colour of a distress flag. Signal means
+ * "this is Mayday speaking": the brand, the thing to press, the line where the
+ * pool steps in. It is never used for profit or loss, which keep their own
+ * green (`up`) and red (`down`).
+ *
+ * Soft and plain: rounded corners, flat surfaces, hairlines only where two
+ * things must be told apart, and no decoration that carries no meaning.
  */
 @theme {
-  --color-ink-950: #050607;
-  --color-ink-900: #090a0c;
-  --color-ink-850: #0e1013;
-  --color-ink-800: #13161a;
-  --color-ink-750: #191d22;
-  --color-ink-700: #21262c;
-  --color-ink-600: #2e353c;
-  --color-ink-500: #47505a;
+  --color-deep-950: #090c12;
+  --color-deep-900: #0d1118;
+  --color-deep-850: #12171f;
+  --color-deep-800: #171d27;
+  --color-deep-750: #1c2330;
+  --color-deep-700: #212937;
+  --color-deep-600: #2c3647;
+  --color-deep-500: #404d63;
 
-  --color-fog-100: #f3f5f6;
-  --color-fog-200: #dde2e6;
-  --color-fog-300: #bcc4cb;
-  --color-fog-400: #98a1a9;
-  --color-fog-500: #7c858d;
+  --color-chalk-100: #eef1f6;
+  --color-chalk-200: #d7dde7;
+  --color-chalk-300: #b5bfcd;
+  --color-chalk-400: #929db0;
+  --color-chalk-500: #7c89a0;
 
-  --color-lime: #c8ff2e;
-  --color-lime-400: #d6ff66;
-  --color-lime-600: #a8dc16;
-  --color-lime-900: #1d2606;
-  --color-lime-ink: #0c1002;
+  --color-signal: #ff5a1f;
+  --color-signal-400: #ff7d4d;
+  --color-signal-600: #e2470f;
+  --color-signal-900: #2b1309;
+  --color-signal-ink: #1c0a02;
 
-  --color-up: #bdf23c;
-  --color-down: #ff5470;
-  --color-down-900: #2a0d14;
-  --color-warn: #ffb224;
-  --color-warn-900: #2b1e05;
+  --color-up: #2fd9a4;
+  --color-up-900: #06261d;
+  --color-up-ink: #02140e;
+  --color-down: #ff4d6d;
+  --color-down-900: #2b0c15;
+  --color-warn: #ffc233;
+  --color-warn-900: #2b2006;
 
   --color-bronze: #d9925f;
   --color-silver: #cdd5dc;
   --color-gold: #f5c84c;
 
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
-  --font-display: var(--font-archivo), var(--font-geist-sans), ui-sans-serif, sans-serif;
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: var(--font-headline), var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
 
-  --radius-xs: 4px;
-  --radius-sm: 6px;
+  /* Clearly rounded: small things read as pills, cards as soft tiles. */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
 
-  --shadow-pop: 0 18px 50px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
-  --shadow-lime: 0 0 0 1px rgb(200 255 46 / 0.35), 0 8px 30px -8px rgb(200 255 46 / 0.35);
-  /* A raised surface: a hairline of light on the top edge, a soft drop below. */
-  --shadow-surface: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 24px 48px -32px rgb(0 0 0 / 0.85);
+  /* Shadows are wide and faint. Nothing glows. */
+  --shadow-pop: 0 28px 70px -28px rgb(0 0 0 / 0.65);
+  --shadow-signal: 0 10px 30px -14px rgb(255 90 31 / 0.35);
+  --shadow-surface: 0 18px 40px -34px rgb(0 0 0 / 0.55);
 
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
   --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -58,6 +69,9 @@
   --animate-flash-down: flash-down 0.6s ease-out;
   --animate-marquee: marquee 60s linear infinite;
   --animate-flow: flow 1.4s linear infinite;
+  --animate-sweep: sweep 6s linear infinite;
+  --animate-ping-ring: ping-ring 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  --animate-blink: blink 1.6s steps(2, jump-none) infinite;
 
   @keyframes pulse-soft {
     0%, 100% { opacity: 1; }
@@ -77,27 +91,40 @@
     to { stroke-dashoffset: 0; }
   }
   @keyframes flash-up {
-    from { background-color: rgb(189 242 60 / 0.22); }
+    from { background-color: rgb(47 217 164 / 0.22); }
     to { background-color: transparent; }
   }
   @keyframes flash-down {
-    from { background-color: rgb(255 84 112 / 0.22); }
+    from { background-color: rgb(255 77 109 / 0.22); }
     to { background-color: transparent; }
+  }
+  /* The radar's arm. */
+  @keyframes sweep {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  /* A ring leaving a blip: something there has been seen. */
+  @keyframes ping-ring {
+    0% { transform: scale(0.35); opacity: 0.9; }
+    70%, 100% { transform: scale(2.4); opacity: 0; }
+  }
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
   }
 }
 
 @layer base {
   html {
     color-scheme: dark;
-    background: var(--color-ink-900);
+    background: var(--color-deep-900);
     -webkit-text-size-adjust: 100%;
   }
 
   body {
-    background: var(--color-ink-900);
-    color: var(--color-fog-100);
+    background: var(--color-deep-900);
+    color: var(--color-chalk-100);
     font-family: var(--font-sans);
-    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -112,19 +139,29 @@
     inset: 0;
     z-index: 70;
     pointer-events: none;
-    opacity: 0.55;
+    opacity: 0.3;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   ::selection {
-    background: rgb(200 255 46 / 0.28);
-    color: var(--color-fog-100);
+    background: rgb(255 90 31 / 0.32);
+    color: var(--color-chalk-100);
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-lime);
+    outline: 2px solid var(--color-signal);
     outline-offset: 2px;
-    border-radius: 4px;
+    border-radius: 6px;
+  }
+
+  /* The list a native picker opens is drawn by the browser. Where it accepts colours, it gets ours. */
+  select option,
+  select optgroup {
+    background-color: var(--color-deep-850);
+    color: var(--color-chalk-100);
+  }
+  select optgroup {
+    color: var(--color-chalk-400);
   }
 
   button {
@@ -137,14 +174,14 @@
   /* Thin, quiet scrollbars for dense panels. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-ink-600) transparent;
+    scrollbar-color: var(--color-deep-600) transparent;
   }
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--color-ink-600);
+    background: var(--color-deep-600);
     border-radius: 8px;
   }
   ::-webkit-scrollbar-track {
@@ -170,38 +207,47 @@
     letter-spacing: -0.01em;
   }
 
+  /*
+   * Headlines: round letters in ordinary case, set a little tight, at a weight that states and does
+   * not shout. A size class brings its own line height along; the variable is what that class reads
+   * first, so a headline keeps this line height at any size unless it asks for another.
+   */
   .display {
     font-family: var(--font-display);
-    font-stretch: 118%;
-    font-weight: 800;
-    letter-spacing: -0.035em;
-    line-height: 0.95;
+    font-weight: 600;
+    letter-spacing: -0.024em;
+    --tw-leading: 1.06;
+    line-height: 1.06;
     text-wrap: balance;
   }
 
+  /* Small labels above a figure or a section: ordinary words, set small and quiet. */
   .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--color-fog-500);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--color-chalk-500);
   }
 
+  /* A card: one flat tone above the page, a hairline, a soft corner. */
   .panel {
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.024), rgb(255 255 255 / 0) 140px),
-      var(--color-ink-850);
-    border: 1px solid var(--color-ink-700);
+    background: var(--color-deep-850);
+    border: 1px solid var(--color-deep-700);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-surface);
   }
 
-  /* The same raised surface for cards that set their own border and radius. */
+  /* The same flat tone for cards that set their own border and radius. */
   .surface {
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.024), rgb(255 255 255 / 0) 140px),
-      var(--color-ink-850);
-    box-shadow: var(--shadow-surface);
+    background: var(--color-deep-850);
+  }
+
+  /* A larger card, for the few surfaces a page is built around. */
+  .plate {
+    position: relative;
+    background: var(--color-deep-850);
+    border: 1px solid var(--color-deep-700);
+    border-radius: var(--radius-xl);
   }
 
   /* A card that answers the pointer: it rises a little and its edge brightens. */
@@ -209,24 +255,43 @@
     transition:
       transform 0.25s cubic-bezier(0.2, 0.7, 0.2, 1),
       border-color 0.25s ease,
-      box-shadow 0.25s ease;
+      background-color 0.25s ease;
   }
   @media (hover: hover) {
     .lift:hover {
-      transform: translateY(-3px);
-      border-color: var(--color-ink-500);
-      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 30px 50px -30px rgb(0 0 0 / 0.9);
+      transform: translateY(-2px);
+      border-color: var(--color-deep-600);
+      background-color: var(--color-deep-800);
     }
   }
 
   /* A divider that fades out at both ends instead of running edge to edge. */
   .hairline {
     height: 1px;
-    background: linear-gradient(to right, transparent, var(--color-ink-600) 18%, var(--color-ink-600) 82%, transparent);
+    background: linear-gradient(to right, transparent, var(--color-deep-600) 18%, var(--color-deep-600) 82%, transparent);
   }
-  .hairline-lime {
+  .hairline-signal {
     height: 1px;
-    background: linear-gradient(to right, transparent, rgb(200 255 46 / 0.45) 30%, rgb(200 255 46 / 0.45) 70%, transparent);
+    background: linear-gradient(to right, transparent, rgb(255 90 31 / 0.5) 30%, rgb(255 90 31 / 0.5) 70%, transparent);
+  }
+
+  /* Three short, three long, three short: the divider says SOS. */
+  .morse {
+    height: 3px;
+    width: 138px;
+    background:
+      linear-gradient(
+        to right,
+        currentColor 0 4px, transparent 4px 10px,
+        currentColor 10px 14px, transparent 14px 20px,
+        currentColor 20px 24px, transparent 24px 36px,
+        currentColor 36px 52px, transparent 52px 58px,
+        currentColor 58px 74px, transparent 74px 80px,
+        currentColor 80px 96px, transparent 96px 108px,
+        currentColor 108px 112px, transparent 112px 118px,
+        currentColor 118px 122px, transparent 122px 128px,
+        currentColor 128px 132px, transparent 132px
+      );
   }
 
   /* Edges of a scrolling strip fade into the page. */
@@ -234,12 +299,57 @@
     mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
   }
 
-  /* Faint grid used behind hero and empty states. */
-  .grid-bg {
-    background-image:
-      linear-gradient(to right, rgb(255 255 255 / 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 255 255 / 0.035) 1px, transparent 1px);
-    background-size: 44px 44px;
+  /* A strip that scrolls sideways without showing a bar for it. */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* The leverage slider: a flat rail and a round orange handle. */
+  .lev-range {
+    appearance: none;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .lev-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 4px;
+    background: var(--color-deep-600);
+  }
+  .lev-range::-moz-range-track {
+    height: 4px;
+    border-radius: 4px;
+    background: var(--color-deep-600);
+  }
+  .lev-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+    border-radius: 9999px;
+    border: 0;
+    background: var(--color-signal);
+    box-shadow: 0 0 0 4px rgb(255 90 31 / 0.16);
+  }
+  .lev-range::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    border: 0;
+    background: var(--color-signal);
+    box-shadow: 0 0 0 4px rgb(255 90 31 / 0.16);
+  }
+  .lev-range:focus-visible {
+    outline: none;
+  }
+  .lev-range:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 5px rgb(255 90 31 / 0.36);
+  }
+  .lev-range:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 5px rgb(255 90 31 / 0.36);
   }
 }
 
@@ -267,6 +377,78 @@
   animation: flow 1.4s linear infinite;
 }
 
+/* The live radar. The arm turns once every six seconds and a position brightens as it passes. */
+.scope-sweep {
+  transform-origin: 280px 280px;
+  animation: sweep 6s linear infinite;
+}
+/* A real position never fades far: it has to stay readable. */
+.scope-live {
+  animation: scope-live 6s linear infinite;
+}
+@keyframes scope-live {
+  0%, 6% { opacity: 1; }
+  100% { opacity: 0.6; }
+}
+
+/*
+ * The example on the front page: a position drifts to the Mayday line, the pool
+ * adds margin, and it stands further from liquidation again. The places come
+ * from the component as variables, so the picture follows the rules in force.
+ * With motion turned down it rests on the outcome.
+ */
+.story-knob {
+  animation: story-knob 12s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes story-knob {
+  0% { left: var(--story-open); }
+  34%, 40% { left: var(--story-line); }
+  52%, 94% { left: var(--story-now); }
+  100% { left: var(--story-open); }
+}
+.story-fill {
+  transform-origin: left;
+  animation: story-fill 12s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes story-fill {
+  0%, 40% { transform: scaleX(0); }
+  52%, 94% { transform: scaleX(1); }
+  100% { transform: scaleX(0); }
+}
+.story-ping {
+  opacity: 0;
+  animation: story-ping 12s linear infinite;
+}
+@keyframes story-ping {
+  0%, 34% { transform: scale(0.5); opacity: 0; }
+  36% { transform: scale(0.7); opacity: 0.9; }
+  50%, 100% { transform: scale(2.6); opacity: 0; }
+}
+/* Each step is faint until its moment comes. */
+.story-step-1 { animation: story-step-1 12s linear infinite; }
+.story-step-2 { animation: story-step-2 12s linear infinite; }
+.story-step-3 { animation: story-step-3 12s linear infinite; }
+@keyframes story-step-1 {
+  0%, 32% { opacity: 0.3; }
+  36%, 94% { opacity: 1; }
+  100% { opacity: 0.3; }
+}
+@keyframes story-step-2 {
+  0%, 40% { opacity: 0.3; }
+  44%, 94% { opacity: 1; }
+  100% { opacity: 0.3; }
+}
+@keyframes story-step-3 {
+  0%, 50% { opacity: 0.3; }
+  54%, 94% { opacity: 1; }
+  100% { opacity: 0.3; }
+}
+
+/* On a phone the scope is drawn at about 60% of its size, so its lettering is set larger to stay readable. */
+@media (max-width: 640px) {
+  .scope-text { font-size: 17px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
@@ -274,69 +456,8 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* ------------------------------ hero animation ----------------------------- */
-/* One 10s loop: price falls, meets the Parry line, is turned away. */
-
-@keyframes hero-fall {
-  0% { stroke-dashoffset: 1; opacity: 1; }
-  30% { stroke-dashoffset: 0; opacity: 1; }
-  92% { stroke-dashoffset: 0; opacity: 1; }
-  100% { stroke-dashoffset: 0; opacity: 0; }
-}
-@keyframes hero-rise {
-  0%, 31% { stroke-dashoffset: 1; opacity: 1; }
-  56% { stroke-dashoffset: 0; opacity: 1; }
-  92% { stroke-dashoffset: 0; opacity: 1; }
-  100% { stroke-dashoffset: 0; opacity: 0; }
-}
-@keyframes hero-ghost {
-  0%, 33% { opacity: 0; }
-  42%, 92% { opacity: 0.55; }
-  100% { opacity: 0; }
-}
-@keyframes hero-area {
-  0%, 40% { opacity: 0; }
-  60%, 92% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@keyframes hero-ring {
-  0%, 29% { transform: scale(0.2); opacity: 0; }
-  31% { transform: scale(0.6); opacity: 1; }
-  46% { transform: scale(2.6); opacity: 0; }
-  100% { transform: scale(2.6); opacity: 0; }
-}
-@keyframes hero-dot {
-  0%, 29% { opacity: 0; transform: scale(0.4); }
-  33%, 92% { opacity: 1; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1); }
-}
-@keyframes hero-chip {
-  0%, 31% { opacity: 0; transform: translateY(6px); }
-  37%, 92% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(0); }
-}
-@keyframes hero-health {
-  0% { transform: scaleX(0.78); background-color: var(--color-up); }
-  18% { transform: scaleX(0.44); background-color: var(--color-warn); }
-  30% { transform: scaleX(0.09); background-color: var(--color-down); }
-  36%, 100% { transform: scaleX(0.52); background-color: var(--color-up); }
-}
-
-.hero-fall { stroke-dasharray: 1; animation: hero-fall 10s linear infinite; }
-.hero-rise { stroke-dasharray: 1; animation: hero-rise 10s linear infinite; }
-.hero-ghost { animation: hero-ghost 10s linear infinite; }
-.hero-area { animation: hero-area 10s linear infinite; }
-.hero-ring { transform-box: fill-box; transform-origin: center; animation: hero-ring 10s ease-out infinite; }
-.hero-dot { transform-box: fill-box; transform-origin: center; animation: hero-dot 10s ease-out infinite; }
-.hero-chip { animation: hero-chip 10s ease-out infinite; }
-.hero-health { transform-origin: left center; animation: hero-health 10s ease-in-out infinite; }
-
-@media (prefers-reduced-motion: reduce) {
-  .hero-fall, .hero-rise { stroke-dashoffset: 0; animation: none; }
-  .hero-ghost { opacity: 0.55; animation: none; }
-  .hero-area, .hero-dot, .hero-chip { opacity: 1; animation: none; }
-  .hero-ring { opacity: 0; animation: none; }
-  .hero-health { transform: scaleX(0.52); animation: none; }
+  /* The radar holds still with its arm parked; the example rests on its outcome. */
+  .scope-sweep { animation: none; transform: rotate(38deg); }
+  .scope-live { animation: none; }
+  .story-knob, .story-fill, .story-ping, .story-step-1, .story-step-2, .story-step-3 { animation: none; }
 }

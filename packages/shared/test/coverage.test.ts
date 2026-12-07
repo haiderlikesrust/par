@@ -194,8 +194,8 @@ describe('coverage', () => {
 });
 
 describe('rescue sizing', () => {
-  // 40x BTC, $100k notional: maintenance $1250, at ratio 0.97.
-  const snapshot: CrossSnapshot = { notional: 100_000, maintenanceMargin: 1250, accountValue: 1250 / 0.97 };
+  // $100k of BTC at a 20x setting: liquidated at $600 of account value, $5,000 required, and 1% of room left.
+  const snapshot: CrossSnapshot = { notional: 100_000, maintenanceMargin: 600, initialMargin: 5_000, accountValue: 1_600 };
   const open: RescueInput = {
     snapshot,
     remainingBudgetUsd: 1e9,
@@ -215,7 +215,7 @@ describe('rescue sizing', () => {
   });
 
   it('does nothing for an account that is not at risk', () => {
-    const d = sizeRescue({ ...open, snapshot: { notional: 100_000, maintenanceMargin: 1250, accountValue: 5000 } }, cfg);
+    const d = sizeRescue({ ...open, snapshot: { ...snapshot, accountValue: 5_000 } }, cfg);
     expect(d.grantedUsd).toBe(0);
     expect(d.skip).toBe('OK');
   });
@@ -239,6 +239,68 @@ describe('rescue sizing', () => {
     expect(sizeRescue({ ...open, dailyRemainingUsd: 2 }, cfg).skip).toBe('DAILY_CAP');
   });
 
+  it("keeps the payer's own safety limit apart from an empty pool", () => {
+    // A wallet that has had its most for the day is told so. The pool is full, and is not called empty.
+    expect(sizeRescue({ ...open, limitRemainingUsd: 0 }, cfg).skip).toBe('DAILY_CAP');
+    expect(sizeRescue({ ...open, limitRemainingUsd: 2 }, cfg).skip).toBe('DAILY_CAP');
+    // Trimmed by it and still worth sending: sent, and the limit is named.
+    const d = sizeRescue({ ...open, limitRemainingUsd: 1_500 }, cfg);
+    expect(d).toMatchObject({ skip: null, capReason: 'limit', grantedUsd: 1_500 });
+    // Trimmed too far to be worth sending: the same rule as for every other limit.
+    expect(sizeRescue({ ...open, limitRemainingUsd: 50 }, cfg).skip).toBe('FUTILE');
+    // Left out, or above what is wanted, it changes nothing.
+    expect(sizeRescue({ ...open, limitRemainingUsd: 1e9 }, cfg)).toEqual(sizeRescue(open, cfg));
+    // Never more than it allows, whatever else is open.
+    for (const limit of [0, 3, 5, 50, 400, 900, 1e9]) {
+      const sized = sizeRescue({ ...open, limitRemainingUsd: limit }, cfg);
+      expect(sized.grantedUsd).toBeLessThanOrEqual(limit + 1e-9);
+    }
+  });
+
+  describe('room to restore', () => {
+    // The rules as shipped, for a market liquidated at 0.6%: fire 1.2% out, restore 3%, send nothing under 2.4% of room.
+    const rules = { ...cfg, triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 };
+
+    it('ships with those rules, on the three deep markets', () => {
+      expect(DEFAULT_CONFIG).toMatchObject({ triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 });
+      expect(DEFAULT_CONFIG.coveredCoins).toEqual(['BTC', 'ETH', 'SOL']);
+      expect(sizeRescue(at(20), DEFAULT_CONFIG)).toEqual(sizeRescue(at(20), rules));
+      expect(sizeRescue(at(100), DEFAULT_CONFIG).skip).toBe('NO_ROOM');
+    });
+
+    /** $100,000 at a leverage setting, one percent of notional above liquidation. */
+    const at = (leverage: number): RescueInput => ({
+      ...open,
+      snapshot: { notional: 100_000, maintenanceMargin: 600, initialMargin: 100_000 / leverage, accountValue: 1_600 },
+    });
+
+    it('rescues where the trader’s own margin leaves room, up to the target', () => {
+      const d = sizeRescue(at(20), rules); // room 4.4%
+      expect(d.skip).toBeNull();
+      expect(d.grantedUsd).toBeCloseTo(2_000, 2); // from 1% of room to 3%
+      const tight = sizeRescue(at(30), rules); // room 2.73%: allowed, but capped below the target
+      expect(tight.skip).toBeNull();
+      expect(tight.grantedUsd).toBeCloseTo(100_000 / 30 - 1_600, 1);
+    });
+
+    it('sends nothing where a top-up could not restore the least worth having', () => {
+      // 40×: 1.9% of room. 100×: 0.4%. Both are left to the refund queue.
+      for (const leverage of [40, 50, 100]) {
+        const d = sizeRescue(at(leverage), rules);
+        expect(d).toMatchObject({ skip: 'NO_ROOM', grantedUsd: 0 });
+      }
+      // It is said before any other reason: no tier allowance or pool limit changes it.
+      expect(sizeRescue({ ...at(100), rescuesUsed: 5, rescuesAllowed: 2, poolAvailableUsd: 0 }, rules).skip).toBe('NO_ROOM');
+    });
+
+    it('says nothing about room while the account is not in danger, and nothing at all when switched off', () => {
+      const safe: RescueInput = { ...at(100), snapshot: { ...at(100).snapshot, accountValue: 5_000 } };
+      expect(sizeRescue(safe, rules).skip).toBe('OK');
+      // Off: the old behaviour, which ends as "would still be at the trigger".
+      expect(sizeRescue(at(100), { ...rules, minRestoredBufferPct: 0 }).skip).not.toBe('NO_ROOM');
+    });
+  });
+
   it('subtracts collateral the wallet withdrew itself', () => {
     const full = sizeRescue(open, cfg);
     const partial = sizeRescue({ ...open, recentOutflowUsd: 200 }, cfg);
@@ -247,25 +309,26 @@ describe('rescue sizing', () => {
   });
 
   it('skips a trimmed top-up that would leave the account at the trigger', () => {
-    // Wants ~$1211; $50 would not move the account out of danger.
+    // Wants $2,000; $50 would not move the account out of danger.
     const d = sizeRescue({ ...open, remainingBudgetUsd: 50 }, cfg);
     expect(d.skip).toBe('FUTILE');
     expect(d.grantedUsd).toBe(0);
   });
 
   it('sends a trimmed top-up that still clears the trigger', () => {
-    const d = sizeRescue({ ...open, remainingBudgetUsd: 900 }, cfg);
+    const d = sizeRescue({ ...open, remainingBudgetUsd: 1_500 }, cfg);
     expect(d.skip).toBeNull();
     expect(d.capReason).toBe('budget');
-    expect(d.grantedUsd).toBe(900);
+    expect(d.grantedUsd).toBe(1_500);
+    expect(needsRescue(afterTopUp(snapshot, 1_500), cfg)).toBe(false);
   });
 
   it('paces the pool: one rescue takes at most its share', () => {
-    // 5% of a $20,000 pool is $1,000; the account wants ~$1,211.
-    const d = sizeRescue({ ...open, poolAvailableUsd: 20_000 }, cfg);
+    // 5% of a $30,000 pool is $1,500; the account wants $2,000.
+    const d = sizeRescue({ ...open, poolAvailableUsd: 30_000 }, cfg);
     expect(d.skip).toBeNull();
     expect(d.capReason).toBe('pace');
-    expect(d.grantedUsd).toBe(1000);
+    expect(d.grantedUsd).toBe(1_500);
     // A pool too small to help sends nothing rather than a token amount.
     expect(sizeRescue({ ...open, poolAvailableUsd: 2_000 }, cfg).skip).toBe('FUTILE');
     expect(sizeRescue({ ...open, poolAvailableUsd: 60 }, cfg).skip).toBe('POOL_EMPTY');
@@ -273,12 +336,12 @@ describe('rescue sizing', () => {
 
   describe('a position too large for the pool', () => {
     const rules = { ...cfg, maxRescuePoolPct: 5, minRescueSharePct: 50 };
-    // $2M on a 40x market, a cent inside the line: maintenance $25,000, and it needs $13,000.
-    const big: CrossSnapshot = { notional: 2_000_000, maintenanceMargin: 25_000, accountValue: 37_000 - 0.01 };
+    // $2M at a 20x setting, a cent inside the line: liquidated at $12,000, and it needs $36,000.
+    const big: CrossSnapshot = { notional: 2_000_000, maintenanceMargin: 12_000, initialMargin: 100_000, accountValue: 36_000 - 0.01 };
     const base: RescueInput = { ...open, snapshot: big };
 
     it('is not sent a rescue that does less than half the job', () => {
-      expect(sizeRescue(base, rules).wantedUsd).toBeCloseTo(13_000, 1);
+      expect(sizeRescue(base, rules).wantedUsd).toBeCloseTo(36_000, 1);
 
       // A $23,400 pool can give $1,170. That would clear the line by a hair, and it is not sent.
       expect(needsRescue(afterTopUp(big, 1_170), rules)).toBe(false);
@@ -288,41 +351,45 @@ describe('rescue sizing', () => {
     });
 
     it('is rescued once the pool can do at least half', () => {
-      // 5% of $130,000 is $6,500, exactly half of what is needed.
-      const d = sizeRescue({ ...base, poolAvailableUsd: 130_000 }, rules);
+      // 5% of $360,000 is $18,000, exactly half of what is needed.
+      const d = sizeRescue({ ...base, poolAvailableUsd: 360_000 }, rules);
       expect(d.skip).toBeNull();
       expect(d.capReason).toBe('pace');
-      expect(d.grantedUsd).toBe(6_500);
-      expect(sizeRescue({ ...base, poolAvailableUsd: 129_000 }, rules).skip).toBe('FUTILE');
+      expect(d.grantedUsd).toBe(18_000);
+      expect(sizeRescue({ ...base, poolAvailableUsd: 359_000 }, rules).skip).toBe('FUTILE');
     });
 
     it('is judged the same whichever limit did the trimming', () => {
       expect(sizeRescue({ ...base, dailyRemainingUsd: 3_000 }, rules).skip).toBe('FUTILE');
       expect(sizeRescue({ ...base, floatAvailableUsd: 1_000 }, rules).skip).toBe('FUTILE');
       expect(sizeRescue({ ...base, remainingBudgetUsd: 6_000 }, rules).skip).toBe('FUTILE');
-      expect(sizeRescue({ ...base, floatAvailableUsd: 7_000 }, rules).grantedUsd).toBe(7_000);
+      expect(sizeRescue({ ...base, floatAvailableUsd: 20_000 }, rules).grantedUsd).toBe(20_000);
     });
 
     it('measures the share against what the pool meant to send', () => {
-      // The wallet took $8,000 out itself, so the pool means to send $5,000; $3,000 is over half of that.
-      const d = sizeRescue({ ...base, recentOutflowUsd: 8_000, floatAvailableUsd: 3_000 }, rules);
+      // The wallet took $30,000 out itself, so the pool means to send $6,000; $4,000 is over half of that.
+      const d = sizeRescue({ ...base, recentOutflowUsd: 30_000, floatAvailableUsd: 4_000 }, rules);
       expect(d.skip).toBeNull();
-      expect(d.grantedUsd).toBe(3_000);
+      expect(d.grantedUsd).toBe(4_000);
     });
 
     it('can be switched off, and can be made stricter', () => {
       const pool = { ...base, poolAvailableUsd: 23_400 };
       expect(sizeRescue(pool, { ...rules, minRescueSharePct: 0 }).grantedUsd).toBe(1_170);
       // At 100% only a full rescue is ever sent.
-      expect(sizeRescue({ ...base, floatAvailableUsd: 12_999 }, { ...rules, minRescueSharePct: 100 }).skip).toBe('FUTILE');
+      expect(sizeRescue({ ...base, floatAvailableUsd: 35_999 }, { ...rules, minRescueSharePct: 100 }).skip).toBe('FUTILE');
       expect(sizeRescue(base, { ...rules, minRescueSharePct: 100 }).skip).toBeNull();
     });
   });
 
-  it('aims for the generous end: back to initial margin on high-leverage markets', () => {
-    const d = sizeRescue(open, cfg);
-    // 40x: the ceiling is 2 x maintenance = $2,500 of account value.
-    expect(snapshot.accountValue + d.grantedUsd).toBeCloseTo(2500, 0);
+  it('aims for the generous end: back to initial margin at a high leverage setting', () => {
+    // At 30x the 3% target does not fit: the ceiling is the $3,333 the position requires.
+    const tight: CrossSnapshot = { ...snapshot, initialMargin: 100_000 / 30 };
+    const d = sizeRescue({ ...open, snapshot: tight }, cfg);
+    expect(d.skip).toBeNull();
+    expect(tight.accountValue + d.grantedUsd).toBeCloseTo(3_333.33, 1);
+    // At 20x it does, and the top-up stops at the target instead.
+    expect(snapshot.accountValue + sizeRescue(open, cfg).grantedUsd).toBeCloseTo(3_600, 2);
   });
 
   it('stops at the rescues a tier allows per position', () => {

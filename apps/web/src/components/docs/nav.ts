@@ -1,3 +1,5 @@
+import { BRAND } from '@app/shared';
+
 /** The docs' table of contents. Each id is a section on the page. */
 export interface DocLink {
   id: string;
@@ -13,19 +15,20 @@ export const DOC_GROUPS: DocGroup[] = [
   {
     title: 'Start here',
     items: [
-      { id: 'overview', label: 'What Parry is' },
+      { id: 'overview', label: `What ${BRAND.name} is` },
       { id: 'quick-start', label: 'Quick start' },
     ],
   },
   {
-    title: 'The Shield',
+    title: 'Cover',
     items: [
       { id: 'rescues', label: 'How a rescue works' },
+      { id: 'leverage', label: 'Leverage and cover' },
       { id: 'calculator', label: 'Rescue calculator' },
       { id: 'tiers', label: 'Tiers' },
       { id: 'coverage', label: 'What is covered' },
-      { id: 'pacing', label: 'Pacing and limits' },
-      { id: 'withdrawals', label: 'Withdrawals' },
+      { id: 'limits', label: 'Pool limits' },
+      { id: 'withdrawals', label: 'Withdrawals and leverage' },
       { id: 'statuses', label: 'Status messages' },
     ],
   },
@@ -41,14 +44,15 @@ export const DOC_GROUPS: DocGroup[] = [
     ],
   },
   {
-    title: '$PARRY',
+    title: BRAND.cashtag,
     items: [{ id: 'token', label: 'The token' }],
   },
   {
     title: 'Trading',
     items: [
       { id: 'terminal', label: 'The terminal' },
-      { id: 'agent', label: 'Enable trading' },
+      { id: 'account', label: 'Your trading account' },
+      { id: 'funds', label: 'Deposits and withdrawals' },
       { id: 'fees', label: 'Fees' },
     ],
   },

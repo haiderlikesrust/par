@@ -1,11 +1,13 @@
 'use client';
 
 import Link from 'next/link';
+import { BRAND } from '@app/shared';
 import { Pill } from '@/components/ui/primitives';
-import { HL_APP_URL, MONTRA_URL } from '@/lib/env';
+import { noDailyCap } from '@/lib/cover';
+import { METEORA_URL, explorerAddress } from '@/lib/env';
 import { fmtUsd } from '@/lib/format';
-import { noDailyCap } from '@/lib/shield';
 import { RulesCard } from '../RulesCard';
+import { fracPct, useDocMarket } from '../market';
 import {
   B,
   Bullets,
@@ -14,6 +16,7 @@ import {
   DocSection,
   DocTable,
   Ext,
+  Formula,
   H3,
   InlineCode,
   Jump,
@@ -22,60 +25,86 @@ import {
   Steps,
   docLinkClass,
 } from '../parts';
-import { accountTypes, coversEveryMarket, noDollarCap, pct, plural, share, type Rules } from '../rules';
+import { noDollarCap, pct, plural, share, trim, type Rules } from '../rules';
+
+/** Meteora’s own share of the pool fee. The rest goes to whoever provides the pool’s liquidity. */
+const METEORA_SHARE = 0.2;
+
+/** Round figures for the worked refund, so the sum can be followed by eye. */
+const REFUND_EXAMPLE = { sizeUsd: 50_000, movePct: 4, topUpsUsd: 500 };
 
 /* ------------------------------- refund queue ------------------------------ */
 
 export function Queue({ r }: { r: Rules }) {
   const { cfg } = r;
+  const m = useDocMarket(r);
   const lowest = r.tiers[0]?.name ?? 'the lowest tier';
   const refundShare = share(1 - cfg.protectionShare);
   const uncapped = noDollarCap(r);
+
+  const priceLoss = (REFUND_EXAMPLE.sizeUsd * REFUND_EXAMPLE.movePct) / 100;
+  const valueAtLiquidation = REFUND_EXAMPLE.sizeUsd - priceLoss;
+  const fee = valueAtLiquidation * m.liquidationFee;
+  const owed = priceLoss + fee - REFUND_EXAMPLE.topUpsUsd;
+  // Whole dollars where the figure is one, cents where it is not.
+  const usd = (n: number): string => fmtUsd(n, { decimals: Math.round(n * 100) % 100 === 0 ? 0 : 2 });
 
   return (
     <DocSection
       id="queue"
       kicker="Refunds"
       title="The refund queue"
-      lead="When a rescue does not come in time, or was never possible, the loss is not written off. It joins a line that is paid from the refund pool, oldest first."
+      lead="When a rescue does not come in time, or was never possible, the loss is not written off. It joins a line that is paid from the refund pool, oldest first, as fees arrive."
     >
       <H3>Who joins</H3>
       <P>A liquidation is queued when, at the moment it happened:</P>
       <Bullets
         mark="yes"
         items={[
-          `the wallet held at least ${lowest}`,
-          `the account was in ${accountTypes(r)} mode`,
+          cfg.minHoldHours > 0
+            ? `the wallet held at least ${lowest} and its cover had started`
+            : `the wallet held at least ${lowest}`,
+          `it happened in the trading account the wallet opened on ${BRAND.name}`,
           'cover was not suspended',
-          coversEveryMarket(r) ? 'there was a realised loss' : 'at least part of the loss was in a covered market',
+          ...(m.everyMarket ? [] : ['the position was in a covered market']),
+          'the keeper had seen the position open',
         ]}
       />
       <P>
         {cfg.refundIsolated
           ? 'Cross and isolated liquidations both qualify. An isolated position cannot be rescued, but it can be refunded.'
           : 'Only cross-margin liquidations qualify.'}{' '}
-        Nothing has to be claimed: the keeper finds liquidations by reading each holder’s Hyperliquid ledger, usually
-        within a few minutes, and a slower sweep catches anything it missed. Each liquidation becomes one entry.
+        {m.hasRefundOnly ? `So does a position at a leverage setting above ${m.rescueCap}×, where no rescue is sent. ` : ''}
+        Nothing has to be claimed: Orderly publishes every liquidation, and the keeper matches them to holders.
       </P>
 
       <H3>What is owed</H3>
+      <Formula
+        rows={[
+          { name: 'owed', equals: 'price loss + liquidation fee − recent top-ups' },
+          { name: 'price loss', equals: 'liquidated size × the move from average entry to the price at liquidation' },
+          { name: 'fee', equals: `Orderly’s liquidation fee: ${fracPct(m.liquidationFee)} of the liquidated size on ${m.ratesFor}` },
+          { name: 'top-ups', equals: `what the pool sent the wallet in the ${plural(cfg.budgetWindowDays, 'day')} before` },
+        ]}
+      />
       <P>
-        The realised loss on the liquidated positions{coversEveryMarket(r) ? '' : ' in covered markets'},{' '}
-        <B>less any top-ups the pool sent you</B> in the {plural(r.cfg.budgetWindowDays, 'day')} before
-        {uncapped ? '' : <>, and up to what is left of the wallet’s dollar limit</>}.
+        Say a long is liquidated. The size taken was worth <N>{usd(REFUND_EXAMPLE.sizeUsd)}</N> at your entry price,
+        and the price had fallen <N>{pct(REFUND_EXAMPLE.movePct)}</N> by the liquidation. The price loss is{' '}
+        <N>{usd(priceLoss)}</N>. The fee is {fracPct(m.liquidationFee)} of the <N>{usd(valueAtLiquidation)}</N> that
+        size was worth by then, <N>{usd(fee)}</N>. If the pool had sent <N>{usd(REFUND_EXAMPLE.topUpsUsd)}</N> in
+        top-ups, <N>{usd(owed)}</N> joins the queue
+        {uncapped ? '' : ', up to what is left of the wallet’s dollar limit'}.
       </P>
-      <P>
-        The top-ups come off because they were the pool’s money, and the loss already includes them. Lose{' '}
-        <N>$300</N> after the pool added <N>$65</N>, and <N>$235</N> of it was yours: that is what joins the queue.
-        The entry on the Queue page shows both figures, the loss and what is owed. Each top-up is only ever taken
-        off once, and only off a loss on cross margin: a top-up cannot reach an isolated position, so it is never
-        taken off one.
-      </P>
-      <P>
-        One more adjustment applies. When Hyperliquid closes a position by selling it into the order book, the loss is
-        counted at no worse than the mark price at that moment. Slippage beyond the mark is not refunded, because
-        someone could deliberately be on the other side of it.
-      </P>
+      <Bullets
+        items={[
+          <>
+            <B>Top-ups come off</B> because they were the pool’s money, and the loss already includes them. Each
+            top-up is taken off once, and only from a loss on cross margin: a top-up never reaches isolated margin.
+          </>,
+          'A liquidation can be partial: Orderly takes only as much of a position as it needs to. Each one is counted on its own, on the size that was taken.',
+          'Orderly’s list gives the size and the price at liquidation, not the loss. The keeper works the loss out from the average entry price in its own last reading of the position, and counts no more size than it saw. It reads every open position every few seconds. A position opened and liquidated between two readings, or while the keeper was not running, cannot be priced and is not queued.',
+        ]}
+      />
 
       <H3>How it is paid</H3>
       <Bullets
@@ -86,44 +115,49 @@ export function Queue({ r }: { r: Rules }) {
           'Part-payments are normal. The front of the line takes whatever the refund pool has, and stays at the front until it is paid in full.',
           noDailyCap(cfg.dailyPoolSpendCapPct) ? (
             <>
-              The refund pool receives <N>{refundShare}</N> of every deposit and pays it straight out to the front of
-              the line as it arrives. Nothing is held back for a later day.
+              The refund pool receives <N>{refundShare}</N> of every arrival in the payout wallet and pays it
+              straight out to the front of the line. Nothing is kept back for a later day.
             </>
           ) : (
             <>
-              The refund pool receives <N>{refundShare}</N> of every deposit, and pays out at most{' '}
-              <N>{pct(cfg.dailyPoolSpendCapPct)}</N> of itself per day.
+              The refund pool receives <N>{refundShare}</N> of every arrival in the payout wallet, and pays out at
+              most <N>{pct(cfg.dailyPoolSpendCapPct)}</N> of itself per day.
             </>
-          ),,
+          ),
           <>
             Payments under <N>{fmtUsd(cfg.minRefundPaymentUsd, { decimals: 0 })}</N> wait until there is more, unless
             that amount finishes the entry.
           </>,
-          'A refund arrives as USDC in your Hyperliquid account, the same way a rescue does.',
+          'A refund is USDC sent on Solana straight to the wallet that was liquidated. It does not go into the trading account.',
+          <>
+            Every payment also has to fit the payout wallet’s own caps: see <Jump to="limits">Pool limits</Jump>. A
+            wallet at its cap is paid the rest when the cap reopens. Its money is kept aside, and the wallets behind
+            it are still paid.
+          </>,
         ]}
       />
       <Callout tone="warn" title="One large loss can hold the line">
         Entries are paid in full and in order, so a big liquidation at the front is settled completely before anyone
-        behind it sees a cent. The{' '}
+        behind it is paid anything. The{' '}
         <Link href="/queue" className={docLinkClass}>
           Queue page
         </Link>{' '}
-        shows the order, what is owed ahead of you and the refund pool’s income over the last week, so you can judge
-        the pace. There is no promised date.
+        shows the order, what is still owed and how fast fees have reached the refund pool over the last week. That
+        pace can change either way. Refunds are paid as fees arrive. There is no promised amount and no promised date.
       </Callout>
 
       <H3>Keeping your place</H3>
       <P>
-        You have to hold at least {lowest} when your turn comes. If you do not, the entry is marked{' '}
-        <B>Skipped</B>: it keeps its turn, is stepped over, and is paid as soon as you hold a tier again. An entry
-        that stays skipped for {plural(cfg.pausedExpiryDays, 'day')} expires.
+        You have to keep holding at least {lowest} while you wait. If the wallet drops below it, the entry is marked{' '}
+        <B>Skipped</B>: it keeps its turn, is stepped over while the wallet is below, and is back in line once the
+        wallet holds a tier again. An entry that stays skipped for {plural(cfg.pausedExpiryDays, 'day')} expires.
       </P>
       <DocTable
         caption="Queue entry statuses"
         minWidth="26rem"
         head={['Status', 'Meaning']}
         rows={[
-          [<Pill key="s">Open</Pill>, 'Waiting in line, with a number. Number 1 is the entry the next payment goes to.'],
+          [<Pill key="s">Waiting</Pill>, 'In line, with a number. Number 1 is the entry the next payment goes to.'],
           [
             <Pill key="s" tone="warn">
               Skipped
@@ -131,7 +165,7 @@ export function Queue({ r }: { r: Rules }) {
             `The wallet is below ${lowest}. The entry keeps its turn but has no number while it is being passed over.`,
           ],
           [
-            <Pill key="s" tone="lime">
+            <Pill key="s" tone="ok">
               Paid
             </Pill>,
             'Settled in full.',
@@ -152,55 +186,67 @@ export function Queue({ r }: { r: Rules }) {
 
 export function Pool({ r }: { r: Rules }) {
   const { cfg } = r;
+  const reachesPool = r.feePct * (1 - METEORA_SHARE);
+
   return (
     <DocSection
       id="pool"
       kicker="The pool"
       title="Where the money comes from"
-      lead="Every dollar the pool spends was first paid as a trading fee on $PARRY. Nothing is minted and nothing is borrowed."
+      lead={`Every dollar the pool spends was first paid as a fee: on a trade of ${BRAND.cashtag}, or on a trade made on this terminal. Nothing is minted and nothing is borrowed.`}
     >
+      <H3>The token’s pool</H3>
       <Steps
         items={[
           {
-            title: '$PARRY is traded on Montra',
-            body: `The token’s own Uniswap v4 pool charges a ${pct(r.feePct)} fee on every buy and sell, paid in HYPE. The token contract itself has no tax.`,
+            title: `${BRAND.cashtag} trades in one Meteora pool`,
+            body: `The token trades against SOL in a single pool on Meteora. The pool charges ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is the pool’s fee, not a tax in the token.`,
           },
           {
-            title: 'The creator share builds up',
+            title: 'Meteora keeps a fifth',
+            body: `The rest belongs to the pool’s liquidity. While the team’s position holds essentially all of it, about ${pct(reachesPool)} of traded volume is ${BRAND.name}’s income.`,
+          },
+          {
+            title: 'The SOL becomes USDC',
+            body: `The keeper claims the SOL, swaps it to USDC through Jupiter and sends the USDC to the pool’s payout wallet. All of it happens on Solana. Fees wait in the Meteora pool until they are claimed, so the ${BRAND.name} pool grows in steps, a little behind trading.`,
+          },
+          {
+            title: 'Every arrival is split',
             body: (
               <>
-                Montra keeps 0.4%. The creator share, up to 2.6% of traded volume, is Parry’s income. It accrues on
-                Elysium until it is claimed. The exact schedule is in{' '}
-                <Ext href={`${MONTRA_URL}/docs`}>Montra’s docs</Ext>.
-              </>
-            ),
-          },
-          {
-            title: 'Fees are moved to Hyperliquid',
-            body: 'The HYPE is claimed and handed to Relay, a bridge, which delivers it as USDC to the pool’s payout wallet on Hyperliquid, usually within a couple of minutes. The team’s keeper does this on a schedule, or the team does it by hand. Either way the pool grows in steps, a little behind trading, not continuously.',
-          },
-          {
-            title: 'The deposit is split',
-            body: (
-              <>
-                The keeper sees the deposit arrive and splits it: <N>{share(cfg.protectionShare)}</N> to the protection
-                pool for rescues, <N>{share(1 - cfg.protectionShare)}</N> to the refund pool for the queue.
+                The keeper books each USDC arrival in the payout wallet and splits it:{' '}
+                <N>{share(cfg.protectionShare)}</N> to the protection pool for rescues,{' '}
+                <N>{share(1 - cfg.protectionShare)}</N> to the refund pool for the queue.
               </>
             ),
           },
         ]}
       />
+
+      <H3>The terminal’s fee</H3>
+      <P>
+        The second source is trading here. {BRAND.name} adds its own fee on top of Orderly’s (see{' '}
+        <Jump to="fees">Fees</Jump>), and Orderly pays that share out once a day. For now the team moves it into the
+        payout wallet by hand. Once there it is split like any other arrival.
+      </P>
+
+      <H3>What does not pay the pool</H3>
+      <P>
+        The {pct(r.feePct)} exists only in that one Meteora pool. Anyone can open another pool for the token, and
+        trades of {BRAND.cashtag} anywhere else pay the {BRAND.name} pool nothing.
+      </P>
       <P>
         The{' '}
-        <Link href="/shield" className={docLinkClass}>
-          Shield page
+        <Link href="/rescue" className={docLinkClass}>
+          Rescue page
         </Link>{' '}
-        shows both balances, what was spent today and 30 days of income and spending. Fees still unclaimed on
-        Elysium are listed separately, so nobody mistakes them for money already in the pool.
+        shows both balances, what was sent in rescues today and 30 days of income and payments. Fees not yet claimed
+        from the Meteora pool are listed separately, so nobody mistakes them for money already in the pool.
       </P>
       <Callout title="Two pools, one wallet">
-        The protection pool and the refund pool are two ledgers inside one Hyperliquid wallet. On every loop the
-        keeper checks that the two add up to the wallet’s real balance, and it stops sending if they do not.
+        The protection pool and the refund pool are two figures in the keeper’s books, held as USDC in one Solana
+        wallet. The keeper keeps checking that the two add up to the wallet’s USDC exactly, and it stops paying if
+        they do not.
       </Callout>
     </DocSection>
   );
@@ -214,31 +260,35 @@ export function Verify({ r }: { r: Rules }) {
       id="verify"
       kicker="The pool"
       title="Check it yourself"
-      lead="You do not have to take the Shield page’s word for any of this."
+      lead="You do not have to take this site’s word for the money."
     >
       <Bullets
         mark="yes"
         items={[
           <>
-            <B>The payout wallet is public.</B> Its balance and every transfer out of it can be read on
-            Hyperliquid’s explorer.{' '}
+            <B>The payout wallet is public.</B> Its USDC balance and every payment out of it can be read on any
+            Solana explorer.{' '}
             {r.payoutAddress ? (
-              <Ext href={`${HL_APP_URL}/explorer/address/${r.payoutAddress}`}>Open the wallet</Ext>
+              <Ext href={explorerAddress(r.payoutAddress)}>Open the wallet</Ext>
             ) : (
-              'Its address is published here when the keeper goes live.'
+              'Its address is published here once the keeper is set up with it.'
             )}
           </>,
           <>
-            <B>Every payment leaves a record.</B> Each rescue is stored with its Hyperliquid transaction hash, and
-            every transfer out of the payout wallet, refunds included, is in that wallet’s public ledger.
+            <B>Every payment is a Solana transaction.</B> A rescue is a deposit into Orderly’s vault that names the
+            account it is for. The Rescue page links each one and shows how long it took to count. A refund is a USDC
+            transfer from the payout wallet to the holder’s wallet.
           </>,
           <>
-            <B>The rules are served, not just described.</B> The numbers on this page are read from{' '}
+            <B>The rules are served, not just described.</B> The rules on this page are read from{' '}
             <InlineCode>/v1/config</InlineCode> in the <Jump to="api">public API</Jump> when the page loads.
           </>,
           <>
-            <B>Your own numbers come from Hyperliquid.</B> Account value, margin and liquidation price in the
-            terminal are read from Hyperliquid directly and can be compared with its own app.
+            <B>Positions are public.</B> Orderly publishes every open position and every liquidation. The{' '}
+            <Link href="/radar" className={docLinkClass}>
+              Radar page
+            </Link>{' '}
+            lists the open positions on {BRAND.name} and how far each is from liquidation.
           </>,
         ]}
       />
@@ -246,10 +296,11 @@ export function Verify({ r }: { r: Rules }) {
       {/* On wide screens this card sits in the right-hand rail instead. */}
       <RulesCard r={r} className="max-w-md xl:hidden" />
 
-      <Callout title="What is not on-chain">
-        The rules are enforced by the keeper, a service the Parry team runs, not by a smart contract. The team can
-        tune the numbers and can pause the Shield. What you can check independently is the money: what came in,
-        what went out, and to whom.
+      <Callout title="What is not on chain">
+        The rules are enforced by the keeper, a server the team runs, not by a program on Solana. It pays from a hot
+        wallet whose key is on that server, and nothing on chain locks the money in that wallet. The team can tune the
+        numbers and can pause payouts. What you can check on your own is the money: what came in, what went out, and
+        to whom.
       </Callout>
     </DocSection>
   );
@@ -261,58 +312,74 @@ export function Token({ r }: { r: Rules }) {
   return (
     <DocSection
       id="token"
-      kicker="$PARRY"
+      kicker={BRAND.cashtag}
       title="The token"
-      lead="Holding $PARRY is the whole membership. The balance in your wallet decides your tier."
+      lead={`Holding ${BRAND.cashtag} is the whole membership. The balance in your wallet decides your tier.`}
     >
       <DocTable
-        caption="$PARRY details"
+        caption={`${BRAND.cashtag} details`}
         minWidth="24rem"
         head={['Property', 'Value']}
         rows={[
-          ['Network', <span key="v">Elysium, chain ID <N>99901</N></span>],
-          ['RPC', <InlineCode key="v">https://rpc.montramarkets.xyz</InlineCode>],
-          ['Launched on', <Ext key="v" href={MONTRA_URL}>Montra</Ext>],
-          ['Paired with', 'HYPE'],
-          ['Pool fee', <span key="v"><N>{pct(r.feePct)}</N> on every buy and sell</span>],
+          ['Network', 'Solana'],
           [
-            'Contract',
+            'Trades in',
+            <span key="v">
+              One pool on <Ext href={METEORA_URL}>Meteora</Ext>, against SOL
+            </span>,
+          ],
+          [
+            'Pool fee',
+            <span key="v">
+              <N>{pct(r.feePct)}</N> on every buy and sell, taken in SOL
+            </span>,
+          ],
+          [
+            'Token address',
             r.tokenAddress ? (
               <span key="v" className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <a
-                  href={`${MONTRA_URL}/token/${r.tokenAddress}`}
+                  href={explorerAddress(r.tokenAddress)}
                   target="_blank"
                   rel="noreferrer"
-                  className="num text-[13px] break-all text-fog-100 hover:text-lime"
+                  className="num text-[13px] break-all text-chalk-100 hover:text-signal"
                 >
                   {r.tokenAddress}
                 </a>
                 <CopyButton text={r.tokenAddress} />
               </span>
             ) : (
-              <span key="v" className="text-fog-500">Published here at launch</span>
+              <span key="v" className="text-chalk-500">
+                Published here at launch
+              </span>
+            ),
+          ],
+          [
+            'Where to buy',
+            r.buyUrl ? (
+              <Ext key="v" href={r.buyUrl}>
+                Buy {BRAND.cashtag}
+              </Ext>
+            ) : (
+              <span key="v" className="text-chalk-500">
+                The link appears here at launch
+              </span>
             ),
           ],
         ]}
       />
       <Bullets
-        mark="yes"
         items={[
-          'A plain ERC-20: no owner, no mint, no transfer tax, no blacklist.',
-          'The whole supply is seeded as liquidity on Montra and locked.',
+          `The ${trim(r.feePct)}% is charged by the pool on trades. Moving tokens from one wallet to another pays the pool nothing.`,
           'No staking and no lock-up. Tokens stay in your wallet and can be sold at any time.',
           'Tiers are a share of supply, so your tier does not move with the price.',
+          'Holding the token is not a claim on the pool. The pool pays rescues and refunds under the rules on this page, and nothing else.',
         ]}
       />
-      {r.buyUrl && (
-        <P>
-          <Ext href={r.buyUrl}>Buy $PARRY on Montra</Ext>
-        </P>
-      )}
       <Callout tone="warn" title="The price risk is yours">
-        $PARRY’s price is set by trading alone and can fall to almost nothing. The bag you hold to stay covered can
-        lose more value than the cover is ever worth to you. Only the contract address shown on this page, once
-        launched, is the real $PARRY.
+        {BRAND.cashtag}’s price is set by trading alone and can fall to almost nothing. The bag you hold to stay
+        covered can lose more value than the cover is ever worth to you. Only the token address shown on this page,
+        once it is published, is the real {BRAND.cashtag}.
       </Callout>
     </DocSection>
   );

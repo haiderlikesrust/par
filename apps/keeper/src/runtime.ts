@@ -1,17 +1,26 @@
 import { DryRunSigner } from './adapters/dryrun-signer';
-import { FakeChain } from './adapters/fake/chain';
-import { FakeExchange } from './adapters/fake/exchange';
+import { joinFakes } from './adapters/fake/bridge';
+import { FakeHolders } from './adapters/fake/holders';
+import { FakeSettlement } from './adapters/fake/settlement';
 import { FakeSigner } from './adapters/fake/signer';
 import { FakeTokenFeed } from './adapters/fake/tokenfeed';
-import { ElysiumChain } from './adapters/live/elysium';
-import { HyperliquidExchange } from './adapters/live/hyperliquid';
-import { MontraFeed } from './adapters/live/montra';
+import { FakeVenue } from './adapters/fake/venue';
+import { SolanaHolders } from './adapters/live/holders';
+import { JupiterApi } from './adapters/live/jupiter-api';
+import { BrokerUnknownError, OrderlyVenue } from './adapters/live/orderly';
+import { PaymentBuilder } from './adapters/live/payments';
+import { SolanaSettlement, WrongClusterError } from './adapters/live/settlement';
 import { LiveSigner } from './adapters/live/signer';
+import type { RpcFetch } from './adapters/live/solana';
+import { LiveTokenFeed } from './adapters/live/tokenfeed';
+import type { FetchLike } from './adapters/live/transport';
 import type { KeeperConfig } from './config';
-import { buildCollector, type Collector } from './collector';
+import { buildCollector, buildFeeSource, type Collector } from './collector';
+import { sol } from './collector/amounts';
 import { killFileCheck, type Ctx } from './core/context';
-import { MidsFeed } from './core/mids';
-import { clearPaused, openDb, pauseInfo } from './db';
+import { Markets } from './core/markets';
+import { MarksFeed } from './core/marks';
+import { clearPaused, openDb, pauseInfo, rescueHold } from './db';
 import { DemoTicker } from './demo/ticker';
 import { hydrateDemo, seedDemo, type DemoFakes } from './demo/world';
 import { Housekeeping, LeaseError } from './jobs/housekeeping';
@@ -23,8 +32,8 @@ import { RescueEngine } from './jobs/rescue';
 import { Sender } from './jobs/sender';
 import { Treasury } from './jobs/treasury';
 import { createLogger, type Logger } from './log';
-import { systemClock, type Chain, type Exchange, type Signer, type TokenFeed } from './ports';
-import { HOUR, MINUTE, errMsg } from './util';
+import { systemClock, type HolderSource, type Settlement, type Signer, type TokenFeed, type Venue } from './ports';
+import { HOUR, MINUTE, SYSTEM_PROGRAM, errMsg, sleep } from './util';
 
 export interface KeeperJobs {
   sender: Sender;
@@ -58,36 +67,130 @@ export function buildJobs(ctx: Ctx): KeeperJobs {
   return { sender, treasury, indexer: new Indexer(ctx), rescue, liquidations, monitor, refunds, housekeeping: new Housekeeping(ctx) };
 }
 
+/** The real adapters of dry-run and live mode, as themselves: the start asks them things the ports do not carry. */
+interface LiveAdapters {
+  venue: OrderlyVenue;
+  settlement: SolanaSettlement;
+  holders: SolanaHolders | null;
+  /** Live mode only: the dry-run signer builds nothing. */
+  builder: PaymentBuilder | null;
+  /** The one gate to Jupiter: the token feed and the fee collector's swapper share its rate limit. */
+  jupiter: JupiterApi;
+}
+
 interface Adapters {
-  exchange: Exchange;
-  chain: Chain | null;
+  venue: Venue;
+  settlement: Settlement;
+  holders: HolderSource | null;
   tokenFeed: TokenFeed | null;
   signer: Signer;
   demo: DemoFakes | null;
+  live: LiveAdapters | null;
+}
+
+/**
+ * What the real adapters talk through. The runtime uses the network; a test
+ * hands in transports that answer by themselves, so starting a keeper in a
+ * test never reaches anything.
+ */
+export interface KeeperDeps {
+  /** For Orderly's REST API and its chain's RPC, and for Jupiter's and Meteora's public APIs. */
+  fetch?: FetchLike;
+  /** For the Solana RPCs. */
+  rpcFetch?: RpcFetch;
+  wsImpl?: typeof WebSocket;
+  /** The wait between two tries of a first read. */
+  firstReadRetryMs?: number;
+}
+
+/** The keeper could not get an answer it must have before it starts. The message is the whole story. */
+export class StartError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StartError';
+  }
 }
 
 /**
  * Chooses adapters by mode. This is the only place a signer that can move
- * money is constructed, and only in live mode.
+ * money is constructed, and only in live mode. Nothing here reaches the
+ * network: the adapters are only put together.
  */
-function buildAdapters(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv): Adapters {
+function buildAdapters(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv, deps: KeeperDeps): Adapters {
   if (cfg.mode === 'demo') {
-    const exchange = new FakeExchange(systemClock);
-    const chain = new FakeChain(systemClock);
     const tokenFeed = new FakeTokenFeed();
-    const signer = new FakeSigner(exchange, cfg.payoutAddress ?? '0x0000000000000000000000000000000000000000');
-    return { exchange, chain, tokenFeed, signer, demo: { exchange, chain, tokenFeed, signer } };
+    // The demo database outlives this process, so signatures made up in this run must not repeat an earlier run's.
+    const salt = Date.now().toString(36);
+    const settlement = new FakeSettlement(systemClock, { salt });
+    const venue = new FakeVenue(systemClock, cfg.brokerId);
+    const holders = new FakeHolders(systemClock);
+    const signer = new FakeSigner(settlement, cfg.payoutAddress ?? SYSTEM_PROGRAM, {
+      limits: cfg.limits,
+      clock: systemClock,
+      accountIdOf: (owner) => venue.accountId(owner),
+      salt,
+    });
+    joinFakes({ settlement, venue });
+    return { venue, settlement, holders, tokenFeed, signer, demo: { tokenFeed, signer, settlement, venue, holders }, live: null };
   }
 
-  // The signer first: if the key is missing or wrong, nothing else is built.
-  const signer: Signer =
-    cfg.mode === 'live' ? LiveSigner.fromEnv(cfg, log.child('signer'), env) : new DryRunSigner(log.child('signer'), cfg.payoutAddress);
-  const exchange = new HyperliquidExchange({ apiUrl: cfg.hlApiUrl, wsUrl: cfg.hlWsUrl, clock: systemClock, log: log.child('hl') });
-  const chain = cfg.tokenAddress
-    ? new ElysiumChain({ rpcUrl: cfg.elysiumRpc, token: cfg.tokenAddress, hook: cfg.hookAddress, poolId: cfg.poolId, log: log.child('elysium') })
+  // Dry-run and live read the same real world: Orderly, and Solana through two RPCs. They differ in the signer alone.
+  const venue = new OrderlyVenue({
+    network: cfg.network,
+    brokerId: cfg.brokerId,
+    clock: systemClock,
+    log: log.child('venue'),
+    ...(cfg.orderlyChainRpc ? { chainRpcUrl: cfg.orderlyChainRpc } : {}),
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...(deps.wsImpl ? { wsImpl: deps.wsImpl } : {}),
+  });
+  const settlement = new SolanaSettlement({
+    network: cfg.network,
+    brokerId: cfg.brokerId,
+    rpcUrl: cfg.solanaRpcUrl,
+    secondRpcUrl: cfg.solanaRpcUrl2,
+    log: log.child('chain'),
+    ...(deps.rpcFetch ? { fetch: deps.rpcFetch } : {}),
+  });
+  let builder: PaymentBuilder | null = null;
+  let signer: Signer;
+  try {
+    // If the key is missing or wrong, the start ends here.
+    signer =
+      cfg.mode === 'live'
+        ? LiveSigner.fromEnv(cfg, log.child('signer'), env, {
+            accountIdOf: (owner) => venue.accountId(owner),
+            builder: (key) => {
+              builder = new PaymentBuilder({
+                network: cfg.network,
+                brokerId: cfg.brokerId,
+                conn: settlement.connection(),
+                payer: key.publicKey,
+                sign: key.sign,
+                feeReserveLamports: BigInt(Math.round(cfg.feeReserveSol * 1e9)),
+                priorityFeeCap: cfg.priorityFeeCap,
+                clock: systemClock,
+                log: log.child('builder'),
+              });
+              return builder.build;
+            },
+          })
+        : new DryRunSigner(log.child('signer'), cfg.payoutAddress);
+  } catch (e) {
+    venue.close();
+    throw e;
+  }
+  const holders = cfg.tokenAddress
+    ? new SolanaHolders({ mint: cfg.tokenAddress, rpcUrl: cfg.solanaRpcUrl, clock: systemClock, log: log.child('holders'), ...(deps.rpcFetch ? { fetch: deps.rpcFetch } : {}) })
     : null;
-  const tokenFeed = cfg.tokenAddress ? new MontraFeed({ baseUrl: cfg.montraApi, token: cfg.tokenAddress }) : null;
-  return { exchange, chain, tokenFeed, signer, demo: null };
+  // Jupiter's key only raises a rate limit. It is still taken out of the environment here and handed to the one object that sends it.
+  const jupiterKey = (env['JUPITER_API_KEY'] ?? '').trim();
+  delete env['JUPITER_API_KEY'];
+  const jupiter = new JupiterApi({ apiKey: jupiterKey || null, clock: systemClock, log: log.child('jupiter'), ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+  const tokenFeed = cfg.tokenAddress
+    ? new LiveTokenFeed({ mint: cfg.tokenAddress, pool: cfg.poolAddress, jupiter, clock: systemClock, log: log.child('token'), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    : null;
+  return { venue, settlement, holders, tokenFeed, signer, demo: null, live: { venue, settlement, holders, builder, jupiter } };
 }
 
 type Stop = () => void;
@@ -126,22 +229,79 @@ async function step(log: Logger, name: string, fn: () => Promise<unknown> | unkn
 }
 
 /**
+ * One question to the venue and one to the chain, before any job runs.
+ *
+ * Outside the demo these must be answered, or the keeper does not start: a
+ * wrong URL, a broker id the venue does not know, an RPC of the wrong
+ * cluster or a mint that is not a token would otherwise leave a keeper that
+ * looks as if it were running and watches nobody. An answer that says the
+ * settings are wrong stops the start at once. A question that got no answer
+ * is asked three times, because a restart must not fail on one lost request.
+ *
+ * In the demo the adapters are in-memory and a failure is only ever a test
+ * making one: it is logged and the jobs retry.
+ */
+async function firstReads(ctx: Ctx, live: LiveAdapters | null, retryMs: number): Promise<void> {
+  const { cfg, log } = ctx;
+  const payout = cfg.payoutAddress ?? SYSTEM_PROGRAM;
+  if (!live) {
+    await step(log, 'market rules', () => ctx.markets.load());
+    await step(log, 'the payout wallet', () => ctx.settlement.feeBalance(payout));
+    return;
+  }
+  const must = async (what: string, hint: string, ask: () => Promise<unknown>): Promise<void> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await ask();
+        return;
+      } catch (e) {
+        // The venue or the chain answered, and the answer was that our settings are wrong.
+        if (e instanceof BrokerUnknownError || e instanceof WrongClusterError) throw new StartError(e.message);
+        if (attempt >= 3) throw new StartError(`${what} could not be read, so the keeper does not start: ${errMsg(e)}. ${hint}`);
+        log.warn(`boot: ${what} could not be read, trying again`, { attempt, error: errMsg(e) });
+        await sleep(retryMs);
+      }
+    }
+  };
+  // The margin rules of every market, and with them whether the venue knows our broker id: nothing can be sized without them.
+  await must('Orderly', 'Check NETWORK and that this machine can reach Orderly.', () => ctx.markets.load());
+  await must('the Solana RPC', 'Check SOLANA_RPC_URL.', async () => {
+    await live.settlement.checkCluster();
+    await ctx.settlement.feeBalance(payout);
+  });
+  const holders = live.holders;
+  if (holders) await must('the token mint', 'Check TOKEN_ADDRESS and SOLANA_RPC_URL.', () => holders.ready());
+  // The accounts a rescue names are read ahead of the first rescue. If they cannot be, rescues are
+  // refused one by one with the reason, and refunds are not held up by it.
+  const builder = live.builder;
+  if (builder) {
+    try {
+      await builder.warm();
+      // The payout wallet's USDC account must be the one the venue's vault takes deposits from.
+      log.info('payment builder ready', { payoutUsdcAccount: live.settlement.usdcAccountOf(payout).toBase58() });
+    } catch (e) {
+      log.error('the accounts a rescue needs could not be read: rescues will be refused until they can', { error: errMsg(e) });
+    }
+  }
+}
+
+/**
  * Starts the keeper: takes the lease, settles anything left over from the
  * last run, then starts the loops. Boot order matters and is deliberate:
- * open sends, then the payout ledger, then the holder index, then wallets,
- * then the liquidation sweep.
+ * open sends, then the payout ledger, then the holder index, then wallets and
+ * a first scan of the venue's positions, then the liquidation sweep.
  */
 /**
  * `env` is where the keys are read from. Whoever reads a key removes it from
  * `env`, so a caller that may have to try again (a keeper waiting for another
  * to hand over the database) passes a fresh copy each time.
  */
-export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJS.ProcessEnv = process.env): Promise<KeeperHandle> {
+export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJS.ProcessEnv = process.env, deps: KeeperDeps = {}): Promise<KeeperHandle> {
   const log = logger ?? createLogger(cfg.logLevel, 'keeper');
   const db = openDb(cfg.dbPath, cfg.mode);
   let adapters: Adapters;
   try {
-    adapters = buildAdapters(cfg, log, env);
+    adapters = buildAdapters(cfg, log, env, deps);
   } catch (e) {
     db.close();
     throw e;
@@ -154,30 +314,43 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     db,
     clock: systemClock,
     log,
-    exchange: adapters.exchange,
-    chain: adapters.chain,
+    venue: adapters.venue,
+    settlement: adapters.settlement,
+    holders: adapters.holders,
     tokenFeed: adapters.tokenFeed,
     signer: adapters.signer,
-    mids: new MidsFeed(adapters.exchange, systemClock, log.child('mids')),
+    markets: new Markets(adapters.venue, systemClock, log.child('markets')),
+    marks: new MarksFeed(adapters.venue, systemClock, log.child('marks')),
     isKilled: killFileCheck(cfg.killFile),
   };
   const jobs = buildJobs(ctx);
   // The database first. A keeper that cannot have it yet is a standby: it must
-  // reach nothing outside (the collector asks Relay a question as it is built).
+  // reach nothing outside.
   try {
     jobs.housekeeping.acquireLease();
   } catch (e) {
-    ctx.exchange.close();
+    ctx.venue.close();
     db.close();
     throw e;
   }
-  // Like the signer: if the dev wallet's key is missing or wrong, nothing is started.
-  let collector: Collector | null;
+  // Then the outside world, and only then the collector: with the venue or the chain unread nothing is started at all.
+  let collector: Collector | null = null;
+  // The reader of the fees waiting in the pool. The site shows them whether or not the collector is on.
+  let poolFees: ReturnType<typeof buildFeeSource> = null;
   try {
-    collector = buildCollector(ctx, env);
+    await firstReads(ctx, adapters.live, deps.firstReadRetryMs ?? 2_000);
+    if (adapters.live) {
+      const conn = adapters.live.settlement.connection();
+      poolFees = buildFeeSource(ctx, conn);
+      // Like the signer: if the collector wallet's key is missing or wrong, nothing is started.
+      collector = buildCollector(ctx, env, { conn, jupiter: adapters.live.jupiter, fees: poolFees, settlement: ctx.settlement });
+    } else {
+      // The demo collects nothing, and no key stays where something started later could see it.
+      delete env['COLLECTOR_PRIVATE_KEY'];
+    }
   } catch (e) {
     jobs.housekeeping.releaseLease();
-    ctx.exchange.close();
+    ctx.venue.close();
     db.close();
     throw e;
   }
@@ -194,8 +367,8 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     stopping = true;
     for (const s of stops.splice(0)) s();
     ticker?.stop();
-    ctx.mids.stop();
-    ctx.exchange.close();
+    ctx.marks.stop();
+    ctx.venue.close();
     jobs.housekeeping.releaseLease();
     db.close();
     log.info('keeper stopped');
@@ -205,6 +378,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   log.info('keeper starting', {
     mode: cfg.mode,
     network: cfg.network,
+    broker: cfg.brokerId,
     db: cfg.dbPath,
     token: cfg.tokenAddress ?? 'none',
     payout: cfg.payoutAddress ?? 'none',
@@ -217,14 +391,19 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     log.warn('token not launched yet: no TOKEN_ADDRESS, so there are no holders to watch and nothing will be sent', {
       next: 'set TOKEN_ADDRESS in the keeper and the API when the token is live, then redeploy both',
     });
-    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS is set');
+    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS, POOL_ADDRESS and POSITION_ADDRESS are set');
   }
   if (collector) {
     log.info('fee collector on', {
-      mode: cfg.mode === 'live' ? 'LIVE: claims the fees and sends them through Relay to the payout wallet' : 'rehearsal: reads and reports, signs nothing',
-      dev: cfg.collector.devAddress,
+      mode:
+        cfg.mode === 'live'
+          ? "LIVE: claims the pool's fees, swaps the SOL for USDC through Jupiter, and the USDC lands in the payout wallet"
+          : 'rehearsal: reads, asks for a swap, checks it and reports; signs nothing',
+      collector: cfg.collector.collectorAddress,
+      payout: cfg.payoutAddress,
       everyMinutes: cfg.collector.everyMinutes,
-      minClaimHype: cfg.collector.minClaimHype,
+      minClaimSol: cfg.collector.minClaimSol,
+      jupiterKey: adapters.live?.jupiter.hasKey ? 'set' : 'none (half a request a second)',
     });
     if (cfg.collector.retryBatch !== null) {
       log.warn('COLLECTOR_RETRY applied', { batch: cfg.collector.retryBatch, changed: collector.retry(cfg.collector.retryBatch) });
@@ -246,17 +425,18 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   const pause = pauseInfo(db);
   if (pause.paused) log.warn('keeper is PAUSED: nothing will be sent', { reason: pause.reason, hint: 'start once with KEEPER_RESUME=1 to clear' });
 
-  ctx.mids.start();
+  // The stream of mark prices. While none arrive, from the stream or over REST, nothing is sent.
+  ctx.marks.start();
   if (adapters.demo) {
     seedDemo(ctx);
     hydrateDemo(ctx, adapters.demo);
   }
-  // Seed mids over REST so the first estimates do not wait on the stream.
-  await step(log, 'mids', async () => {
-    if (!adapters.demo && Object.keys(ctx.mids.get()).length === 0) await ctx.mids.fallbackTick();
+  // Ask for the marks once over REST so the first estimates do not wait on the stream.
+  await step(log, 'marks', async () => {
+    if (!adapters.demo && Object.keys(ctx.marks.get()).length === 0) await ctx.marks.fallbackTick();
   });
 
-  // A first catch-up of the holder index can take minutes. The lease is kept
+  // A first read of the holder index can take minutes. The lease is kept
   // fresh throughout, or a second keeper could take it for abandoned.
   stops.push(
     every(log, 'heartbeat', 5_000, () => {
@@ -275,61 +455,78 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
 
   /* ---- boot sequence ---- */
   await step(log, 'resolve open sends', () => jobs.sender.resolveOpen());
+  // Said after the credits were looked for again, so an owner's verdict given at this start has already counted.
+  const hold = rescueHold(db);
+  if (hold.held) {
+    log.warn('rescues are ON HOLD: no rescue will be sent, refunds go on', {
+      reason: hold.reason,
+      // KEEPER_RESUME does not end it: while the rescue is still missing at the venue the hold comes straight back.
+      hint: "it ends by itself when the venue shows the money. To end it by hand, look at the holder's account at the venue, then start once with KEEPER_RESOLVE_SEND=<id>:confirmed",
+    });
+  }
   await step(log, 'replay payout ledger', () => jobs.treasury.runOnce());
-  await step(log, 'token snapshot', () => snapshotToken(ctx, jobs));
+  // The fees waiting in the pool, for the site. A read that fails leaves the last figure and its time as they are.
+  const fees = poolFees;
+  const readPoolFees = fees ? async (): Promise<void> => jobs.housekeeping.recordUnclaimedFees(sol(await fees.claimableLamports())) : null;
+  if (readPoolFees) await step(log, 'fees waiting in the pool', readPoolFees);
+  await step(log, 'token snapshot', () => jobs.housekeeping.snapshotToken());
   await step(log, 'holder index', async () => {
     const r = await jobs.indexer.runOnce();
-    if (r) log.info('holder index caught up', { block: r.cursor, logs: r.logs, supplyOk: r.supplyOk });
+    if (r) log.info('holder index read', { slot: r.slot, holders: r.holders, applied: r.applied, supplyOk: r.supplyOk });
   });
   await step(log, 'wallet sync', () => {
     const stats = jobs.monitor.syncWallets();
-    jobs.monitor.repollAll();
-    log.info('watching wallets', { ...jobs.monitor.classCounts(), covered: stats.holdersCovered });
+    log.info('watching wallets', { tierHolders: stats.tierHolders, covered: stats.holdersCovered, watched: stats.holdersWatched });
+  });
+  // The first scan: every open position on the terminal, and with it how soon each covered account is read.
+  await step(log, 'scan of positions', async () => {
+    const scan = await jobs.monitor.scan();
+    log.info('positions scanned', { positions: scan.positions, wallets: scan.owners, ...jobs.monitor.bandCounts() });
   });
   void step(log, 'liquidation sweep', async () => {
     const n = await jobs.liquidations.sweep();
-    if (n > 0) log.info('liquidation sweep found new episodes', { n });
+    if (n > 0) log.info('liquidation sweep found liquidations that had been missed', { n });
   });
 
   /* ---- loops ---- */
   const demo = cfg.mode === 'demo';
   stops.push(
+    // The monitor's own clock decides what is due: the scan every five seconds, and the reads of single accounts.
     every(log, 'monitor', 250, () => jobs.monitor.tick()),
+    // Each covered market's liquidations every ten seconds, and at once for a market the scan asked about.
+    every(log, 'liquidations', 1_000, () => jobs.liquidations.run(), true),
     every(log, 'resolve sends', 5_000, () => jobs.sender.resolveOpen(), true),
     every(log, 'treasury', demo ? 5_000 : 20_000, () => jobs.treasury.runOnce(), true),
-    every(log, 'indexer', 10_000, () => jobs.indexer.runOnce(), true),
+    // A scan reads every token account of the mint, so it runs once a minute, not every few seconds.
+    every(log, 'indexer', demo ? 10_000 : MINUTE, () => jobs.indexer.runOnce(), true),
     every(log, 'wallet sync', MINUTE, () => jobs.monitor.syncWallets()),
     every(log, 'refunds', 30_000, () => jobs.refunds.runOnce(), true),
+    // Withdrawals after a rescue. A leverage setting raised after one is caught by the scan itself.
     every(log, 'post-rescue watch', 5 * MINUTE, () => jobs.rescue.postRescueWatch(), true),
-    every(log, 'liquidation sweep', 6 * HOUR, () => jobs.liquidations.sweep(), true),
-    every(log, 'token snapshot', demo ? MINUTE : 5 * MINUTE, () => snapshotToken(ctx, jobs), true),
+    every(log, 'liquidation sweep', HOUR, () => jobs.liquidations.sweep(), true),
+    every(log, 'token snapshot', demo ? MINUTE : 5 * MINUTE, () => jobs.housekeeping.snapshotToken(), true),
+    ...(readPoolFees ? [every(log, 'fees waiting in the pool', 2 * MINUTE, readPoolFees, true)] : []),
     ...(collector ? [every(log, 'collector', 30_000, () => collector.tick(), true)] : []),
     every(log, 'status', MINUTE, () => {
       const p = pauseInfo(db);
       log.info('status', {
-        ...jobs.monitor.classCounts(),
-        weightPerMin: ctx.exchange.weightPerMin(),
-        midsStale: ctx.mids.isStale(),
-        // The stream alone: quiet while prices still arrive over REST means Hyperliquid is pushing them slowly.
-        streamQuiet: ctx.mids.streamQuiet(),
+        ...jobs.monitor.bandCounts(),
+        lastScanAgoMs: systemClock.now() - jobs.monitor.lastScan(),
+        weightPerMin: ctx.venue.weightPerMin(),
+        marksStale: ctx.marks.isStale(),
+        // The stream alone: quiet while prices still arrive over REST means the venue is pushing them slowly.
+        streamQuiet: ctx.marks.streamQuiet(),
         paused: p.paused,
+        rescuesOnHold: rescueHold(db).held,
       });
     }),
   );
 
   if (adapters.demo) {
-    ticker = new DemoTicker(ctx, adapters.demo, { monitor: jobs.monitor, treasury: jobs.treasury, refunds: jobs.refunds });
+    ticker = new DemoTicker(ctx, adapters.demo, { monitor: jobs.monitor, treasury: jobs.treasury, refunds: jobs.refunds, housekeeping: jobs.housekeeping });
     ticker.start();
   }
   jobs.housekeeping.heartbeat();
   log.info('keeper running');
   return { ctx, jobs, collector, stopped, stop };
-}
-
-/** Token card, averaged price and unclaimed fees. The card also tells the chain adapter which pool to read fees for. */
-async function snapshotToken(ctx: Ctx, jobs: KeeperJobs): Promise<void> {
-  const chain = ctx.chain;
-  await jobs.housekeeping.snapshotToken((card) => {
-    if (chain instanceof ElysiumChain) chain.setPool(card.hook, card.poolId);
-  });
 }

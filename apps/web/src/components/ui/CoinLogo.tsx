@@ -5,44 +5,17 @@ import { cx } from '@/lib/format';
 import { useMounted } from '@/lib/hooks';
 
 /**
- * Coin artwork comes from Hyperliquid, which keeps one SVG per listed market
+ * Coin artwork comes from Orderly, which keeps one image per listed market
  * and adds new listings itself, so nothing has to ship in this repo.
  */
-const LOGO_BASE = 'https://app.hyperliquid.xyz/coins';
+const LOGO_BASE = 'https://oss.orderly.network/static/symbol_logo';
 
-/**
- * Coins quoted per thousand ("kPEPE") are filed under the plain ticker.
- */
-const logoUrl = (coin: string): string =>
-  `${LOGO_BASE}/${encodeURIComponent(coin.replace(/^k(?=[A-Z0-9])/, ''))}.svg`;
+const logoUrl = (coin: string): string => `${LOGO_BASE}/${encodeURIComponent(coin.toUpperCase())}.png`;
 
-/**
- * Logos drawn as a dark shape on a transparent background disappear on a
- * dark panel. These are the ones Hyperliquid's own app puts a disc behind,
- * with the colour it uses.
- */
-const BACKING: Record<string, string> = {
-  '2Z': '#fff',
-  ADA: '#fff',
-  AR: '#fff',
-  BIGTIME: '#fff',
-  CFX: '#fff',
-  DYM: '#fff',
-  ETC: '#fff',
-  ETH: '#fff',
-  FET: '#202944',
-  GALA: '#fff',
-  MEGA: '#fff',
-  NEAR: '#fff',
-  ONDO: '#fff',
-  UNIBOT: '#fff',
-  WLD: '#fff',
-  XLM: '#fff',
-  XRP: '#fff',
-  ZEN: '#031841',
-};
+/** The letter a market is known by: `1000PEPE` is filed under P, not 1. */
+const initial = (coin: string): string => coin.replace(/^\d+/, '').slice(0, 1) || coin.slice(0, 1);
 
-/** Shown for a market Hyperliquid has no artwork for: its initial on a hue of its own. */
+/** Shown for a market Orderly has no artwork for: its initial on a hue of its own. */
 function LetterBadge({ coin, size }: { coin: string; size: number }) {
   let h = 0;
   for (let i = 0; i < coin.length; i++) h = (h * 31 + coin.charCodeAt(i)) % 360;
@@ -52,7 +25,7 @@ function LetterBadge({ coin, size }: { coin: string; size: number }) {
       className="flex shrink-0 items-center justify-center rounded-full font-semibold text-black"
       style={{ width: size, height: size, fontSize: size * 0.42, background: `hsl(${h} 70% 62%)` }}
     >
-      {coin.replace(/^k/, '').slice(0, 1)}
+      {initial(coin)}
     </span>
   );
 }
@@ -79,11 +52,11 @@ export function CoinLogo({ coin, size = 24 }: { coin: string | undefined; size?:
   return (
     <span
       aria-hidden="true"
-      className={cx('block shrink-0 overflow-hidden rounded-full', !loaded && 'bg-ink-700')}
-      style={{ width: size, height: size, background: loaded && coin ? BACKING[coin] : undefined }}
+      className={cx('block shrink-0 overflow-hidden rounded-full', !loaded && 'bg-deep-700')}
+      style={{ width: size, height: size }}
     >
       {coin && mounted && (
-        // These are remote SVGs, which the image optimizer does not process.
+        // Remote artwork at a fixed small size: the image optimizer would add a hop and nothing else.
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={coin}

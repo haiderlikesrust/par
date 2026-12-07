@@ -15,8 +15,11 @@ async function TerminalForRoute({ params }: { params: Params }) {
 
 export default function TradePage({ params }: { params: Params }) {
   return (
-    <Suspense fallback={<TerminalSkeleton />}>
-      <TerminalForRoute params={params} />
-    </Suspense>
+    // Marks the page for the top bar, which keeps its hairline on over this screen. No box of its own.
+    <div data-terminal className="contents">
+      <Suspense fallback={<TerminalSkeleton />}>
+        <TerminalForRoute params={params} />
+      </Suspense>
+    </div>
   );
 }

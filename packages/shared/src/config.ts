@@ -54,9 +54,13 @@ export interface ProtectionConfig {
   seasoningPolls: number;
   seasoningMinutes: number;
 
-  /** Collateral pulled off Hyperliquid within this window is subtracted from a top-up. */
+  /** Collateral withdrawn from the exchange within this window is subtracted from a top-up. */
   outflowLookbackHours: number;
-  /** Pulling collateral within this window after a rescue suspends coverage… */
+  /**
+   * Taking the money out within this window after a rescue suspends coverage:
+   * a withdrawal, or a higher leverage setting on a cross position, which
+   * frees the same margin.
+   */
   postRescueWatchHours: number;
   /** …for this long. */
   suspensionDays: number;
@@ -73,6 +77,14 @@ export interface ProtectionConfig {
    * A rescue this cap would leave too small to help is not sent at all.
    */
   maxRescuePoolPct: number;
+  /**
+   * A rescue is sent only where the account's own margin rules leave room to
+   * restore at least this much, in percent of notional. A top-up may not
+   * lift an account past the margin its positions require, and at high
+   * leverage that is barely above the liquidation level: less room than this
+   * and the account is left to the refund queue. 0 switches the check off.
+   */
+  minRestoredBufferPct: number;
   /**
    * A rescue that a limit has trimmed is sent only if it is still at least
    * this percent of the full top-up. Less than that would not do enough of
@@ -106,7 +118,10 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   rampDays: 0,
   budgetWindowDays: 7,
 
-  triggerBufferPct: 0.6,
+  // A top-up takes about half a minute to show in an account on the
+  // exchange, and price keeps moving while it is on its way. So the trigger
+  // sits well clear of liquidation: 1.2% of room left, not a few tenths.
+  triggerBufferPct: 1.2,
   triggerRatio: 0.9,
   // Generous on purpose: a rescue restores real room, up to the most an
   // account can hold without the top-up becoming withdrawable.
@@ -114,7 +129,9 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   targetRatio: 0.6,
   minTopUpUsd: 5,
 
-  coveredCoins: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'BNB', 'DOGE', 'SUI', 'AVAX', 'LINK'],
+  // The exchange's three deep markets. On a thin one a trader can move the
+  // price against his own position and be paid for it, so those are left out.
+  coveredCoins: ['BTC', 'ETH', 'SOL'],
   minCoveredNotionalShare: 0.8,
   seasoningPolls: 2,
   seasoningMinutes: 5,
@@ -129,6 +146,12 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   dailyPoolSpendCapPct: 100,
   // Pacing, so one position cannot take the pool: no single rescue above 5% of it.
   maxRescuePoolPct: 5,
+  // Twice the trigger: a rescue must be able to put back at least as much
+  // room again as the account had left when it fired, or it would fire again
+  // within the half minute the money takes to arrive. On a market liquidated
+  // at 0.6% that rules out leverage settings above 33x: at 50x a top-up can
+  // restore 1.4%, at 100x 0.4%. Those accounts are refunded, not rescued.
+  minRestoredBufferPct: 2.4,
   // And never too little: a rescue those limits cut below half of what the
   // position needs is not sent. Very large positions wait for the pool to grow.
   minRescueSharePct: 50,
@@ -196,12 +219,22 @@ export function validateConfig(cfg: ProtectionConfig): string[] {
   if (!(cfg.targetBufferPct > cfg.triggerBufferPct)) {
     problems.push('targetBufferPct must be above triggerBufferPct, or a rescue re-fires at once');
   }
-  // Below a ratio of 0.5 the account holds more than initial margin at max
-  // leverage, so part of the gift could be withdrawn or used to add size.
-  if (!(cfg.targetRatio > 0.5 && cfg.targetRatio < cfg.triggerRatio)) {
-    problems.push('targetRatio must be above 0.5 and below triggerRatio');
+  // No floor is needed on the target ratio: a top-up is capped at the margin
+  // the positions require whatever the target says.
+  if (!(cfg.targetRatio > 0 && cfg.targetRatio < cfg.triggerRatio)) {
+    problems.push('targetRatio must be above 0 and below triggerRatio');
   }
   if (!(cfg.minTopUpUsd > 0)) problems.push('minTopUpUsd must be positive');
+  if (!(cfg.minRestoredBufferPct >= 0)) problems.push('minRestoredBufferPct cannot be negative');
+  if (cfg.minRestoredBufferPct > 0) {
+    // Room that does not clear the trigger would only buy a rescue that fires again at once.
+    if (!(cfg.minRestoredBufferPct > cfg.triggerBufferPct)) {
+      problems.push('minRestoredBufferPct must be above triggerBufferPct, or 0 to switch it off');
+    }
+    if (!(cfg.minRestoredBufferPct <= cfg.targetBufferPct)) {
+      problems.push('minRestoredBufferPct cannot be above targetBufferPct');
+    }
+  }
 
   if (cfg.coveredCoins.length === 0) problems.push('coveredCoins cannot be empty');
   if (!(cfg.minCoveredNotionalShare > 0 && cfg.minCoveredNotionalShare <= 1)) {

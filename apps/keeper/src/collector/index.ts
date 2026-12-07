@@ -1,82 +1,83 @@
-import type { Hex, LocalAccount } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import type { Connection } from '@solana/web3.js';
+import type { JupiterApi } from '../adapters/live/jupiter-api';
+import { walletKeyFromEnv } from '../adapters/live/signer';
+import { SOLANA } from '../adapters/live/solana';
 import type { Ctx } from '../core/context';
-import { KV } from '../core/coverage';
-import type { TokenCard } from '../ports';
-import { MINUTE, errMsg, norm } from '../util';
-import { Collector, relaySlippageBps } from './collector';
-import { MontraFees, SendVia, ViemWallet, publicClient } from './live/evm';
-import { HyperliquidPayoutLedger, RelayApi } from './live/relay';
+import type { Settlement } from '../ports';
+import { MINUTE } from '../util';
+import { lamportsOf } from './amounts';
+import { Collector } from './collector';
+import { JupiterSwapper } from './live/jupiter';
+import { MeteoraFees } from './live/meteora';
+import { SolanaCollectorWallet } from './live/wallet';
 
 export { Collector } from './collector';
 
-/**
- * Builds the fee collector, or returns null when it is switched off.
- *
- * This is the one place the dev wallet's key and Relay's API key are read.
- * Both are taken out of the environment before anything else happens,
- * whether or not they are used, so nothing started later can see them. The
- * wallet key is only ever turned into a signer in live mode; a dry run is a
- * rehearsal that reads and reports.
- */
-export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env, deps: { fetch?: typeof fetch } = {}): Collector | null {
-  const key = (env['DEV_PRIVATE_KEY'] ?? '').trim();
-  delete env['DEV_PRIVATE_KEY'];
-  const relayKey = (env['RELAY_API_KEY'] ?? '').trim();
-  delete env['RELAY_API_KEY'];
+/** The market whose mark is SOL's price at the venue. */
+const SOL_MARKET = 'PERP_SOL_USDC';
+const KEY_NAME = 'COLLECTOR_PRIVATE_KEY';
 
+/**
+ * The reader of the pool's fees, or null while there is no pool to read: in
+ * the demo, before the token is launched, or with no pool and position set.
+ *
+ * It is built whether or not the collector is switched on, because the site
+ * shows the fees waiting either way. With no collector wallet set it can read
+ * and cannot claim.
+ */
+export function buildFeeSource(ctx: Ctx, conn: Connection): MeteoraFees | null {
+  const { cfg } = ctx;
+  if (cfg.mode === 'demo' || !cfg.tokenAddress || !cfg.poolAddress || !cfg.positionAddress) return null;
+  return new MeteoraFees({
+    conn,
+    mint: cfg.tokenAddress,
+    pool: cfg.poolAddress,
+    position: cfg.positionAddress,
+    collector: cfg.collector.collectorAddress,
+    priorityFeeCap: cfg.priorityFeeCap,
+    reserveLamports: lamportsOf(cfg.feeReserveSol),
+    clock: ctx.clock,
+    log: ctx.log.child('fees'),
+  });
+}
+
+/** What the collector is built from, besides the context: the pieces the runtime already has. */
+export interface CollectorParts {
+  /** The Solana connection the rest of the keeper uses. */
+  conn: Connection;
+  /** The one gate every request to Jupiter goes through. */
+  jupiter: JupiterApi;
+  /** From `buildFeeSource`. */
+  fees: MeteoraFees | null;
+  /** Sends and follows the collector's transactions: the same layer the payout wallet's payments use. */
+  settlement: Pick<Settlement, 'broadcast' | 'outcome'>;
+}
+
+/**
+ * Builds the fee collector, or returns null when it is switched off or there
+ * is nothing yet to collect from.
+ *
+ * This is the one place the collector wallet's key is read. It is taken out
+ * of the environment before anything else happens, whether or not it is used,
+ * so nothing started later can see it. Only live mode turns it into a signer,
+ * and a wrong or missing key stops the start there; a dry run is a rehearsal
+ * with no key at all, and its wallet throws if it is ever asked to sign.
+ */
+export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv, parts: CollectorParts): Collector | null {
   const { cfg, log } = ctx;
   const c = cfg.collector;
-  if (!c.enabled || cfg.mode === 'demo') return null;
-  if (!c.devAddress || !cfg.payoutAddress) return null;
-  const devAddress = norm(c.devAddress);
-  const payoutAddress = norm(cfg.payoutAddress);
   const live = cfg.mode === 'live';
+  const wanted = c.enabled && cfg.mode !== 'demo' && c.collectorAddress !== null && cfg.payoutAddress !== null;
+  if (!wanted || !live) delete env[KEY_NAME];
+  if (!wanted || !c.collectorAddress || !cfg.payoutAddress) return null;
 
-  let account: LocalAccount | null = null;
-  if (live) {
-    if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error('DEV_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key');
-    account = privateKeyToAccount(key as Hex);
-    if (norm(account.address) !== devAddress) throw new Error('DEV_PRIVATE_KEY does not belong to DEV_ADDRESS');
-    if (!relayKey) throw new Error('RELAY_API_KEY is missing: the fee collector cannot ask Relay for a quote without it');
-  }
+  // Checked even before the token is launched, so a wrong key is found now and not on launch day.
+  const key = live ? walletKeyFromEnv(env, KEY_NAME, 'COLLECTOR_ADDRESS', c.collectorAddress) : null;
+  if (!parts.fees) return null;
 
   const clog = log.child('collector');
-  const relay = new RelayApi({ baseUrl: c.relayApi, apiKey: relayKey, devAddress, payoutAddress, router: c.relayRouter, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
-
-  if (!cfg.tokenAddress) {
-    // Before the token launches there is no pool to claim from, so there is no
-    // collector yet. The wallet key above was still checked, and Relay is
-    // asked once for a real order (never funded), so a wrong key or an answer
-    // the collector would refuse is found now and not on launch day.
-    if (relayKey) {
-      void relay.probe(10n ** 18n, relaySlippageBps(c.maxSlippagePct)).then(
-        (q) => clog.info('Relay check passed: its order for 1 HYPE is one the collector would sign', { wouldDeliverUsd: q.expectedMicro / 1e6 }),
-        (e: unknown) => clog.warn('Relay check FAILED: fees could not be moved as things stand', { reason: errMsg(e).slice(0, 300) }),
-      );
-    }
-    return null;
-  }
-
-  const card = (): (TokenCard & { quoteNative?: boolean | null }) | null => ctx.db.kvJson<TokenCard>(KV.tokenCard);
-  const pool = (): { hook: string; poolId: string } | null => {
-    const t = card();
-    const hook = cfg.hookAddress ?? t?.hook ?? null;
-    const poolId = cfg.poolId ?? t?.poolId ?? null;
-    return hook && poolId ? { hook, poolId } : null;
-  };
-
-  // Reading the pool (fees waiting, the registry) goes to the configured Elysium
-  // node. The dev wallet itself reads and sends through the RPC that relays
-  // Montra's transactions into Elysium's inbox, so its nonce and receipts
-  // always agree with what that RPC accepted.
-  const elysium = publicClient(cfg.elysiumRpc);
-  const elysiumSend = c.elysiumSendRpc === cfg.elysiumRpc ? elysium : publicClient(c.elysiumSendRpc);
-  const wallet = new ViemWallet({ client: elysiumSend, address: devAddress, account });
-  // That RPC carries only Montra's own transactions. The deposit to Relay is
-  // signed by the same wallet and leaves through a general one.
-  const relayWallet = c.relaySendRpc === c.elysiumSendRpc ? wallet : new SendVia(wallet, publicClient(c.relaySendRpc));
-
+  const usdcMint = SOLANA[cfg.network].usdcMint;
+  const reserveLamports = lamportsOf(cfg.feeReserveSol);
   return new Collector({
     db: ctx.db,
     clock: ctx.clock,
@@ -84,27 +85,36 @@ export function buildCollector(ctx: Ctx, env: NodeJS.ProcessEnv = process.env, d
     isKilled: ctx.isKilled,
     live,
     settings: {
-      devAddress,
-      payoutAddress,
-      minClaimWei: BigInt(Math.round(c.minClaimHype * 1e8)) * 10n ** 10n,
+      collectorAddress: c.collectorAddress,
+      payoutAddress: cfg.payoutAddress,
+      minClaimLamports: lamportsOf(c.minClaimSol),
       everyMs: c.everyMinutes * MINUTE,
       maxSlippagePct: c.maxSlippagePct,
       maxOrderUsd: c.maxOrderUsd,
+      reserveLamports,
     },
-    elysium: wallet,
-    relayWallet,
-    fees: new MontraFees({ pool, devAddress, elysium, claimable: async () => (pool() && ctx.chain ? ctx.chain.creatorClaimable() : null) }),
-    relay,
-    payout: new HyperliquidPayoutLedger(ctx.exchange, payoutAddress),
-    // HYPE's price on Hyperliquid, from the same feed the rescue engine reads.
-    referencePx: () => {
-      if (ctx.mids.isStale()) return null;
-      const px = ctx.mids.get()['HYPE'];
+    wallet: new SolanaCollectorWallet({ conn: parts.conn, address: c.collectorAddress, usdcMint, sign: key ? key.sign : null }),
+    fees: parts.fees,
+    swapper: new JupiterSwapper({
+      conn: parts.conn,
+      api: parts.jupiter,
+      collector: c.collectorAddress,
+      payout: cfg.payoutAddress,
+      usdcMint,
+      maxSlippagePct: c.maxSlippagePct,
+      maxOrderUsd: c.maxOrderUsd,
+      priorityFeeCap: cfg.priorityFeeCap,
+      reserveLamports,
+      log: clog,
+    }),
+    // The swaps pay straight into the payout wallet's USDC account, so there is nothing to send on.
+    forwarder: null,
+    settlement: parts.settlement,
+    // What the exchange offers is held against SOL's mark at the venue. A mark that has stopped arriving is no price.
+    solPrice: () => {
+      if (ctx.marks.isStale()) return null;
+      const px = ctx.marks.get()[SOL_MARKET];
       return typeof px === 'number' && px > 0 ? px : null;
-    },
-    poolFacts: () => {
-      const t = card();
-      return t ? { recipient: t.recipient ?? null, quoteNative: t.quoteNative ?? null } : null;
     },
   });
 }

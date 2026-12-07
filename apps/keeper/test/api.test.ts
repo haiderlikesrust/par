@@ -11,14 +11,17 @@ import type {
   RescuesResponse,
   TokenResponse,
   WalletResponse,
-} from '@parry/shared';
+} from '@app/shared';
+import { BRAND, toMicro, type Reach } from '@app/shared';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { VENUE_WEIGHT } from '../src/adapters/weight-limiter';
 import { createApp } from '../src/api/app';
-import { HintWriter, openReadOnly, type Store } from '../src/db';
+import { HintWriter, openReadOnly, type Store, type WalletRow } from '../src/db';
 import { KV } from '../src/core/coverage';
-import { PAYOUT, addr, flush, fund, makeWorld } from './helpers';
+import { SCAN_EVERY_MS, VENUE_CACHE_MS } from '../src/jobs/monitor';
+import { PAYOUT, addHolder, addr, cross, evmAddr, flush, fund, makeWorld, openAccount, setBalance, type World } from './helpers';
 import { makeDemoWorld, type DemoWorld } from './helpers-demo';
 
 /* The shared response types, restated as strict schemas: an extra or a missing field fails. */
@@ -34,10 +37,11 @@ const reason = z.enum([
   'SELF_INFLICTED',
   'TOO_SMALL',
   'FUTILE',
+  'NO_ROOM',
   'UNCOVERED_MARKETS',
   'UNSEASONED',
   'SUSPENDED',
-  'UNSUPPORTED_ACCOUNT_MODE',
+  'NO_ACCOUNT',
   'ISOLATED_ONLY',
   'STALE_DATA',
   'NOT_LAUNCHED',
@@ -56,10 +60,13 @@ const tierView = z.strictObject({
   weeklyCapUsd: num.nullable(),
   holders: z.number().int(),
 });
+/** A Solana address, and a Solana transaction signature, as the API hands them out: base58, case kept. */
+const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 const rescueView = z.strictObject({
   id: z.number().int(),
   ts: z.number().int(),
-  address: z.string().regex(/^0x[0-9a-f]{40}$/),
+  address: z.string().regex(ADDRESS),
   tier: tier.nullable(),
   amountUsd: num,
   coin: z.string().nullable(),
@@ -67,11 +74,13 @@ const rescueView = z.strictObject({
   bufferBeforePct: num,
   status: z.enum(['sent', 'pending', 'would-send']),
   txHash: z.string().nullable(),
+  arrivedAt: z.number().int().nullable(),
 });
+const reach = z.enum(['rescue', 'refund', 'none']);
 const queueEntry = z.strictObject({
   id: z.number().int(),
   position: z.number().int().nullable(),
-  address: z.string().regex(/^0x[0-9a-f]{40}$/),
+  address: z.string().regex(ADDRESS),
   tier: tier.nullable(),
   coin: z.string().nullable(),
   lossUsd: num,
@@ -87,7 +96,8 @@ const schemas = {
     ...envelope,
     ok: z.boolean(),
     keeperHeartbeat: z.number().nullable(),
-    indexerBlock: z.number().nullable(),
+    indexerSlot: z.number().nullable(),
+    lastScanAt: z.number().nullable(),
     weightPerMin: z.number().nullable(),
     paused: z.boolean(),
   }),
@@ -102,6 +112,7 @@ const schemas = {
     triggerRatio: num,
     targetBufferPct: num,
     targetRatio: num,
+    minRestoredBufferPct: num,
     minTopUpUsd: num,
     coveredCoins: z.array(z.string()),
     minCoveredNotionalShare: num,
@@ -117,8 +128,9 @@ const schemas = {
     minRefundPaymentUsd: num,
     pausedExpiryDays: num,
     refundIsolated: z.boolean(),
-    unifiedAccounts: z.enum(['cover', 'exclude']),
+    limits: z.strictObject({ maxSendUsd: num, maxDestDailyUsd: num, maxAllDailyUsd: num.nullable() }),
     network: z.enum(['mainnet', 'testnet']),
+    brokerId: z.string(),
     payoutAddress: z.string().nullable(),
     tokenAddress: z.string().nullable(),
   }),
@@ -135,7 +147,7 @@ const schemas = {
       holdersCovered: z.number().int(),
       holdersWatched: z.number().int(),
     }),
-    unclaimedFees: z.strictObject({ hype: num, usd: num.nullable() }).nullable(),
+    unclaimedFees: z.strictObject({ sol: num, usd: num.nullable() }).nullable(),
     inflowDaily: series,
     spendDaily: series,
     paused: z.boolean(),
@@ -144,8 +156,9 @@ const schemas = {
   wallet: z.strictObject({
     ...envelope,
     address: z.string(),
-    status: z.enum(['shielded', 'warming-up', 'not-holder', 'suspended', 'unsupported', 'unknown']),
+    status: z.enum(['covered', 'warming-up', 'not-holder', 'suspended', 'unknown']),
     reason,
+    hasAccount: z.boolean().nullable(),
     bag: z.strictObject({ tokens: num, sharePct: num, usd: num.nullable() }),
     balanceTier: tier.nullable(),
     tier: tier.nullable(),
@@ -159,6 +172,8 @@ const schemas = {
       .strictObject({
         ratio: num,
         bufferPct: num.nullable(),
+        restorablePct: num.nullable(),
+        reach,
         crossPositions: z.number().int(),
         isolatedPositions: z.number().int(),
         lastChecked: z.number().nullable(),
@@ -206,15 +221,17 @@ const schemas = {
         size: num,
         valueUsd: num,
         entryPx: num.nullable(),
+        markPx: num.nullable(),
         liqPx: num.nullable(),
+        distancePct: num.nullable(),
         leverage: num.nullable(),
         margin: z.enum(['cross', 'isolated']),
-        shielded: z.boolean(),
+        reach,
         openedAt: z.number().int(),
         checkedAt: z.number().int(),
       }),
     ),
-    summary: z.strictObject({ positions: z.number().int(), wallets: z.number().int(), longUsd: num, shortUsd: num }),
+    summary: z.strictObject({ positions: z.number().int(), wallets: z.number().int(), longUsd: num, shortUsd: num, covered: z.number().int() }),
   }),
   token: z.strictObject({
     ...envelope,
@@ -224,6 +241,7 @@ const schemas = {
     name: z.string(),
     priceUsd: num.nullable(),
     marketCapUsd: num.nullable(),
+    liquidityUsd: num.nullable(),
     volume24hUsd: num.nullable(),
     change24hPct: num.nullable(),
     holders: z.number().nullable(),
@@ -308,9 +326,16 @@ describe('read API in demo mode', () => {
 
   it('GET /v1/health', async () => {
     const h = await get('/v1/health', schemas.health);
-    expect(h).toMatchObject({ mode: 'demo', ok: true, paused: false, indexerBlock: null });
+    expect(h).toMatchObject({ mode: 'demo', ok: true, paused: false, indexerSlot: null });
     expect(h.asOf).toBe(w.clock.now());
     expect(h.keeperHeartbeat).toBe(w.clock.now());
+    // When the keeper last read every position on the terminal, and what its reads cost in the
+    // last minute: that scan, and one read of each account cover applies to.
+    expect(h.lastScanAt).toBe(w.jobs.monitor.lastScan());
+    expect(h.lastScanAt).toBe(w.clock.now());
+    const covered = w.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM wallets WHERE watched = 1')?.n ?? 0;
+    expect(covered).toBeGreaterThan(40);
+    expect(h.weightPerMin).toBe(VENUE_WEIGHT.scan + VENUE_WEIGHT.account * covered);
   });
 
   it('GET /v1/config', async () => {
@@ -330,8 +355,17 @@ describe('read API in demo mode', () => {
       minRescueSharePct: w.ctx.rules.minRescueSharePct,
       suspensionDays: w.ctx.rules.suspensionDays,
       pausedExpiryDays: w.ctx.rules.pausedExpiryDays,
-      unifiedAccounts: 'cover',
+      // Above the leverage setting where a top-up can no longer restore this much, a position is refund only.
+      minRestoredBufferPct: w.ctx.rules.minRestoredBufferPct,
+      // The payout wallet's own caps, so the site can say what one payment and one wallet's day are held to.
+      limits: {
+        maxSendUsd: w.ctx.cfg.limits.maxSendMicro / 1e6,
+        maxDestDailyUsd: w.ctx.cfg.limits.maxDestDailyMicro / 1e6,
+        maxAllDailyUsd: Number.isFinite(w.ctx.cfg.limits.maxGlobalDailyMicro) ? w.ctx.cfg.limits.maxGlobalDailyMicro / 1e6 : null,
+      },
       network: 'mainnet',
+      // Cover applies to accounts opened under this id and to no others.
+      brokerId: 'demo',
       payoutAddress: null,
       tokenAddress: null,
     });
@@ -348,7 +382,7 @@ describe('read API in demo mode', () => {
     expect(p.totals.holdersCovered).toBe(59);
     expect(p.totals.holdersWatched).toBeGreaterThan(40);
     expect(p.refund.waiting).toBeGreaterThanOrEqual(2);
-    expect(p.unclaimedFees?.hype).toBeGreaterThan(0);
+    expect(p.unclaimedFees?.sol).toBeGreaterThan(0);
     expect(p.unclaimedFees?.usd).toBeGreaterThan(0);
     expect(p).toMatchObject({ paused: false, pauseReason: null });
     // Growing inflow: the last ten days brought in more than the first ten.
@@ -358,7 +392,7 @@ describe('read API in demo mode', () => {
 
   it('GET /v1/token', async () => {
     const t = await get('/v1/token', schemas.token);
-    expect(t).toMatchObject({ configured: false, address: null, symbol: 'PARRY', name: 'Parry', feePct: 3, buyUrl: null });
+    expect(t).toMatchObject({ configured: false, address: null, symbol: BRAND.ticker, name: BRAND.name, feePct: 3, buyUrl: null });
     expect(t.priceUsd).toBeGreaterThan(0);
     expect(t.tiers).toHaveLength(3);
     expect(t.tiers.map((x) => x.rescuesPerPosition)).toEqual(w.ctx.rules.tiers.map((x) => x.rescuesPerPosition));
@@ -369,8 +403,13 @@ describe('read API in demo mode', () => {
     expect(first.items).toHaveLength(10);
     const ids = first.items.map((r) => r.id);
     expect([...ids].sort((a, b) => b - a)).toEqual(ids);
-    expect(first.items.every((r) => r.status === 'sent' && r.amountUsd > 0 && r.txHash?.startsWith('0x'))).toBe(true);
+    expect(first.items.every((r) => r.status === 'sent' && r.amountUsd > 0 && SIGNATURE.test(r.txHash ?? ''))).toBe(true);
     expect(first.nextCursor).toBe(ids.at(-1));
+    // Each reached the holder's account at the exchange some seconds after it left the payout wallet.
+    for (const r of first.items) {
+      expect(r.arrivedAt).toBeGreaterThan(r.ts);
+      expect(r.arrivedAt).toBeLessThan(r.ts + 60_000);
+    }
 
     const seen = new Set(ids);
     let cursor = first.nextCursor;
@@ -418,55 +457,69 @@ describe('read API in demo mode', () => {
     expect(new Set(all.items.map((e) => e.type))).toEqual(new Set(['deposit', 'rescue', 'refund', 'liquidation']));
   });
 
-  it('GET /v1/positions: what watched holders have open, largest first, and nothing of a wallet no longer watched', async () => {
+  it('GET /v1/positions: every open position on the terminal, largest first, with what the pool can do for each', async () => {
     const all = await get('/v1/positions?limit=200', schemas.positions);
-    const open = w.db.all<{ address: string }>(
-      "SELECT p.address FROM positions p JOIN wallets w ON w.address = p.address WHERE w.class != 'C0' AND p.szi != 0",
+    // The venue's own list: every position of every account on the terminal, holder or not, and nothing else.
+    const atVenue = w.venue.owners().flatMap((owner) =>
+      w.venue
+        .positionsOfOwner(owner)
+        .filter((p) => p.qty !== 0)
+        .map((p) => `${owner} ${p.symbol}`),
     );
-    expect(open.length).toBeGreaterThan(0);
-    expect(all.items).toHaveLength(open.length);
-    expect(all.summary.positions).toBe(open.length);
-    expect(all.summary.wallets).toBe(new Set(open.map((o) => o.address)).size);
+    expect(atVenue.length).toBeGreaterThan(0);
+    expect(all.items.map((p) => `${p.address} PERP_${p.coin}_USDC`).sort()).toEqual([...atVenue].sort());
+    expect(all.summary.positions).toBe(atVenue.length);
+    expect(all.summary.wallets).toBe(new Set(all.items.map((p) => p.address)).size);
     const values = all.items.map((p) => p.valueUsd);
     expect(values).toEqual([...values].sort((a, b) => b - a));
     expect(Math.abs(all.summary.longUsd + all.summary.shortUsd - values.reduce((s, v) => s + v, 0))).toBeLessThan(1);
     expect(new Set(all.items.map((p) => p.side))).toEqual(new Set(['long', 'short']));
 
+    const rules = w.ctx.rules;
     for (const p of all.items) {
+      const which = `${p.address} ${p.coin}`;
       expect(p.size).toBeGreaterThan(0);
-      // "Shielded" is said only where a rescue can reach: a tier, cross margin, a covered market.
-      expect(p.shielded).toBe(p.tier !== null && p.margin === 'cross' && w.cfg.rules.coveredCoins.includes(p.coin));
+      expect(p.markPx, which).toBe(w.venue.mark(`PERP_${p.coin}_USDC`));
+      // How far the mark is from the exchange's own liquidation price, in percent of the mark.
+      if (p.liqPx === null || p.markPx === null) expect(p.distancePct, which).toBeNull();
+      else expect(p.distancePct, which).toBeCloseTo((Math.abs(p.markPx - p.liqPx) / p.markPx) * 100, 3);
+
+      // What the pool can do for it. Nothing without a tier, while cover is suspended, or in a market
+      // that is not covered. A top-up where the margin is cross and the account's leverage settings
+      // leave one the room the rules ask for; a refund only where they do not, or the margin is isolated.
+      const wallet = w.db.get<WalletRow>('SELECT * FROM wallets WHERE address = ?', p.address);
+      if (!wallet) expect(p.tier, which).toBeNull();
+      const suspended = (wallet?.suspended_until ?? 0) > w.clock.now();
+      let expected: Reach = 'none';
+      if (p.tier !== null && !suspended && rules.coveredCoins.includes(p.coin)) {
+        if (p.margin === 'isolated') expected = 'refund';
+        else expected = (wallet?.restorable ?? 0) >= rules.minRestoredBufferPct / 100 ? 'rescue' : 'refund';
+      }
+      expect(p.reach, which).toBe(expected);
     }
-    expect(all.items.some((p) => p.shielded)).toBe(true);
+    expect(all.summary.covered).toBe(all.items.filter((p) => p.reach !== 'none').length);
+    expect(new Set(all.items.map((p) => p.reach))).toEqual(new Set(['rescue', 'refund', 'none']));
+    // Refund only for both reasons: isolated margin, and a leverage setting with no room for a top-up.
+    expect(all.items.some((p) => p.reach === 'refund' && p.margin === 'isolated')).toBe(true);
+    expect(all.items.some((p) => p.reach === 'refund' && p.margin === 'cross' && p.leverage === 100)).toBe(true);
+    // A holder's position in a market that is not covered is listed like any other, with nothing the pool can do.
+    expect(all.items.some((p) => p.tier !== null && p.reach === 'none' && !rules.coveredCoins.includes(p.coin))).toBe(true);
+    // Everyone else on the terminal is listed too, and the largest positions are theirs.
+    const others = all.items.filter((p) => p.tier === null);
+    expect(others.length).toBeGreaterThan(20);
+    expect(others.every((p) => p.reach === 'none')).toBe(true);
+    expect(all.items.slice(0, 3).every((p) => p.tier === null)).toBe(true);
 
     // The limit shortens the list, not the totals.
     const top = await get('/v1/positions?limit=3', schemas.positions);
     expect(top.items).toEqual(all.items.slice(0, 3));
     expect(top.summary).toEqual(all.summary);
-
-    // A wallet the keeper no longer watches keeps its last rows. They are not open positions any more.
-    const gone = addr(0xdead);
-    w.db.run("INSERT INTO wallets (address, class, next_poll_at) VALUES (?, 'C0', 0)", gone);
-    w.db.run(
-      `INSERT INTO positions (address, coin, szi, entry_px, lev_type, leverage, liq_px, position_value,
-                              first_seen_ts, seen_count, last_increase_ts, updated_ts)
-       VALUES (?, 'BTC', 1, 60000, 'cross', 10, NULL, 60000000000, 1, 1, 1, 1)`,
-      gone,
-    );
-    try {
-      const after = await get('/v1/positions?limit=199', schemas.positions);
-      expect(after.items.some((p) => p.address === gone)).toBe(false);
-      expect(after.summary).toEqual(all.summary);
-    } finally {
-      w.db.run('DELETE FROM positions WHERE address = ?', gone);
-      w.db.run('DELETE FROM wallets WHERE address = ?', gone);
-    }
   });
 
   it('GET /v1/wallet/:address for a covered holder', async () => {
-    const address = holderWith("SELECT address FROM wallets WHERE class = 'C2' AND suspended_until IS NULL ORDER BY address LIMIT 1");
+    const address = holderWith("SELECT address FROM wallets WHERE watched = 1 AND reason_code = 'OK' AND cross_positions > 0 ORDER BY address LIMIT 1");
     const v = await get(`/v1/wallet/${address}`, schemas.wallet);
-    expect(v).toMatchObject({ address, status: 'shielded', coverageStartsAt: null, rampPct: 100, suspendedUntil: null });
+    expect(v).toMatchObject({ address, status: 'covered', hasAccount: true, coverageStartsAt: null, rampPct: 100, suspendedUntil: null });
     expect(v.tier).not.toBeNull();
     expect(v.bag.tokens).toBeGreaterThan(0);
     expect(v.bag.usd).toBeGreaterThan(0);
@@ -474,13 +527,30 @@ describe('read API in demo mode', () => {
     // No dollar budget by default: null means no limit, never Infinity.
     expect(v.budget.weeklyUsd).toBeNull();
     expect(v.budget.remainingUsd).toBeNull();
-    expect(v.account).toMatchObject({ lastChecked: w.clock.now() });
+    expect(v.account).toMatchObject({ lastChecked: w.clock.now(), reach: 'rescue' });
     expect(v.account?.crossPositions).toBeGreaterThan(0);
     expect(v.account?.ratio).toBeGreaterThan(0);
     expect(v.account?.ratio).toBeLessThan(0.9);
-    // Mixed-case input is the same wallet.
-    const upper = await get(`/v1/wallet/0x${address.slice(2).toUpperCase()}`, schemas.wallet);
-    expect(upper.address).toBe(address);
+    // Clear of the trigger, and at leverage settings where a top-up could restore the room the rules ask for.
+    expect(v.account?.bufferPct).toBeGreaterThan(w.ctx.rules.triggerBufferPct);
+    expect(v.account?.restorablePct).toBeGreaterThanOrEqual(w.ctx.rules.minRestoredBufferPct);
+    // A hold on rescues alone: the holder is told the shield is paused, while the keeper as a whole is not.
+    // (Set straight in the store, so this sample world's activity feed gains no event. Answers are kept
+    // for a few seconds per address, query included, so each look below asks under a query of its own.)
+    expect(v.reason).not.toBe('PAUSED');
+    w.db.kvSet('rescue_hold_reason', 'rescues on hold for a test');
+    try {
+      expect((await get(`/v1/wallet/${address}?look=held`, schemas.wallet)).reason).toBe('PAUSED');
+      expect(await get('/v1/pool?look=held', schemas.pool)).toMatchObject({ paused: false, pauseReason: null });
+    } finally {
+      w.db.kvDel('rescue_hold_reason');
+    }
+    expect((await get(`/v1/wallet/${address}?look=after`, schemas.wallet)).reason).toBe(v.reason);
+    // Addresses are case-sensitive: the same letters in another case are another wallet, or no wallet at all.
+    expect(address.toLowerCase()).not.toBe(address);
+    const lower = await app.request(`/v1/wallet/${address.toLowerCase()}`);
+    if (lower.status === 200) expect(await lower.json()).toMatchObject({ status: 'not-holder', tier: null, rescues: [] });
+    else expect(lower.status).toBe(400);
   });
 
   it('GET /v1/wallet/:address shows rescues used against the tier allowance', async () => {
@@ -496,7 +566,7 @@ describe('read API in demo mode', () => {
       if (allowed !== null) {
         limited++;
         expect(v.rescueAllowance.used).toBeLessThanOrEqual(allowed);
-        if (v.rescueAllowance.used === allowed && v.status === 'shielded') {
+        if (v.rescueAllowance.used === allowed && v.status === 'covered') {
           atLimit++;
           expect(v.reason).toBe('RESCUE_LIMIT');
         }
@@ -506,13 +576,35 @@ describe('read API in demo mode', () => {
     expect(atLimit).toBeGreaterThan(0);
   });
 
-  it('GET /v1/wallet/:address for the suspended, the unsupported and the queued', async () => {
+  it('GET /v1/wallet/:address for the suspended, the refund only and the queued', async () => {
     const suspended = await get(`/v1/wallet/${holderWith('SELECT address FROM wallets WHERE suspended_until IS NOT NULL')}`, schemas.wallet);
-    expect(suspended).toMatchObject({ status: 'suspended', reason: 'SUSPENDED' });
+    expect(suspended).toMatchObject({ status: 'suspended', reason: 'SUSPENDED', hasAccount: true, account: { reach: 'none' } });
     expect(suspended.suspendedUntil).toBeGreaterThan(w.clock.now());
 
-    const unsupported = await get(`/v1/wallet/${holderWith("SELECT address FROM wallets WHERE account_mode = 'portfolioMargin'")}`, schemas.wallet);
-    expect(unsupported).toMatchObject({ status: 'unsupported', reason: 'UNSUPPORTED_ACCOUNT_MODE' });
+    // At 100x a position has 0.4% of room in all (1% required, liquidated at 0.6%), less than a
+    // top-up must be able to restore. The holder is covered all the same: by a refund, not a rescue.
+    const hundred = holderWith("SELECT p.address FROM positions p JOIN wallets w ON w.address = p.address WHERE p.leverage = 100 AND w.watched = 1");
+    const refundOnly = await get(`/v1/wallet/${hundred}`, schemas.wallet);
+    expect(refundOnly).toMatchObject({
+      status: 'covered',
+      reason: 'NO_ROOM',
+      hasAccount: true,
+      suspendedUntil: null,
+      account: { reach: 'refund', crossPositions: 1, isolatedPositions: 0, restorablePct: 0.4 },
+      rescues: [],
+    });
+    expect(refundOnly.tier).not.toBeNull();
+    expect(refundOnly.account?.restorablePct).toBeLessThan(w.ctx.rules.minRestoredBufferPct);
+
+    // Isolated margin only: a top-up lands in the cross account and cannot reach it. Refund only too.
+    const isolated = await get(`/v1/wallet/${holderWith("SELECT address FROM wallets WHERE watched = 1 AND reason_code = 'ISOLATED_ONLY' ORDER BY address LIMIT 1")}`, schemas.wallet);
+    expect(isolated).toMatchObject({ status: 'covered', reason: 'ISOLATED_ONLY', hasAccount: true, account: { reach: 'refund', crossPositions: 0, bufferPct: null, restorablePct: null } });
+    expect(isolated.account?.isolatedPositions).toBeGreaterThan(0);
+
+    // Most of the cross account in a market that is not covered: the holder is told that is why.
+    const elsewhere = await get(`/v1/wallet/${holderWith("SELECT address FROM wallets WHERE watched = 1 AND reason_code = 'UNCOVERED_MARKETS'")}`, schemas.wallet);
+    expect(elsewhere).toMatchObject({ status: 'covered', reason: 'UNCOVERED_MARKETS', hasAccount: true });
+    expect(elsewhere.account?.crossPositions).toBeGreaterThan(1);
 
     const queued = await get(`/v1/wallet/${holderWith("SELECT address FROM refund_queue WHERE status = 'open' ORDER BY seq LIMIT 1")}`, schemas.wallet);
     expect(queued.queue.length).toBeGreaterThan(0);
@@ -525,11 +617,13 @@ describe('read API in demo mode', () => {
   });
 
   it('GET /v1/wallet/:address for a stranger is an answer, not an error, and reaches nothing upstream', async () => {
-    const calls = w.exchange.calls.length;
+    const upstream = (): number[] => [w.venue.reads.length, w.settlement.broadcasts.length, w.signer.requests.length];
+    const before = upstream();
     const v = await get(`/v1/wallet/${addr(0xdead_beef)}`, schemas.wallet);
     expect(v).toMatchObject({
       status: 'not-holder',
       reason: 'NOT_HOLDER',
+      hasAccount: null,
       bag: { tokens: 0, sharePct: 0, usd: 0 },
       balanceTier: null,
       tier: null,
@@ -540,12 +634,27 @@ describe('read API in demo mode', () => {
       rescueAllowance: { perPosition: 0, used: 0 },
       budget: { weeklyUsd: 0, usedUsd: 0, remainingUsd: 0 },
     });
-    expect(w.exchange.calls.length).toBe(calls);
+    // A trader on the terminal who holds no token. Its positions are public, so it is known to
+    // have an account; nothing else is known of it, and nothing is kept about it.
+    const trader = holderWith('SELECT address FROM positions WHERE address NOT IN (SELECT address FROM wallets) ORDER BY address LIMIT 1');
+    expect(await get(`/v1/wallet/${trader}`, schemas.wallet)).toMatchObject({
+      status: 'not-holder',
+      reason: 'NOT_HOLDER',
+      hasAccount: true,
+      tier: null,
+      account: null,
+      rescues: [],
+      queue: [],
+    });
+    expect(upstream()).toEqual(before);
     expect(w.db.get('SELECT 1 AS x FROM wallets WHERE address = ?', addr(0xdead_beef))).toBeUndefined();
+    expect(w.db.get('SELECT 1 AS x FROM wallets WHERE address = ?', trader)).toBeUndefined();
   });
 
   it('rejects malformed input with JSON errors', async () => {
-    for (const path of ['/v1/wallet/0x123', '/v1/wallet/not-an-address', '/v1/rescues?limit=0', '/v1/rescues?limit=abc', '/v1/queue?cursor=-1']) {
+    const oldForm = `/v1/wallet/${evmAddr(0xabc)}`;
+    const tooLong = `/v1/wallet/${addr(0xabc)}1`;
+    for (const path of ['/v1/wallet/0x123', oldForm, tooLong, '/v1/wallet/not-an-address', '/v1/rescues?limit=0', '/v1/rescues?limit=abc', '/v1/queue?cursor=-1']) {
       const res = await app.request(path);
       expect(res.status, path).toBe(400);
       expect(await res.json()).toMatchObject({ error: { code: expect.any(String), message: expect.any(String) } });
@@ -572,7 +681,7 @@ describe('read API in demo mode', () => {
 
   it('caches a response briefly, then recomputes', async () => {
     const before = await get('/v1/pool', schemas.pool);
-    w.exchange.deposit(w.cfg.payoutAddress ?? '', 500);
+    w.settlement.credit(w.cfg.payoutAddress ?? '', toMicro(500));
     await w.jobs.treasury.runOnce();
     expect((await get('/v1/pool', schemas.pool)).totals.inflowUsd).toBe(before.totals.inflowUsd);
     w.clock.advance(6_000);
@@ -581,30 +690,43 @@ describe('read API in demo mode', () => {
     expect(after.asOf).toBe(w.clock.now());
   });
 
-  it('POST /v1/hint promotes a watched holder, ignores strangers, and is rate-limited per caller', async () => {
+  it('POST /v1/hint brings a covered holder\'s next read forward, ignores everyone else, and is rate-limited per caller', async () => {
     const post = (address: unknown, ip = '10.0.0.1') =>
       app.request('/v1/hint', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip },
         body: JSON.stringify({ address }),
       });
-    const watched = holderWith("SELECT address FROM wallets WHERE class = 'C2' ORDER BY address LIMIT 1");
+    const watched = holderWith("SELECT address FROM wallets WHERE watched = 1 AND reason_code = 'OK' AND cross_positions > 0 ORDER BY address LIMIT 1");
 
-    // Give the wallet a poll time in the future, then hint it.
-    await w.jobs.monitor.pollWallet(watched);
-    const scheduled = w.jobs.monitor.nextPollAt(watched) ?? 0;
-    expect(scheduled).toBeGreaterThan(w.clock.now());
+    // A read puts the account's next read some way off. Then the holder opens their page.
+    await w.jobs.monitor.readAccount(watched);
+    const readAt = w.clock.now();
+    const scheduled = w.jobs.monitor.nextReadAt(watched) ?? 0;
+    expect(scheduled).toBeGreaterThan(readAt + VENUE_CACHE_MS);
     const res = await post(watched);
     expect(res.status).toBe(204);
     expect(await res.text()).toBe('');
     expect(hinted).toEqual([watched]);
     expect(w.jobs.monitor.consumeHints()).toBe(1);
-    expect(w.jobs.monitor.nextPollAt(watched)).toBe(w.clock.now());
+    // Read again as soon as a read can tell anything new: the venue serves the answer it just gave for a few seconds.
+    expect(w.jobs.monitor.nextReadAt(watched)).toBe(readAt + VENUE_CACHE_MS);
     expect(w.db.all("SELECT key FROM meta_kv WHERE key LIKE 'hint:%'")).toHaveLength(0);
+    // And it is: once that time has come, the keeper's next beat reads the account.
+    w.clock.advance(VENUE_CACHE_MS);
+    const reads = w.venue.reads.length;
+    expect(w.jobs.monitor.tick()).toBeGreaterThanOrEqual(1);
+    await flush();
+    expect(w.venue.reads.slice(reads)).toContainEqual({ method: 'account', owner: watched, lane: 'state' });
+    expect(w.db.get<WalletRow>('SELECT * FROM wallets WHERE address = ?', watched)?.read_at).toBe(w.clock.now());
 
-    // A stranger gets the same answer and leaves no trace.
+    // A stranger gets the same answer and leaves no trace. So does a trader on the terminal who
+    // holds no token, and a holder whose cover is suspended: the keeper reads none of their accounts.
     expect((await post(addr(0xabc))).status).toBe(204);
+    expect((await post(holderWith('SELECT address FROM positions WHERE address NOT IN (SELECT address FROM wallets) ORDER BY address LIMIT 1'))).status).toBe(204);
+    expect((await post(holderWith('SELECT address FROM wallets WHERE suspended_until IS NOT NULL'))).status).toBe(204);
     expect(hinted).toHaveLength(1);
+    expect(w.db.all("SELECT key FROM meta_kv WHERE key LIKE 'hint:%'")).toHaveLength(0);
     expect((await post('nonsense')).status).toBe(400);
     expect((await app.request('/v1/hint', { method: 'POST', body: 'not json', headers: { 'x-forwarded-for': '10.0.0.1' } })).status).toBe(400);
 
@@ -626,7 +748,7 @@ describe('read API in demo mode', () => {
   });
 
   it('never serialises a non-finite number', async () => {
-    for (const path of ['/v1/config', '/v1/pool', '/v1/token', '/v1/rescues', '/v1/queue', '/v1/activity']) {
+    for (const path of ['/v1/health', '/v1/config', '/v1/pool', '/v1/token', '/v1/rescues', '/v1/queue', '/v1/activity', '/v1/positions?limit=200']) {
       const text = await (await app.request(path)).text();
       expect(text, path).not.toMatch(/Infinity|NaN/);
     }
@@ -658,7 +780,7 @@ describe('read API before the token launches', () => {
 
   it('is up, in live mode, with no sample figures anywhere', async () => {
     const { w, get } = prelaunch();
-    expect(await get('/v1/health', schemas.health)).toMatchObject({ mode: 'live', ok: true, paused: false, indexerBlock: null });
+    expect(await get('/v1/health', schemas.health)).toMatchObject({ mode: 'live', ok: true, paused: false, indexerSlot: null, lastScanAt: null });
 
     const t = await get('/v1/token', schemas.token);
     expect(t).toMatchObject({
@@ -683,16 +805,50 @@ describe('read API before the token launches', () => {
     expect((await get('/v1/rescues', schemas.rescues)).items).toEqual([]);
     expect((await get('/v1/queue', schemas.queue)).items).toEqual([]);
     expect((await get('/v1/activity', schemas.activity)).items).toEqual([]);
+    expect(await get('/v1/positions', schemas.positions)).toMatchObject({ items: [], summary: { positions: 0, wallets: 0, longUsd: 0, shortUsd: 0, covered: 0 } });
 
     const c = await get('/v1/config', schemas.config);
-    expect(c).toMatchObject({ mode: 'live', tokenAddress: null, payoutAddress: PAYOUT });
+    expect(c).toMatchObject({ mode: 'live', tokenAddress: null, payoutAddress: PAYOUT, brokerId: w.cfg.brokerId });
     w.db.close();
   });
 
   it('tells a wallet the token is not out, not that data is late', async () => {
     const { w, get } = prelaunch();
     const v = await get(`/v1/wallet/${addr(0x77)}`, schemas.wallet);
-    expect(v).toMatchObject({ status: 'unknown', reason: 'NOT_LAUNCHED', tier: null, balanceTier: null, bag: { tokens: 0, sharePct: 0 } });
+    expect(v).toMatchObject({ status: 'unknown', reason: 'NOT_LAUNCHED', hasAccount: null, tier: null, balanceTier: null, bag: { tokens: 0, sharePct: 0 }, account: null });
+    w.db.close();
+  });
+
+  it('lists what is open on the terminal all the same, with nothing the pool can do for it yet', async () => {
+    const { w, get } = prelaunch();
+    const trader = addr(0x78);
+    openAccount(w, trader, 1_000, [cross('SOL', 50, 100)]);
+    await w.jobs.monitor.scan();
+    const p = await get('/v1/positions', schemas.positions);
+    expect(p.items).toEqual([
+      {
+        address: trader,
+        tier: null,
+        coin: 'SOL',
+        side: 'long',
+        size: 50,
+        valueUsd: 5_000,
+        entryPx: 100,
+        markPx: 100,
+        liqPx: p.items[0]?.liqPx,
+        distancePct: p.items[0]?.distancePct,
+        leverage: 20,
+        margin: 'cross',
+        reach: 'none',
+        openedAt: w.clock.now(),
+        checkedAt: w.clock.now(),
+      },
+    ]);
+    expect(p.items[0]?.liqPx).toBeLessThan(100);
+    expect(p.summary).toEqual({ positions: 1, wallets: 1, longUsd: 5_000, shortUsd: 0, covered: 0 });
+    w.clock.advance(3_000);
+    expect(await get('/v1/health', schemas.health)).toMatchObject({ lastScanAt: w.clock.now() - 3_000 });
+    expect(await get(`/v1/wallet/${trader}`, schemas.wallet)).toMatchObject({ status: 'unknown', reason: 'NOT_LAUNCHED', hasAccount: true, account: null });
     w.db.close();
   });
 
@@ -702,10 +858,137 @@ describe('read API before the token launches', () => {
     const p = await get('/v1/pool', schemas.pool);
     expect(p.protection.balanceUsd).toBe(700);
     expect(p.refund.balanceUsd).toBe(300);
-    // A card saved by an earlier run with a token must not come back as this token's price.
-    w.db.kvSetJson(KV.tokenCard, { symbol: 'OLD', name: 'Old', priceUsd: 9, marketCapUsd: 9, volume24hUsd: 9, change24hPct: 9, holders: 9, totalFeePips: 10_000 });
+    // Facts saved by an earlier run with a token must not come back as this token's price.
+    w.db.kvSetJson(KV.tokenFacts, { symbol: 'OLD', name: 'Old', priceUsd: 9, marketCapUsd: 9, liquidityUsd: 9, volume24hUsd: 9, change24hPct: 9, holders: 9, feeBps: 100 });
     w.clock.advance(60_000);
-    expect(await get('/v1/token', schemas.token)).toMatchObject({ symbol: 'PARRY', name: 'Parry', priceUsd: null, holders: null, feePct: 3 });
+    expect(await get('/v1/token', schemas.token)).toMatchObject({ symbol: BRAND.ticker, name: BRAND.name, priceUsd: null, holders: null, feePct: 3 });
+    w.db.close();
+  });
+});
+
+describe('read API and the accounts on the terminal', () => {
+  const world = () => {
+    const w: World = makeWorld();
+    // Here a wallet has an account at the venue only once it opens one.
+    w.venue.autoOpen = false;
+    w.jobs.housekeeping.acquireLease();
+    const app = createApp({ cfg: w.cfg, db: () => w.db, hint: () => undefined, clock: w.clock });
+    let look = 0;
+    // Answers are kept for a few seconds per path and query, so each look asks under a query of its own.
+    const get = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+      const res = await app.request(`${path}?look=${++look}`);
+      expect(res.status, path).toBe(200);
+      const parsed = schema.safeParse(await res.json());
+      if (!parsed.success) throw new Error(`${path}: ${z.prettifyError(parsed.error)}`);
+      return parsed.data;
+    };
+    return { w, get };
+  };
+
+  it('says whether a holder has a trading account at all, once the keeper has looked', async () => {
+    const { w, get } = world();
+    await fund(w, 10_000);
+    const holder = addr(1);
+    addHolder(w, holder, 600_000);
+    w.jobs.monitor.syncWallets();
+
+    // Nobody has looked yet: not known, and not guessed.
+    expect(await get(`/v1/wallet/${holder}`, schemas.wallet)).toMatchObject({ status: 'covered', tier: 'bronze', hasAccount: null, account: null });
+    // A scan shows no position of this wallet. That does not say it has no account: only a read of the account does.
+    await w.jobs.monitor.scan();
+    expect(await get(`/v1/wallet/${holder}`, schemas.wallet)).toMatchObject({ status: 'covered', hasAccount: null });
+    await w.jobs.monitor.readAccount(holder);
+    expect(await get(`/v1/wallet/${holder}`, schemas.wallet)).toMatchObject({
+      status: 'covered',
+      reason: 'NO_ACCOUNT',
+      tier: 'bronze',
+      hasAccount: false,
+      account: { ratio: 0, bufferPct: null, restorablePct: null, crossPositions: 0, isolatedPositions: 0, lastChecked: w.clock.now() },
+    });
+
+    // The holder opens an account on the terminal and a position in it. The next scan sees the
+    // position, which is proof enough of an account, before the account itself is read again.
+    openAccount(w, holder, 400, [cross('SOL', 50, 100)]);
+    w.clock.advance(SCAN_EVERY_MS);
+    await w.jobs.monitor.scan();
+    const seen = await get(`/v1/wallet/${holder}`, schemas.wallet);
+    expect(seen).toMatchObject({ status: 'covered', hasAccount: true, account: { reach: 'rescue', crossPositions: 1, isolatedPositions: 0, lastChecked: w.clock.now() } });
+    expect(seen.reason).not.toBe('NO_ACCOUNT');
+    await w.jobs.monitor.readAccount(holder);
+    expect(await get(`/v1/wallet/${holder}`, schemas.wallet)).toMatchObject({ hasAccount: true, account: { reach: 'rescue', crossPositions: 1 } });
+
+    // An account with nothing in it is an account too.
+    const idle = addr(2);
+    addHolder(w, idle, 600_000);
+    openAccount(w, idle, 0);
+    w.jobs.monitor.syncWallets();
+    await w.jobs.monitor.readAccount(idle);
+    expect(await get(`/v1/wallet/${idle}`, schemas.wallet)).toMatchObject({
+      status: 'covered',
+      reason: 'OK',
+      hasAccount: true,
+      account: { reach: 'rescue', crossPositions: 0, isolatedPositions: 0 },
+    });
+    w.db.close();
+  });
+
+  it('GET /v1/positions follows the terminal: a closed position goes, and a wallet that sold its bag keeps its place with no cover', async () => {
+    const { w, get } = world();
+    await fund(w, 10_000);
+    const holder = addr(1);
+    const stranger = addr(2);
+    addHolder(w, holder, 600_000);
+    openAccount(w, holder, 400, [cross('SOL', 50, 100)]);
+    openAccount(w, stranger, 20_000, [cross('BTC', 1, 60_000, 10), cross('HYPE', -80, 50, 5)]);
+    w.jobs.monitor.syncWallets();
+    await w.jobs.monitor.scan();
+    const row = (p: { address: string; coin: string; side: string; size: number; valueUsd: number; tier: string | null; reach: string }): unknown[] => [
+      p.address,
+      p.coin,
+      p.side,
+      p.size,
+      p.valueUsd,
+      p.tier,
+      p.reach,
+    ];
+
+    const first = await get('/v1/positions', schemas.positions);
+    expect(first.items.map(row)).toEqual([
+      [stranger, 'BTC', 'long', 1, 60_000, null, 'none'],
+      [holder, 'SOL', 'long', 50, 5_000, 'bronze', 'rescue'],
+      [stranger, 'HYPE', 'short', 80, 4_000, null, 'none'],
+    ]);
+    expect(first.summary).toEqual({ positions: 3, wallets: 2, longUsd: 65_000, shortUsd: 4_000, covered: 1 });
+
+    // The stranger closes the larger position. Missing from one scan it might only be a gap in
+    // the venue's answer, so it stays for that scan; missing from the next, it is gone.
+    w.venue.setPositions(stranger, [cross('HYPE', -80, 50, 5)]);
+    w.clock.advance(SCAN_EVERY_MS);
+    await w.jobs.monitor.scan();
+    expect((await get('/v1/positions', schemas.positions)).summary.positions).toBe(3);
+    w.clock.advance(SCAN_EVERY_MS);
+    await w.jobs.monitor.scan();
+    const second = await get('/v1/positions', schemas.positions);
+    expect(second.items.map(row)).toEqual([
+      [holder, 'SOL', 'long', 50, 5_000, 'bronze', 'rescue'],
+      [stranger, 'HYPE', 'short', 80, 4_000, null, 'none'],
+    ]);
+    expect(second.summary).toEqual({ positions: 2, wallets: 1 + 1, longUsd: 5_000, shortUsd: 4_000, covered: 1 });
+    expect(second.items.every((p) => p.checkedAt === w.clock.now())).toBe(true);
+
+    // The holder sells the bag. The position is still open on the terminal, so it is still
+    // listed: as anyone's is, with no tier and nothing the pool can do for it.
+    setBalance(w, holder, 0);
+    w.jobs.monitor.syncWallets();
+    w.clock.advance(SCAN_EVERY_MS);
+    await w.jobs.monitor.scan();
+    const third = await get('/v1/positions', schemas.positions);
+    expect(third.items.map(row)).toEqual([
+      [holder, 'SOL', 'long', 50, 5_000, null, 'none'],
+      [stranger, 'HYPE', 'short', 80, 4_000, null, 'none'],
+    ]);
+    expect(third.summary).toEqual({ positions: 2, wallets: 2, longUsd: 5_000, shortUsd: 4_000, covered: 0 });
+    expect(await get(`/v1/wallet/${holder}`, schemas.wallet)).toMatchObject({ status: 'not-holder', reason: 'NOT_HOLDER', tier: null, hasAccount: true });
     w.db.close();
   });
 });

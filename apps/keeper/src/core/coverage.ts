@@ -8,10 +8,10 @@ import {
   type Coverage,
   type ProtectionConfig,
   type TierDef,
-} from '@parry/shared';
+} from '@app/shared';
 import type { KeeperConfig } from '../config';
 import type { PositionRow, Store } from '../db';
-import { DAY, parseBig, tokensToNumber } from '../util';
+import { BURN_ADDRESSES, DAY, parseBig, tokensToNumber } from '../util';
 
 /** What coverage math needs: the database and the configuration. Works on a read-only handle. */
 export interface CoverageEnv {
@@ -22,8 +22,12 @@ export interface CoverageEnv {
 export const KV = {
   supply: 'supply',
   avgPrice: 'token_price_avg_usd',
-  tokenCard: 'token_card',
-  excludeDynamic: 'exclude_dynamic',
+  /** The token's market facts as the feed last gave them, with `fetchedAt`. */
+  tokenFacts: 'token_facts',
+  /** Owners the last holder scan found to be programs (pools, vaults), as a JSON list. */
+  excludePrograms: 'exclude_programs',
+  /** The mint's decimals, as the holder source reports them. */
+  decimals: 'token_decimals',
 } as const;
 
 /** Circulating supply as last read by the indexer (or seeded by the demo), smallest units. */
@@ -34,32 +38,58 @@ export function getSupply(db: Store): bigint | null {
   return v > 0n ? v : null;
 }
 
-/** Token price for valuing a bag: the 24 h average, falling back to the card's spot price. */
+/**
+ * The mint's decimals, as last written by the holder index (or seeded by the
+ * demo). Null until then: nothing here guesses how many a token has.
+ */
+export function getDecimals(db: Store): number | null {
+  const d = db.kvNum(KV.decimals);
+  return d !== null && Number.isInteger(d) && d >= 0 && d <= 36 ? d : null;
+}
+
+/** An amount in smallest units as whole tokens, null while the decimals are not known. */
+export function wholeTokens(db: Store, raw: bigint): number | null {
+  const d = getDecimals(db);
+  return d === null ? null : tokensToNumber(raw, d);
+}
+
+/** Token price for valuing a bag: the 24 h average, falling back to the spot price. */
 export function tokenPriceUsd(db: Store): number | null {
   const avg = db.kvNum(KV.avgPrice);
   if (avg !== null && avg > 0) return avg;
-  const card = db.kvJson<{ priceUsd?: number | null }>(KV.tokenCard);
-  const px = card?.priceUsd;
+  const facts = db.kvJson<{ priceUsd?: number | null }>(KV.tokenFacts);
+  const px = facts?.priceUsd;
   return typeof px === 'number' && px > 0 ? px : null;
 }
 
-let excludeMemo: { raw: string | null; set: Set<string> } = { raw: null, set: new Set() };
+type ListMemo = { raw: string | null; set: Set<string> };
+const excludeMemos: Record<string, ListMemo> = {};
 
-/** Pools, hooks, burn addresses, the payout wallet: they hold tokens but are never covered. */
-export function isExcluded(env: CoverageEnv, address: string): boolean {
-  if (env.cfg.excludeAddresses.includes(address)) return true;
-  const raw = env.db.kvGet(KV.excludeDynamic);
-  if (raw !== excludeMemo.raw) {
-    let list: string[] = [];
-    try {
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === 'string');
-    } catch {
-      list = [];
-    }
-    excludeMemo = { raw, set: new Set(list) };
+/** A JSON list of addresses kept in `meta_kv`, parsed once per change. */
+function storedList(db: Store, key: string): Set<string> {
+  const raw = db.kvGet(key);
+  const memo = excludeMemos[key];
+  if (memo && memo.raw === raw) return memo.set;
+  let list: string[] = [];
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === 'string');
+  } catch {
+    list = [];
   }
-  return excludeMemo.set.has(address);
+  const set = new Set(list);
+  excludeMemos[key] = { raw, set };
+  return set;
+}
+
+/**
+ * Pools, vaults, burn addresses, the payout wallet: they hold tokens but are
+ * never covered. Addresses are compared exactly as they are written.
+ */
+export function isExcluded(env: CoverageEnv, address: string): boolean {
+  if (BURN_ADDRESSES.includes(address)) return true;
+  if (env.cfg.excludeAddresses.includes(address)) return true;
+  return storedList(env.db, KV.excludePrograms).has(address);
 }
 
 export function isStandIn(env: CoverageEnv, address: string): boolean {
@@ -70,11 +100,11 @@ export function loadCheckpoints(db: Store, address: string, untilTs?: number): B
   const rows =
     untilTs === undefined
       ? db.all<{ ts: number; balance: string }>(
-          'SELECT ts, balance FROM balance_checkpoints WHERE address = ? ORDER BY block, log_index',
+          'SELECT ts, balance FROM balance_checkpoints WHERE address = ? ORDER BY slot',
           address,
         )
       : db.all<{ ts: number; balance: string }>(
-          'SELECT ts, balance FROM balance_checkpoints WHERE address = ? AND ts <= ? ORDER BY block, log_index',
+          'SELECT ts, balance FROM balance_checkpoints WHERE address = ? AND ts <= ? ORDER BY slot',
           address,
           untilTs,
         );
@@ -135,12 +165,12 @@ const NOT_HOLDER: Coverage = {
 };
 
 /**
- * The wallet's largest cross position as last seen by the monitor. This is
+ * The wallet's largest cross position as the last scan saw it. This is
  * "the position" for seasoning and for counting rescues.
  */
 export function largestCrossPosition(db: Store, address: string): PositionRow | undefined {
   return db.get<PositionRow>(
-    "SELECT * FROM positions WHERE address = ? AND lev_type = 'cross' ORDER BY position_value DESC, coin LIMIT 1",
+    "SELECT * FROM positions WHERE address = ? AND margin_mode = 'cross' ORDER BY notional DESC, symbol LIMIT 1",
     address,
   );
 }
@@ -213,7 +243,8 @@ export function walletCoverage(env: CoverageEnv, address: string, at: number): W
 
   const checkpoints = loadCheckpoints(db, address, at);
   const balance = checkpoints.length > 0 ? (checkpoints[checkpoints.length - 1]?.balance ?? 0n) : 0n;
-  const bagUsd = priceUsd !== null ? tokensToNumber(balance) * priceUsd : null;
+  const held = wholeTokens(db, balance);
+  const bagUsd = priceUsd !== null && held !== null ? held * priceUsd : null;
   const excluded = isExcluded(env, address);
 
   let coverage: Coverage = NOT_HOLDER;
@@ -261,7 +292,7 @@ export function tierMinimums(
   const supply = getSupply(db);
   if (supply === null) return { minTokens: null, minUsd: null, threshold: null };
   const threshold = tierThreshold(tier, supply);
-  const minTokens = tokensToNumber(threshold);
+  const minTokens = wholeTokens(db, threshold);
   const price = tokenPriceUsd(db);
-  return { minTokens, minUsd: price !== null ? minTokens * price : null, threshold };
+  return { minTokens, minUsd: price !== null && minTokens !== null ? minTokens * price : null, threshold };
 }

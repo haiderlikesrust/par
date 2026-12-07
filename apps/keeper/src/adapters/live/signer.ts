@@ -1,222 +1,168 @@
 import { existsSync } from 'node:fs';
-import { microToAmount } from '@parry/shared';
-import type { Hex, LocalAccount } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { microToAmount } from '@app/shared';
+import { Keypair, type PublicKey, type VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 import type { KeeperConfig, SignerLimits } from '../../config';
 import type { Logger } from '../../log';
-import type { SendOutcome, Signer, UsdSendRequest } from '../../ports';
-import { DAY, errMsg, isAddress, norm } from '../../util';
+import { Refused, type Payment, type SignedTx, type Signer } from '../../ports';
+import { errMsg, isAddress } from '../../util';
+import { PaymentGuard } from '../signer-guard';
 
-/**
- * Hyperliquid `usdSend`, signed with viem so the keeper controls the nonce.
- *
- * `usdSend` is a user-signed action: an agent key cannot sign it, only the
- * payout wallet's own key. The definitions below were checked against
- * `@nktkas/hyperliquid` 0.33.3 (`api/exchange/_methods/usdSend.js` and
- * `signing/_userSigned.js`), and `test/signer.test.ts` asserts that this
- * module and the SDK hash to the same EIP-712 digest.
- */
-
-export interface UsdSendAction {
-  type: 'usdSend';
-  signatureChainId: Hex;
-  hyperliquidChain: 'Mainnet' | 'Testnet';
-  destination: string;
-  amount: string;
-  time: number;
-}
-
-export const USD_SEND_TYPES = {
-  'HyperliquidTransaction:UsdSend': [
-    { name: 'hyperliquidChain', type: 'string' },
-    { name: 'destination', type: 'string' },
-    { name: 'amount', type: 'string' },
-    { name: 'time', type: 'uint64' },
-  ],
-} as const;
-
-export const USD_SEND_PRIMARY_TYPE = 'HyperliquidTransaction:UsdSend' as const;
-
-export function buildUsdSendAction(args: {
-  network: 'mainnet' | 'testnet';
-  signatureChainId: Hex;
-  destination: string;
-  amountMicro: number;
-  nonce: number;
-}): UsdSendAction {
-  if (!isAddress(args.destination)) throw new Error(`bad destination: ${args.destination}`);
-  if (!Number.isSafeInteger(args.nonce) || args.nonce <= 0) throw new Error(`bad nonce: ${args.nonce}`);
-  return {
-    type: 'usdSend',
-    signatureChainId: args.signatureChainId,
-    hyperliquidChain: args.network === 'testnet' ? 'Testnet' : 'Mainnet',
-    destination: norm(args.destination),
-    amount: microToAmount(args.amountMicro),
-    time: args.nonce,
-  };
-}
-
-/** The EIP-712 payload for a `usdSend` action. */
-export function usdSendTypedData(action: UsdSendAction) {
-  return {
-    domain: {
-      name: 'HyperliquidSignTransaction',
-      version: '1',
-      chainId: Number.parseInt(action.signatureChainId, 16),
-      verifyingContract: '0x0000000000000000000000000000000000000000',
-    },
-    types: USD_SEND_TYPES,
-    primaryType: USD_SEND_PRIMARY_TYPE,
-    message: {
-      hyperliquidChain: action.hyperliquidChain,
-      destination: action.destination,
-      amount: action.amount,
-      time: BigInt(action.time),
-    },
-  } as const;
-}
-
-export function splitSignature(hex: Hex): { r: Hex; s: Hex; v: 27 | 28 } {
-  if (hex.length !== 132) throw new Error(`expected a 65-byte signature, got ${hex.length} hex chars`);
-  const r = `0x${hex.slice(2, 66)}` as Hex;
-  const s = `0x${hex.slice(66, 130)}` as Hex;
-  let v = Number.parseInt(hex.slice(130, 132), 16);
-  if (v === 0 || v === 1) v += 27;
-  if (v !== 27 && v !== 28) throw new Error(`bad signature recovery value: ${v}`);
-  return { r, s, v };
-}
-
-const REQUEST_TIMEOUT_MS = 10_000;
+/** Builds, simulates and signs the transaction for a payment that passed every check. It never sends. */
+export type TxBuilder = (payment: Payment) => Promise<SignedTx>;
 
 export interface LiveSignerOptions {
-  account: LocalAccount;
-  network: 'mainnet' | 'testnet';
-  apiUrl: string;
-  signatureChainId: Hex;
+  /** The payout wallet, base58. */
+  address: string;
   limits: SignerLimits;
   killFile: string;
   log: Logger;
-  fetchImpl?: typeof fetch;
+  /** Derives the venue account a wallet's rescue must name. */
+  accountIdOf?: (owner: string) => string;
+  /** The transaction builder (`PaymentBuilder.build`). Without one every payment is refused. */
+  build?: TxBuilder;
+  now?: () => number;
 }
 
 /**
- * The only object in the keeper that can move money. It is constructed in
- * live mode and nowhere else, and it carries its own last-line limits in
- * case everything above it is wrong.
+ * A signer that was given no builder keeps its limits and refuses to sign
+ * anything, which is a definite "nothing moved" to the sender.
+ */
+const noBuilder: TxBuilder = async () => {
+  throw new Refused('this signer has no transaction builder');
+};
+
+/**
+ * What a transaction builder is handed in place of a key: the wallet's
+ * address and a function that signs a transaction with its key. The key
+ * itself stays inside that function and goes nowhere else.
+ */
+export interface PayoutKey {
+  publicKey: PublicKey;
+  sign(tx: VersionedTransaction): void;
+}
+
+/** How the live signer is joined to the rest of the keeper: the account a rescue must name, and the builder made around the key. */
+export interface SignerWiring {
+  accountIdOf: (owner: string) => string;
+  builder: (key: PayoutKey) => TxBuilder;
+}
+
+/**
+ * The 64 bytes of a Solana secret key, from either of the two forms wallets
+ * export it in: base58 text, or a JSON array of 64 numbers. Null for anything
+ * else. Nothing about the text given is ever repeated in an error.
+ */
+function secretBytes(text: string): Uint8Array | null {
+  if (text.startsWith('[')) {
+    try {
+      const list: unknown = JSON.parse(text);
+      if (!Array.isArray(list) || list.length !== 64 || !list.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) return null;
+      return Uint8Array.from(list as number[]);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const bytes = bs58.decode(text);
+    return bytes.length === 64 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads a wallet's secret key from the environment and hands back the little
+ * that may be done with it: the wallet's address, and a function that signs.
+ *
+ * The one way either of the keeper's two keys (the payout wallet's, the
+ * collector wallet's) is ever read. The setting is taken out of `env` before
+ * it is even looked at, so nothing started later can see it; the bytes read
+ * are wiped as soon as the keypair has its own copy; the key must belong to
+ * the address the settings name, or the keeper does not start; and nothing
+ * about the text given is ever repeated in an error.
+ */
+export function walletKeyFromEnv(env: NodeJS.ProcessEnv, keyName: string, addressName: string, address: string): PayoutKey {
+  const key = (env[keyName] ?? '').trim();
+  delete env[keyName];
+  const secret = secretBytes(key);
+  if (!secret) throw new Error(`${keyName} must be a base58 Solana secret key (64 bytes), or the same key as a JSON array of 64 numbers`);
+  let keypair: Keypair;
+  try {
+    // The keypair gets its own copy, so the bytes read from the environment can be wiped straight away.
+    keypair = Keypair.fromSecretKey(Uint8Array.from(secret));
+  } catch {
+    throw new Error(`${keyName} is not a valid Solana secret key`);
+  } finally {
+    secret.fill(0);
+  }
+  if (keypair.publicKey.toBase58() !== address) throw new Error(`${keyName} does not belong to ${addressName}`);
+  return { publicKey: keypair.publicKey, sign: (tx) => tx.sign([keypair]) };
+}
+
+/**
+ * The only object in the keeper that can sign for the payout wallet. It is
+ * constructed in live mode and nowhere else, and it carries its own
+ * last-line limits in case everything above it is wrong.
+ *
+ * It signs and never sends: the sender stores the signed bytes first and
+ * broadcasts them itself, so a crash can never leave a payment in flight
+ * that the database does not know about.
  */
 export class LiveSigner implements Signer {
   readonly address: string;
   readonly dryRun = false;
-  private readonly opts: LiveSignerOptions;
-  private readonly recent: { ts: number; amountMicro: number }[] = [];
+  private readonly log: Logger;
+  private readonly guard: PaymentGuard;
+  private readonly build: TxBuilder;
 
   constructor(opts: LiveSignerOptions) {
-    this.opts = opts;
-    this.address = norm(opts.account.address);
+    if (!isAddress(opts.address)) throw new Error('the payout wallet must be a Solana address');
+    this.address = opts.address;
+    this.log = opts.log;
+    this.build = opts.build ?? noBuilder;
+    const killFile = opts.killFile;
+    this.guard = new PaymentGuard({
+      address: opts.address,
+      limits: opts.limits,
+      isKilled: () => existsSync(killFile),
+      now: opts.now ?? (() => Date.now()),
+      accountIdOf: opts.accountIdOf,
+    });
   }
 
   /**
    * Builds the live signer from the environment. This is the one place the
    * private key is read. It is taken out of `process.env` straight away so
-   * nothing started later can see it.
+   * nothing started later can see it, and checked against the payout wallet.
+   *
+   * With `wiring` the key is handed to the transaction builder, wrapped in a
+   * function that can only sign. Without it (tests of the checks alone) the
+   * key is checked and dropped, and the signer refuses every payment.
    */
-  static fromEnv(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv = process.env): LiveSigner {
+  static fromEnv(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv = process.env, wiring?: SignerWiring): LiveSigner {
     if (cfg.mode !== 'live') throw new Error('the live signer may only be built in live mode');
     if (!cfg.payoutAddress) throw new Error('PAYOUT_ADDRESS is required');
-    const key = (env['PAYOUT_PRIVATE_KEY'] ?? '').trim();
-    delete env['PAYOUT_PRIVATE_KEY'];
-    if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error('PAYOUT_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key');
-    const account = privateKeyToAccount(key as Hex);
-    if (norm(account.address) !== cfg.payoutAddress) {
-      throw new Error('PAYOUT_PRIVATE_KEY does not belong to PAYOUT_ADDRESS');
-    }
-    return new LiveSigner({
-      account,
-      network: cfg.network,
-      apiUrl: cfg.hlApiUrl,
-      signatureChainId: cfg.signatureChainId,
-      limits: cfg.limits,
-      killFile: cfg.killFile,
-      log,
-    });
+    const key = walletKeyFromEnv(env, 'PAYOUT_PRIVATE_KEY', 'PAYOUT_ADDRESS', cfg.payoutAddress);
+    const base = { address: cfg.payoutAddress, limits: cfg.limits, killFile: cfg.killFile, log };
+    if (!wiring) return new LiveSigner(base);
+    const build = wiring.builder(key);
+    return new LiveSigner({ ...base, accountIdOf: wiring.accountIdOf, build });
   }
 
-  private spentLastDay(now: number): number {
-    while (this.recent.length > 0 && (this.recent[0]?.ts ?? 0) < now - DAY) this.recent.shift();
-    return this.recent.reduce((sum, r) => sum + r.amountMicro, 0);
-  }
-
-  async usdSend(req: UsdSendRequest): Promise<SendOutcome> {
-    const { limits, killFile, log, account, network, signatureChainId, apiUrl } = this.opts;
-    const now = Date.now();
-
-    // Refusals here are definite: nothing was signed, nothing was sent.
-    if (existsSync(killFile)) return { ok: false, error: 'kill file present', definite: true };
-    if (!Number.isInteger(req.amountMicro) || req.amountMicro <= 0) return { ok: false, error: 'bad amount', definite: true };
-    if (req.amountMicro > limits.maxSendMicro) return { ok: false, error: 'over the per-transfer limit', definite: true };
-    if (norm(req.destination) === this.address) return { ok: false, error: 'destination is the payout wallet', definite: true };
-
-    let body: string;
+  async sign(payment: Payment): Promise<SignedTx> {
+    // Everything thrown from here is a definite no: nothing is handed back, so nothing can be broadcast.
+    this.guard.check(payment);
+    let tx: SignedTx;
     try {
-      const action = buildUsdSendAction({
-        network,
-        signatureChainId,
-        destination: req.destination,
-        amountMicro: req.amountMicro,
-        nonce: req.nonce,
-      });
-      const signature = splitSignature(await account.signTypedData(usdSendTypedData(action)));
-      body = JSON.stringify({ action, nonce: req.nonce, signature });
+      tx = await this.build(payment);
     } catch (e) {
-      return { ok: false, error: `could not sign: ${errMsg(e)}`, definite: true };
+      if (e instanceof Refused) throw e;
+      throw new Refused(`could not build the transaction: ${errMsg(e)}`);
     }
-
-    // A re-submission of the same nonce is the same transfer, so it is counted once.
-    const first = !this.recent.some((r) => r.ts === req.nonce);
-    if (first) {
-      if (this.spentLastDay(now) + req.amountMicro > limits.maxGlobalDailyMicro) {
-        return { ok: false, error: 'over the daily limit', definite: true };
-      }
-      this.recent.push({ ts: req.nonce, amountMicro: req.amountMicro });
-    }
-
-    let res: Response;
-    try {
-      res = await (this.opts.fetchImpl ?? fetch)(`${apiUrl}/exchange`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch (e) {
-      // Timeout or dropped connection: the exchange may or may not have it.
-      return { ok: false, error: errMsg(e), definite: false };
-    }
-
-    let text = '';
-    try {
-      text = await res.text();
-    } catch (e) {
-      return { ok: false, error: `no response body: ${errMsg(e)}`, definite: false };
-    }
-    if (res.status === 429 || res.status >= 500) return { ok: false, error: `HTTP ${res.status}`, definite: false };
-    if (res.status >= 400) return { ok: false, error: `HTTP ${res.status}: ${text.slice(0, 200)}`, definite: true };
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { ok: false, error: 'unreadable response', definite: false };
-    }
-    const status = typeof parsed === 'object' && parsed !== null ? (parsed as { status?: unknown }).status : undefined;
-    if (status === 'ok') {
-      log.info('usdSend accepted', { destination: norm(req.destination), amount: microToAmount(req.amountMicro), nonce: req.nonce });
-      return { ok: true };
-    }
-    if (status === 'err') {
-      const response = (parsed as { response?: unknown }).response;
-      return { ok: false, error: typeof response === 'string' ? response : JSON.stringify(response), definite: true };
-    }
-    return { ok: false, error: 'unrecognised response', definite: false };
+    // Counted once it is signed, whether or not it ever lands.
+    this.guard.record(payment);
+    this.log.info('payment signed', { kind: payment.kind, destination: payment.owner, amount: microToAmount(payment.amountMicro), sig: tx.sig });
+    return tx;
   }
 }

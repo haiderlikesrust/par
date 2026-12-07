@@ -43,7 +43,7 @@ packages/shared  The rules and the maths (tiers, risk, top-up sizing, FIFO queue
 
 ## How protection works
 
-All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared/src/config.ts), and can be overridden with a JSON file (`PARRY_CONFIG`).
+All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared/src/config.ts), and can be overridden with a JSON file (`RULES_CONFIG`).
 
 | Rule | Default |
 | --- | --- |
@@ -91,8 +91,8 @@ Set `KEEPER_MODE` in `.env` (copy [`.env.example`](.env.example)).
 In `live`, run the two processes separately so the signing key never shares a process with the public API:
 
 ```bash
-pnpm --filter @parry/keeper keeper   # holds the key, no open port
-pnpm --filter @parry/keeper api      # read-only API, no key
+pnpm --filter @app/keeper keeper   # holds the key, no open port
+pnpm --filter @app/keeper api      # read-only API, no key
 ```
 
 **Stopping it.** Create the kill file (`KILL` by default, next to where the keeper runs) and every transfer stops at once. Delete it to resume. The signer also enforces `MAX_SEND_USD` and `MAX_DEST_DAILY_USD` (and `MAX_GLOBAL_DAILY_USD`, if you set one) regardless of the rules.
@@ -120,7 +120,7 @@ Only one keeper can run against a database at a time; a second one refuses to st
    - A **hot payout wallet** used only by the keeper. It must be a plain Hyperliquid account in standard mode with no positions.
 2. **Launch `$PARRY` on Montra** paired with HYPE at the **3% tier**, with the creator share paid to the cold treasury ("Another address").
 3. **Configure the keeper**: `TOKEN_ADDRESS` (the `0x…` in the token's Montra URL), `PAYOUT_ADDRESS`, and add the cold treasury and any team wallets to `EXCLUDE_ADDRESSES`. That is all the token needs: the site's "Buy" button goes to the token's Montra page, and the keeper looks up the pool id, the hook and the launch block on Montra from the token address, and leaves Montra's own contracts out of cover by itself. `POOL_ID`, `HOOK_ADDRESS` and `INDEX_FROM_BLOCK` exist only to override what Montra reports.
-4. **Set the tiers** in a `PARRY_CONFIG` file now that supply and price are known.
+4. **Set the tiers** in a `RULES_CONFIG` file now that supply and price are known.
 5. **Run `dry-run` for 24–48 hours.** Check the logs: which accounts it would have rescued, how early it flagged real liquidations, that request weight stays in budget, and that a restart loses nothing.
 6. **Do the testnet checks below.**
 7. **Fund the payout wallet** with a few days of budget in USDC on Hyperliquid. That float is the most that can be lost if the key leaks.
@@ -219,7 +219,7 @@ Trading uses a Hyperliquid API wallet ("agent") generated in the user's browser 
 
 `/docs` is the user-facing explanation of every rule: rescues, tiers, coverage, pacing, the refund queue, the pool, the token, the terminal, the public API, risks and an FAQ. It also has a rescue calculator that runs the same `sizeRescue` function as the keeper.
 
-- **Numbers are live.** Every figure that comes from the protection rules is read from the keeper's `/v1/config`, so changing `PARRY_CONFIG` changes the page with no edit. If the keeper is unreachable the page falls back to the built-in defaults and says so.
+- **Numbers are live.** Every figure that comes from the protection rules is read from the keeper's `/v1/config`, so changing `RULES_CONFIG` changes the page with no edit. If the keeper is unreachable the page falls back to the built-in defaults and says so.
 - **Some prose is hand-written.** How often accounts are polled, the causes of a pause, the Montra fee shares and the terminal's feature list describe behaviour that is fixed in code. If you change that behaviour, update the text in `apps/web/src/components/docs/sections/`.
 - **The payout wallet and token address** appear on the page by themselves once the keeper runs outside demo mode with `PAYOUT_ADDRESS` and `TOKEN_ADDRESS` set. Until the token has an address the page says it has not launched yet.
 

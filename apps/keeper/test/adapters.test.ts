@@ -1,107 +1,69 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { usdSend as sdkUsdSend } from '@nktkas/hyperliquid/api/exchange';
-import { toMicro } from '@parry/shared';
-import { hashTypedData, type Hex, type LocalAccount } from 'viem';
+import { toMicro } from '@app/shared';
+import bs58 from 'bs58';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DryRunSigner } from '../src/adapters/dryrun-signer';
 import { FakeClock } from '../src/adapters/fake/clock';
-import { FakeExchange } from '../src/adapters/fake/exchange';
-import { HyperliquidExchange, RateLimitedError, WS_QUIET_MS, WeightLimiter } from '../src/adapters/live/hyperliquid';
-import { MontraFeed } from '../src/adapters/live/montra';
-import { LiveSigner, buildUsdSendAction, splitSignature, usdSendTypedData } from '../src/adapters/live/signer';
+import { FakeVenue } from '../src/adapters/fake/venue';
+import { JupiterApi } from '../src/adapters/live/jupiter-api';
+import { LiveSigner, type TxBuilder } from '../src/adapters/live/signer';
+import { LiveTokenFeed } from '../src/adapters/live/tokenfeed';
+import { PriceStream, WS_QUIET_MS } from '../src/adapters/price-stream';
+import { DEFAULT_BUDGETS, VENUE_WEIGHT, WeightLimiter } from '../src/adapters/weight-limiter';
 import { loadConfig } from '../src/config';
-import { MIDS_STALE_MS, MidsFeed, STREAM_SLOW_MS } from '../src/core/mids';
+import { orderlyAccountId } from '../src/core/accountid';
+import { MARKS_STALE_MS, MarksFeed, STREAM_SLOW_MS } from '../src/core/marks';
 import { silentLogger } from '../src/log';
-import { addr } from './helpers';
+import { Refused, type Payment, type SignedTx, type Venue } from '../src/ports';
+import { DAY, HOUR } from '../src/util';
+import { addr, evmAddr } from './helpers';
+import { fixture, http, type Reply } from './helpers-live';
 
-/** A 65-byte signature that is obviously not one: no key is involved anywhere in these tests. */
-const DUMMY_SIGNATURE = `0x${'11'.repeat(32)}${'22'.repeat(32)}1b` as Hex;
 const PAYOUT = addr(0xa11ce);
-const DEST = '0xAbCdEf0123456789aBcDeF0123456789abcdef01';
+const DEST = addr(0xde57);
+const BROKER = 'demo';
+/** Stands in for a signed transaction. No key is involved anywhere in these tests. */
+const DUMMY_TX: SignedTx = { sig: bs58.encode(new Uint8Array(64).fill(0x11)), raw: 'bm90IGEgdHJhbnNhY3Rpb24=', lastValidHeight: 1_150 };
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-describe('usdSend payload', () => {
-  it('formats the action exactly as the exchange expects', () => {
-    const action = buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: DEST, amountMicro: toMicro(12.34), nonce: 1_800_000_000_123 });
-    expect(action).toEqual({
-      type: 'usdSend',
-      signatureChainId: '0xa4b1',
-      hyperliquidChain: 'Mainnet',
-      destination: DEST.toLowerCase(),
-      amount: '12.34',
-      time: 1_800_000_000_123,
-    });
-    expect(buildUsdSendAction({ network: 'testnet', signatureChainId: '0x66eee', destination: DEST, amountMicro: 5_000_000, nonce: 1 }).hyperliquidChain).toBe('Testnet');
-    expect(buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: DEST, amountMicro: 1, nonce: 1 }).amount).toBe('0.000001');
-    expect(() => buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: '0x123', amountMicro: 1, nonce: 1 })).toThrow(/destination/);
-    expect(() => buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: DEST, amountMicro: 1.5, nonce: 1 })).toThrow();
-    expect(() => buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: DEST, amountMicro: 1, nonce: 0 })).toThrow(/nonce/);
-  });
+describe('venue account id', () => {
+  /**
+   * The venue's own recipe, keccak256(abi.encode(bytes32 wallet, bytes32 keccak256(broker))), worked out once
+   * with another library's encoder and hash and kept on file: the keeper's arithmetic is checked against it.
+   */
+  const RECORDED = fixture<{ ids: Record<string, Record<string, string>> }>('account-ids.json').ids;
+  const independently = (owner: string, broker: string): string => {
+    const id = RECORDED[broker]?.[owner];
+    if (!id) throw new Error(`no recorded account id for ${owner} under ${broker}`);
+    return id;
+  };
 
-  it('builds the EIP-712 payload the brief specifies', () => {
-    const typed = usdSendTypedData(
-      buildUsdSendAction({ network: 'mainnet', signatureChainId: '0xa4b1', destination: DEST, amountMicro: toMicro(12.34), nonce: 1_800_000_000_123 }),
-    );
-    expect(typed.domain).toEqual({
-      name: 'HyperliquidSignTransaction',
-      version: '1',
-      chainId: 42161,
-      verifyingContract: '0x0000000000000000000000000000000000000000',
-    });
-    expect(typed.primaryType).toBe('HyperliquidTransaction:UsdSend');
-    expect(typed.types['HyperliquidTransaction:UsdSend']).toEqual([
-      { name: 'hyperliquidChain', type: 'string' },
-      { name: 'destination', type: 'string' },
-      { name: 'amount', type: 'string' },
-      { name: 'time', type: 'uint64' },
-    ]);
-    expect(typed.message).toEqual({ hyperliquidChain: 'Mainnet', destination: DEST.toLowerCase(), amount: '12.34', time: 1_800_000_000_123n });
-  });
-
-  it('matches the SDK byte for byte: same request body, same EIP-712 digest', async () => {
-    for (const net of ['mainnet', 'testnet'] as const) {
-      const nonce = 1_800_000_000_123;
-      // What the SDK itself would sign and post, captured with a wallet and a transport that do neither.
-      const captured: { typed?: Parameters<typeof hashTypedData>[0]; body?: { action: unknown; nonce: unknown; signature: unknown } } = {};
-      const wallet = {
-        address: PAYOUT,
-        signTypedData: async (args: unknown): Promise<Hex> => {
-          captured.typed = args as Parameters<typeof hashTypedData>[0];
-          return DUMMY_SIGNATURE;
-        },
-      };
-      const transport = {
-        isTestnet: net === 'testnet',
-        request: async (endpoint: string, payload: unknown): Promise<unknown> => {
-          expect(endpoint).toBe('exchange');
-          captured.body = payload as { action: unknown; nonce: unknown; signature: unknown };
-          return { status: 'ok', response: { type: 'default' } };
-        },
-      };
-      await sdkUsdSend(
-        { transport, wallet, signatureChainId: '0xa4b1', nonceManager: () => nonce } as unknown as Parameters<typeof sdkUsdSend>[0],
-        { destination: DEST as Hex, amount: '12.34' },
-      );
-      const { typed: sdkTyped, body: sent } = captured;
-      if (!sdkTyped || !sent) throw new Error('the SDK did not sign or send');
-
-      const action = buildUsdSendAction({ network: net, signatureChainId: '0xa4b1', destination: DEST, amountMicro: toMicro(12.34), nonce });
-      expect(action).toEqual(sent.action);
-      expect(JSON.stringify(action)).toBe(JSON.stringify(sent.action));
-      expect(sent.nonce).toBe(nonce);
-      expect(splitSignature(DUMMY_SIGNATURE)).toEqual(sent.signature);
-      expect(hashTypedData(usdSendTypedData(action))).toBe(hashTypedData(sdkTyped));
+  it('is derived exactly as the venue derives it, byte for byte', () => {
+    for (const broker of ['demo', 'orderly', 'woofi_pro', 'a broker with spaces and ünïcödé']) {
+      for (const owner of [addr(1), addr(0xffff_ffff), PAYOUT, DEST, '11111111111111111111111111111111']) {
+        expect(orderlyAccountId(owner, broker), `${owner} under ${broker}`).toBe(independently(owner, broker));
+      }
     }
+    expect(orderlyAccountId(DEST, BROKER)).toMatch(/^0x[0-9a-f]{64}$/);
+    // The fake venue names accounts the same way, so a test world and the real one agree on who is who.
+    expect(new FakeVenue(new FakeClock(), BROKER).accountId(DEST)).toBe(orderlyAccountId(DEST, BROKER));
   });
 
-  it('splits a signature into r, s, v', () => {
-    expect(splitSignature(DUMMY_SIGNATURE)).toEqual({ r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 });
-    expect(splitSignature(`0x${'11'.repeat(32)}${'22'.repeat(32)}01` as Hex).v).toBe(28);
-    expect(() => splitSignature('0x1234')).toThrow();
+  it('belongs to one wallet under one broker, and to nothing that is not a wallet', () => {
+    const id = orderlyAccountId(DEST, BROKER);
+    expect(orderlyAccountId(DEST, BROKER)).toBe(id);
+    expect(orderlyAccountId(addr(0xde58), BROKER)).not.toBe(id);
+    expect(orderlyAccountId(DEST, 'Demo')).not.toBe(id);
+    // Addresses are case-sensitive: the same letters in another case are another wallet, or none at all.
+    expect(DEST.toLowerCase()).not.toBe(DEST);
+    expect(() => orderlyAccountId(DEST.toLowerCase(), BROKER)).toThrow(/not a Solana address/);
+    expect(() => orderlyAccountId(evmAddr(7), BROKER)).toThrow(/not a Solana address/);
+    expect(() => orderlyAccountId('', BROKER)).toThrow(/not a Solana address/);
+    expect(() => orderlyAccountId(`${DEST}1`, BROKER)).toThrow(/not a Solana address/);
   });
 });
 
@@ -110,68 +72,125 @@ describe('live signer', () => {
   const killFile = join(dir, 'KILL');
   afterEach(() => rmSync(killFile, { force: true }));
 
-  /** A stand-in for viem's account object that signs nothing. */
-  const account = { address: PAYOUT, signTypedData: async () => DUMMY_SIGNATURE } as unknown as LocalAccount;
-  const make = (fetchImpl: typeof fetch, limits = { maxSendMicro: toMicro(1000), maxDestDailyMicro: toMicro(3000), maxGlobalDailyMicro: toMicro(1500) }) =>
-    new LiveSigner({ account, network: 'mainnet', apiUrl: 'https://hl.invalid', signatureChainId: '0xa4b1', limits, killFile, log: silentLogger, fetchImpl });
-  const req = { destination: DEST, amountMicro: toMicro(12.34), nonce: Date.now() };
+  const LIMITS = { maxSendMicro: toMicro(1000), maxDestDailyMicro: toMicro(3000), maxGlobalDailyMicro: toMicro(1500) };
+  const accountIdOf = (owner: string): string => orderlyAccountId(owner, BROKER);
+  const make = (build?: TxBuilder, opts: { limits?: typeof LIMITS; now?: () => number } = {}) =>
+    new LiveSigner({ address: PAYOUT, limits: opts.limits ?? LIMITS, killFile, log: silentLogger, accountIdOf, build, now: opts.now });
+  const refund = (usd: number, owner = DEST): Payment => ({ kind: 'transfer', owner, amountMicro: toMicro(usd) });
+  const rescue = (usd: number, owner = DEST): Payment => ({ kind: 'margin', owner, accountId: accountIdOf(owner), amountMicro: toMicro(usd) });
+  const refusal = async (p: Promise<SignedTx>): Promise<string> => {
+    const e = await p.then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(e).toBeInstanceOf(Refused);
+    return e instanceof Error ? e.message : '';
+  };
 
-  it('posts {action, nonce, signature} to /exchange and reads the answer', async () => {
-    const calls: { url: string; body: unknown }[] = [];
-    const signer = make(async (url, init) => {
-      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-      return jsonResponse({ status: 'ok', response: { type: 'default' } });
+  it('signs and never sends: hands the builder the payment as it was checked, and the transaction back untouched', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('the signer must not use the network');
     });
-    expect(signer.address).toBe(PAYOUT);
-    expect(signer.dryRun).toBe(false);
-    expect(await signer.usdSend(req)).toEqual({ ok: true });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe('https://hl.invalid/exchange');
-    expect(calls[0]?.body).toEqual({
-      action: { type: 'usdSend', signatureChainId: '0xa4b1', hyperliquidChain: 'Mainnet', destination: DEST.toLowerCase(), amount: '12.34', time: req.nonce },
-      nonce: req.nonce,
-      signature: splitSignature(DUMMY_SIGNATURE),
-    });
+    try {
+      const built: Payment[] = [];
+      const signer = make(async (p) => {
+        built.push(p);
+        return DUMMY_TX;
+      });
+      expect(signer.address).toBe(PAYOUT);
+      expect(signer.dryRun).toBe(false);
+      expect(await signer.sign(refund(12.34))).toEqual(DUMMY_TX);
+      expect(await signer.sign(rescue(50))).toEqual(DUMMY_TX);
+      expect(built).toEqual([
+        { kind: 'transfer', owner: DEST, amountMicro: 12_340_000 },
+        { kind: 'margin', owner: DEST, accountId: accountIdOf(DEST), amountMicro: 50_000_000 },
+      ]);
+      // It has no way to send: broadcasting is the sender's job, after the bytes are stored.
+      expect('broadcast' in signer).toBe(false);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(() => new LiveSigner({ address: evmAddr(1), limits: LIMITS, killFile, log: silentLogger })).toThrow(/Solana address/);
   });
 
-  it('tells a definite refusal from an unknown outcome', async () => {
-    const answer = async (res: () => Promise<Response>) => make(res as typeof fetch).usdSend({ ...req, nonce: req.nonce + Math.floor(Math.random() * 1e6) });
-    expect(await answer(async () => jsonResponse({ status: 'err', response: 'Insufficient balance for withdrawal' }))).toEqual({
-      ok: false,
-      error: 'Insufficient balance for withdrawal',
-      definite: true,
-    });
-    expect(await answer(async () => jsonResponse({ error: 'bad' }, 422))).toMatchObject({ ok: false, definite: true });
-    // Anything that leaves room for the exchange having taken it is not definite.
-    expect(await answer(async () => jsonResponse({}, 500))).toMatchObject({ ok: false, definite: false });
-    expect(await answer(async () => jsonResponse({}, 429))).toMatchObject({ ok: false, definite: false });
-    expect(await answer(async () => new Response('<html>gateway</html>', { status: 200 }))).toMatchObject({ ok: false, definite: false });
-    expect(await answer(async () => jsonResponse({ unexpected: true }))).toMatchObject({ ok: false, definite: false });
+  it('every failure on the way to a signature is a refusal: nothing was signed, so nothing can have moved', async () => {
+    // The builder says no itself: the simulation showed the transfer would fail.
     expect(
-      await answer(async () => {
-        throw new Error('socket hang up');
-      }),
-    ).toEqual({ ok: false, error: 'socket hang up', definite: false });
+      await refusal(
+        make(async () => {
+          throw new Refused('Insufficient funds: the simulation failed');
+        }).sign(refund(10)),
+      ),
+    ).toBe('Insufficient funds: the simulation failed');
+    // Anything else that stops it before a signature exists is just as definite.
+    expect(
+      await refusal(
+        make(async () => {
+          throw new Error('socket hang up');
+        }).sign(refund(10)),
+      ),
+    ).toBe('could not build the transaction: socket hang up');
+    // A signer that was given no builder (the key was checked and dropped) has no signature for anything.
+    expect(await refusal(make().sign(refund(10)))).toBe('this signer has no transaction builder');
+    expect(await refusal(make().sign(rescue(10)))).toBe('this signer has no transaction builder');
   });
 
-  it('refuses on its own limits and on the kill file without touching the network', async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse({ status: 'ok' }));
-    const signer = make(fetchImpl as unknown as typeof fetch);
-    expect(await signer.usdSend({ ...req, amountMicro: toMicro(1000.01) })).toMatchObject({ ok: false, definite: true });
-    expect(await signer.usdSend({ ...req, amountMicro: 0 })).toMatchObject({ ok: false, definite: true });
-    expect(await signer.usdSend({ ...req, destination: PAYOUT })).toMatchObject({ ok: false, definite: true });
-    expect(await signer.usdSend({ ...req, destination: 'nonsense' })).toMatchObject({ ok: false, definite: true });
+  it('refuses on its own limits and on the kill file without building anything', async () => {
+    let now = 1_800_000_000_000;
+    const build = vi.fn(async () => DUMMY_TX);
+    const signer = make(build, { now: () => now });
+    expect(await refusal(signer.sign(refund(1000.01)))).toMatch(/over the per-transfer limit \(1000\.01 USDC\)/);
+    expect(await refusal(signer.sign(refund(0)))).toBe('bad amount');
+    expect(await refusal(signer.sign({ kind: 'transfer', owner: DEST, amountMicro: 1.5 }))).toBe('bad amount');
+    expect(await refusal(signer.sign(refund(10, PAYOUT)))).toBe('destination is the payout wallet');
+    expect(await refusal(signer.sign(refund(10, 'nonsense')))).toMatch(/not a Solana address/);
+    expect(await refusal(signer.sign(refund(10, evmAddr(7))))).toMatch(/not a Solana address/);
     writeFileSync(killFile, '');
-    expect(await signer.usdSend(req)).toEqual({ ok: false, error: 'kill file present', definite: true });
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await refusal(signer.sign(refund(10)))).toBe('kill file present');
+    expect(build).not.toHaveBeenCalled();
     rmSync(killFile);
 
-    // A rolling day's total, counted once per nonce: a retry of the same transfer is not new spending.
-    expect(await signer.usdSend({ ...req, amountMicro: toMicro(1000), nonce: req.nonce + 1 })).toEqual({ ok: true });
-    expect(await signer.usdSend({ ...req, amountMicro: toMicro(1000), nonce: req.nonce + 1 })).toEqual({ ok: true });
-    expect(await signer.usdSend({ ...req, amountMicro: toMicro(600), nonce: req.nonce + 2 })).toMatchObject({ ok: false, error: 'over the daily limit', definite: true });
-    expect(await signer.usdSend({ ...req, amountMicro: toMicro(500), nonce: req.nonce + 3 })).toEqual({ ok: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    // A rolling day's total of what was signed. A payment that was refused, or could not be built, is not spending.
+    expect(await signer.sign(refund(1000))).toEqual(DUMMY_TX);
+    build.mockRejectedValueOnce(new Error('no blockhash'));
+    expect(await refusal(signer.sign(refund(400)))).toMatch(/could not build/);
+    expect(await refusal(signer.sign(refund(600)))).toBe('over the daily limit');
+    now += HOUR;
+    expect(await signer.sign(refund(500))).toEqual(DUMMY_TX);
+    expect(await refusal(signer.sign(refund(1)))).toBe('over the daily limit');
+    expect(build).toHaveBeenCalledTimes(3);
+
+    // A day after the first of them it no longer counts; the second, an hour younger, still does.
+    now += DAY - HOUR;
+    expect(await signer.sign(refund(1000))).toEqual(DUMMY_TX);
+    expect(await refusal(signer.sign(refund(1)))).toBe('over the daily limit');
+
+    // The limit per wallet is counted for each wallet by itself.
+    const perWallet = make(build, { limits: { maxSendMicro: toMicro(100), maxDestDailyMicro: toMicro(150), maxGlobalDailyMicro: toMicro(10_000) } });
+    expect(await perWallet.sign(rescue(100))).toEqual(DUMMY_TX);
+    expect(await refusal(perWallet.sign(refund(51)))).toBe('over the daily limit for this wallet');
+    expect(await perWallet.sign(refund(50))).toEqual(DUMMY_TX);
+    expect(await perWallet.sign(refund(100, addr(0xde58)))).toEqual(DUMMY_TX);
+  });
+
+  it("refuses a rescue that names any account at the venue but the destination's own", async () => {
+    const build = vi.fn(async () => DUMMY_TX);
+    const signer = make(build);
+    const other = addr(0xde58);
+    // A deposit credits the account it names. Naming somebody else's would pay somebody else.
+    expect(await refusal(signer.sign({ kind: 'margin', owner: DEST, accountId: accountIdOf(other), amountMicro: toMicro(10) }))).toBe(
+      "the venue account is not the destination's own",
+    );
+    expect(await refusal(signer.sign({ kind: 'margin', owner: DEST, accountId: orderlyAccountId(DEST, 'another-broker'), amountMicro: toMicro(10) }))).toBe(
+      "the venue account is not the destination's own",
+    );
+    for (const bad of ['', '0x1234', accountIdOf(DEST).toUpperCase(), accountIdOf(DEST).slice(2), DEST]) {
+      expect(await refusal(signer.sign({ kind: 'margin', owner: DEST, accountId: bad, amountMicro: toMicro(10) })), bad).toBe('bad venue account id');
+    }
+    expect(build).not.toHaveBeenCalled();
+    expect(await signer.sign(rescue(10))).toEqual(DUMMY_TX);
+    expect(build).toHaveBeenCalledTimes(1);
   });
 
   it('is only ever built in live mode, from the environment, and takes the key out of it', () => {
@@ -180,15 +199,28 @@ describe('live signer', () => {
 
     const live = loadConfig({
       KEEPER_MODE: 'live',
+      BROKER_ID: BROKER,
+      SOLANA_RPC_URL: 'https://rpc.invalid',
       TOKEN_ADDRESS: addr(1),
       PAYOUT_ADDRESS: PAYOUT,
       PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key',
     });
     // The config object never carries the key.
     expect(JSON.stringify(live)).not.toContain('placeholder-not-a-key');
+    expect(live.payoutAddress).toBe(PAYOUT);
     const env: NodeJS.ProcessEnv = { PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key' };
-    expect(() => LiveSigner.fromEnv(live, silentLogger, env)).toThrow(/32-byte hex key/);
+    expect(() => LiveSigner.fromEnv(live, silentLogger, env)).toThrow(/base58 Solana secret key \(64 bytes\)/);
     expect(env['PAYOUT_PRIVATE_KEY']).toBeUndefined();
+
+    // Sixty-four bytes that are not a key pair are refused, and taken out of the environment all the same.
+    const junk = bs58.encode(new Uint8Array(64).fill(7));
+    const env2: NodeJS.ProcessEnv = { PAYOUT_PRIVATE_KEY: junk };
+    expect(() => LiveSigner.fromEnv(live, silentLogger, env2)).toThrow(/not a valid Solana secret key/);
+    expect(env2['PAYOUT_PRIVATE_KEY']).toBeUndefined();
+
+    expect(() => LiveSigner.fromEnv(live, silentLogger, {})).toThrow(/base58 Solana secret key/);
+    const env3: NodeJS.ProcessEnv = { PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key' };
+    expect(() => LiveSigner.fromEnv({ ...live, payoutAddress: null }, silentLogger, env3)).toThrow(/PAYOUT_ADDRESS is required/);
   });
 });
 
@@ -200,47 +232,60 @@ describe('dry-run signer', () => {
     try {
       const signer = new DryRunSigner(silentLogger, PAYOUT);
       expect(signer.dryRun).toBe(true);
-      expect(await signer.usdSend({ destination: DEST, amountMicro: toMicro(50), nonce: 123 })).toEqual({ ok: true });
+      expect(signer.address).toBe(PAYOUT);
+      // What it hands back is an empty placeholder: there is nothing in it that could be broadcast.
+      expect(await signer.sign({ kind: 'transfer', owner: DEST, amountMicro: toMicro(50) })).toEqual({ sig: '', raw: '', lastValidHeight: 0 });
       expect(signer.wouldSend).toHaveLength(1);
-      expect(signer.wouldSend[0]).toMatchObject({ destination: DEST, amountMicro: toMicro(50), nonce: 123 });
+      expect(signer.wouldSend[0]).toMatchObject({ kind: 'transfer', owner: DEST, amountMicro: toMicro(50) });
       expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();
     }
   });
+
+  it('given the limits, a rehearsal refuses what the live signer would refuse', async () => {
+    const signer = new DryRunSigner(silentLogger, PAYOUT, { maxSendMicro: toMicro(100), maxDestDailyMicro: toMicro(150), maxGlobalDailyMicro: toMicro(1000) });
+    await expect(signer.sign({ kind: 'transfer', owner: DEST, amountMicro: toMicro(101) })).rejects.toBeInstanceOf(Refused);
+    await expect(signer.sign({ kind: 'transfer', owner: PAYOUT, amountMicro: toMicro(1) })).rejects.toThrow('destination is the payout wallet');
+    expect(signer.wouldSend).toHaveLength(0);
+    await signer.sign({ kind: 'transfer', owner: DEST, amountMicro: toMicro(100) });
+    await expect(signer.sign({ kind: 'transfer', owner: DEST, amountMicro: toMicro(51) })).rejects.toThrow('over the daily limit for this wallet');
+    expect(signer.wouldSend).toHaveLength(1);
+  });
 });
 
 describe('weight budget', () => {
-  it('keeps each lane inside its share of the 1200 a minute, with room held back for urgent wallets', async () => {
+  it('keeps each lane inside its share of the 1200 a minute, with room held back for the scan and the accounts near the trigger', async () => {
     const clock = new FakeClock();
     const limiter = new WeightLimiter(clock);
-    // Ordinary polling stops at 85% of the 700 state budget…
+    expect(DEFAULT_BUDGETS).toEqual({ state: 950, ledger: 100, misc: 50 });
+    // Ordinary account reads stop at 60% of the 950 state budget…
     let taken = 0;
-    while (limiter.has('state', 2)) {
-      await limiter.take('state', 2);
-      taken += 2;
+    while (limiter.has('state', 5)) {
+      await limiter.take('state', 5);
+      taken += 5;
     }
-    expect(taken).toBe(594);
-    // …and urgent wallets can use the rest.
-    while (limiter.has('critical', 2)) {
-      await limiter.take('critical', 2);
-      taken += 2;
+    expect(taken).toBe(570);
+    // …and the scan and the accounts near the trigger can use the rest.
+    while (limiter.has('critical', 5)) {
+      await limiter.take('critical', 5);
+      taken += 5;
     }
-    expect(taken).toBe(700);
-    expect(limiter.has('critical', 2)).toBe(false);
+    expect(taken).toBe(950);
+    expect(limiter.has('critical', 5)).toBe(false);
 
-    // Ledger and misc have their own budgets.
-    for (let i = 0; i < 10; i++) await limiter.take('ledger', 20);
-    expect(limiter.has('ledger', 20)).toBe(false);
-    for (let i = 0; i < 5; i++) await limiter.take('misc', 20);
-    expect(limiter.has('misc', 2)).toBe(false);
-    expect(limiter.used()).toBe(1000);
-    expect(limiter.used()).toBeLessThanOrEqual(1200 - 200);
+    // History and everything else have their own budgets.
+    for (let i = 0; i < 50; i++) await limiter.take('ledger', 2);
+    expect(limiter.has('ledger', 2)).toBe(false);
+    for (let i = 0; i < 50; i++) await limiter.take('misc', 1);
+    expect(limiter.has('misc', 1)).toBe(false);
+    expect(limiter.used()).toBe(1100);
+    expect(limiter.used()).toBeLessThanOrEqual(1200 - 100);
 
     // The window slides.
     clock.advance(60_001);
     expect(limiter.used()).toBe(0);
-    expect(limiter.has('state', 2)).toBe(true);
+    expect(limiter.has('state', 5)).toBe(true);
     limiter.stop();
   });
 
@@ -250,16 +295,21 @@ describe('weight budget', () => {
     limiter.penalize();
     expect(limiter.penalized()).toBe(true);
     let taken = 0;
-    while (limiter.has('critical', 2)) {
-      await limiter.take('critical', 2);
-      taken += 2;
+    while (limiter.has('state', 5)) {
+      await limiter.take('state', 5);
+      taken += 5;
     }
-    expect(taken).toBe(350);
-    for (let i = 0; i < 5; i++) await limiter.take('ledger', 20);
-    expect(limiter.has('ledger', 20)).toBe(false);
+    expect(taken).toBe(285);
+    while (limiter.has('critical', 5)) {
+      await limiter.take('critical', 5);
+      taken += 5;
+    }
+    expect(taken).toBe(475);
+    for (let i = 0; i < 25; i++) await limiter.take('ledger', 2);
+    expect(limiter.has('ledger', 2)).toBe(false);
     clock.advance(60_001);
     expect(limiter.penalized()).toBe(false);
-    expect(limiter.has('ledger', 20)).toBe(true);
+    expect(limiter.has('ledger', 2)).toBe(true);
     limiter.stop();
   });
 
@@ -279,97 +329,71 @@ describe('weight budget', () => {
   });
 });
 
-describe('Hyperliquid adapter', () => {
-  const state = {
-    marginSummary: { accountValue: '0.0', totalNtlPos: '0.0', totalRawUsd: '0.0', totalMarginUsed: '0.0' },
-    crossMarginSummary: { accountValue: '0.0', totalNtlPos: '0.0', totalRawUsd: '0.0', totalMarginUsed: '0.0' },
-    crossMaintenanceMarginUsed: '0.0',
-    withdrawable: '0.0',
-    assetPositions: [],
-    time: 0,
-  };
-
-  const make = (handler: (body: Record<string, unknown>) => Response | Promise<Response>) => {
+describe('what the venue charges', () => {
+  it('every read is charged its weight, in the lane it was asked on, whether or not it succeeds', async () => {
     const clock = new FakeClock();
-    const bodies: Record<string, unknown>[] = [];
-    const exchange = new HyperliquidExchange({
-      apiUrl: 'https://hl.invalid',
-      wsUrl: 'wss://hl.invalid/ws',
-      clock,
-      log: silentLogger,
-      fetchImpl: (async (url: unknown, init?: RequestInit) => {
-        expect(String(url)).toBe('https://hl.invalid/info');
-        expect(init?.method).toBe('POST');
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        bodies.push(body);
-        return handler(body);
-      }) as typeof fetch,
-    });
-    return { clock, exchange, bodies };
-  };
+    const venue = new FakeVenue(clock, BROKER);
+    venue.open(DEST, { balance: 100, positions: [{ symbol: 'PERP_BTC_USDC', qty: 0.01, entryPx: 60_000 }] });
+    // What the keeper assumes of Orderly: 20 for every position at once, 5 for one account, 2 for a market's liquidations.
+    expect(VENUE_WEIGHT).toEqual({ scan: 20, account: 5, liquidations: 2, markets: 1, marks: 1 });
 
-  it('asks the info endpoint the documented questions and accounts for their weight', async () => {
-    const user = addr(7);
-    const { exchange, bodies, clock } = make((body) => {
-      switch (body['type']) {
-        case 'clearinghouseState':
-          return jsonResponse({ ...state, time: clock.now() - 1_500 });
-        case 'spotClearinghouseState':
-          return jsonResponse({ balances: [{ coin: 'USDC', token: 0, total: '2439.671631', hold: '0.0', entryNtl: '0.0' }] });
-        case 'userAbstraction':
-          return jsonResponse('unifiedAccount');
-        case 'userNonFundingLedgerUpdates':
-          return jsonResponse([{ time: 1, hash: '0xa', delta: { type: 'deposit', usdc: '5.0' } }, 'junk']);
-        case 'userFillsByTime':
-          return jsonResponse(Array.from({ length: 45 }, (_, i) => ({ coin: 'BTC', px: '1', sz: '1', side: 'A', time: i, dir: 'Open Long', closedPnl: '0', hash: `0x${i}` })));
-        case 'allMids':
-          return jsonResponse({ BTC: '59579.0', ETH: '2148.5', '@107': '67.9', BAD: 'x' });
-        default:
-          return jsonResponse({}, 400);
-      }
-    });
-
-    expect(exchange.serverTimeSkewMs()).toBeNull();
-    await exchange.clearinghouseState(user);
-    expect(exchange.serverTimeSkewMs()).toBe(1_500);
-    expect((await exchange.spotState(user)).balances[0]?.total).toBe('2439.671631');
-    expect(await exchange.userAbstraction(user)).toBe('unifiedAccount');
-    expect(await exchange.ledgerUpdates(user, 100.7, 200)).toEqual([{ time: 1, hash: '0xa', delta: { type: 'deposit', usdc: '5.0' } }]);
-    expect(await exchange.fills(user, 100)).toHaveLength(45);
-    expect(await exchange.mids()).toEqual({ BTC: 59579, ETH: 2148.5, '@107': 67.9 });
-
-    expect(bodies).toEqual([
-      { type: 'clearinghouseState', user },
-      { type: 'spotClearinghouseState', user },
-      { type: 'userAbstraction', user },
-      { type: 'userNonFundingLedgerUpdates', user, startTime: 100, endTime: 200 },
-      { type: 'userFillsByTime', user, startTime: 100 },
-      { type: 'allMids' },
+    expect(await venue.positions({ lane: 'critical' })).toHaveLength(1);
+    expect((await venue.account(DEST, { lane: 'state' })).exists).toBe(true);
+    await venue.account(DEST, { lane: 'critical' });
+    await venue.liquidations('PERP_BTC_USDC', 0, { lane: 'ledger' });
+    await venue.markets();
+    await venue.marks();
+    // Asked of the venue's own chain, not of its rate-limited API.
+    await venue.depositCredited(venue.accountId(DEST), '1');
+    expect(venue.reads.map((r) => [r.method, r.lane])).toEqual([
+      ['positions', 'critical'],
+      ['account', 'state'],
+      ['account', 'critical'],
+      ['liquidations', 'ledger'],
+      ['markets', 'misc'],
+      ['marks', 'misc'],
+      ['depositCredited', 'misc'],
     ]);
-    // 2 + 2 + 20 + 20 + (20 + 2 for 45 fills) + 2
-    expect(exchange.weightPerMin()).toBe(68);
-    exchange.close();
+    expect(venue.weightPerMin()).toBe(20 + 5 + 5 + 2 + 1 + 1);
+
+    // A read that fails was still made, and still counts.
+    venue.failNext('account', new Error('HTTP 502'));
+    await expect(venue.account(DEST, { lane: 'state' })).rejects.toThrow(/HTTP 502/);
+    expect(venue.weightPerMin()).toBe(39);
+    clock.advance(60_001);
+    expect(venue.weightPerMin()).toBe(0);
+    venue.close();
   });
 
-  it('halves its budget after a 429 and surfaces other failures', async () => {
-    const limited = make(() => jsonResponse({}, 429));
-    await expect(limited.exchange.clearinghouseState(addr(7))).rejects.toBeInstanceOf(RateLimitedError);
-    expect(limited.exchange.limiter.penalized()).toBe(true);
-    limited.exchange.close();
+  it('a scan every five seconds leaves ordinary reads 330 a minute and accounts near the trigger 380 more', async () => {
+    const clock = new FakeClock();
+    const venue = new FakeVenue(clock, BROKER);
+    venue.open(DEST, { balance: 100 });
+    for (let i = 0; i < 12; i++) await venue.positions({ lane: 'critical' });
+    expect(venue.weightPerMin()).toBe(240);
 
-    const broken = make(() => jsonResponse({}, 502));
-    await expect(broken.exchange.clearinghouseState(addr(7))).rejects.toThrow(/HTTP 502/);
-    broken.exchange.close();
-
-    const odd = make(() => jsonResponse({ nothing: 'useful' }));
-    await expect(odd.exchange.clearinghouseState(addr(7))).rejects.toThrow(/unexpected shape/);
-    await expect(odd.exchange.userAbstraction(addr(7))).rejects.toThrow(/unexpected shape/);
-    await expect(odd.exchange.fills(addr(7), 0)).rejects.toThrow(/unexpected shape/);
-    odd.exchange.close();
+    let ordinary = 0;
+    while (venue.hasBudget('state', VENUE_WEIGHT.account)) {
+      await venue.account(DEST, { lane: 'state' });
+      ordinary++;
+    }
+    expect(ordinary).toBe(66);
+    let urgent = 0;
+    while (venue.hasBudget('critical', VENUE_WEIGHT.account)) {
+      await venue.account(DEST, { lane: 'critical' });
+      urgent++;
+    }
+    expect(urgent).toBe(76);
+    expect(venue.weightPerMin()).toBe(950);
+    // History is on a budget of its own: fifty reads of a market's liquidations a minute.
+    expect(venue.hasBudget('ledger', VENUE_WEIGHT.liquidations)).toBe(true);
+    for (let i = 0; i < 50; i++) await venue.liquidations('PERP_BTC_USDC', 0, { lane: 'ledger' });
+    expect(venue.hasBudget('ledger', VENUE_WEIGHT.liquidations)).toBe(false);
+    venue.close();
   });
 });
 
-describe('Hyperliquid price stream', () => {
+describe('price stream', () => {
   /** A socket that only does what the test tells it to: closing it produces no event, as a dead one does not. */
   class FakeSocket extends EventTarget {
     static readonly OPEN = 1;
@@ -396,24 +420,38 @@ describe('Hyperliquid price stream', () => {
     says(message: unknown): void {
       this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
     }
-    prices(mids: Record<string, string>): void {
-      this.says({ channel: 'allMids', data: { mids } });
+    prices(marks: Record<string, number>): void {
+      this.says({ topic: 'markprices', data: Object.entries(marks).map(([symbol, price]) => ({ symbol, price })) });
     }
   }
+
+  const SUBSCRIBE = { id: 'marks', event: 'subscribe', topic: 'markprices' };
+  /** How a venue's adapter reads its price topic. The stream itself knows no venue: this is handed to it. */
+  const parse = (message: unknown): Record<string, number> | null => {
+    const m = message as { topic?: unknown; data?: unknown };
+    if (m.topic !== 'markprices' || !Array.isArray(m.data)) return null;
+    const out: Record<string, number> = {};
+    for (const row of m.data as { symbol?: unknown; price?: unknown }[]) {
+      if (typeof row.symbol === 'string' && typeof row.price === 'number' && row.price > 0) out[row.symbol] = row.price;
+    }
+    return out;
+  };
 
   const make = () => {
     FakeSocket.made = [];
     const clock = new FakeClock();
-    const exchange = new HyperliquidExchange({
-      apiUrl: 'https://hl.invalid',
-      wsUrl: 'wss://hl.invalid/ws',
+    const stream = new PriceStream({
+      url: 'wss://venue.invalid/ws',
       clock,
       log: silentLogger,
+      subscribe: SUBSCRIBE,
+      ping: { event: 'ping' },
+      parse,
       wsImpl: FakeSocket as unknown as typeof WebSocket,
     });
     const seen: Record<string, number>[] = [];
-    exchange.subscribeMids((mids) => seen.push(mids));
-    return { clock, exchange, seen };
+    stream.subscribe((marks) => seen.push(marks));
+    return { clock, stream, seen };
   };
 
   afterEach(() => {
@@ -422,53 +460,58 @@ describe('Hyperliquid price stream', () => {
 
   it('replaces a stream that goes quiet without ever closing', () => {
     vi.useFakeTimers();
-    const { clock, exchange, seen } = make();
+    const { clock, stream, seen } = make();
     const first = FakeSocket.made[0]!;
+    expect(first.url).toBe('wss://venue.invalid/ws');
     first.opens();
-    expect(first.sent.map((s) => JSON.parse(s) as unknown)).toEqual([{ method: 'subscribe', subscription: { type: 'allMids' } }]);
-    first.prices({ BTC: '60000' });
-    expect(seen).toEqual([{ BTC: 60000 }]);
+    expect(first.sent.map((s) => JSON.parse(s) as unknown)).toEqual([SUBSCRIBE]);
+    first.prices({ PERP_BTC_USDC: 60_000 });
+    expect(seen).toEqual([{ PERP_BTC_USDC: 60_000 }]);
 
-    // Quiet for as long as is allowed. The socket still answers pings, but a pong is not a price.
+    // Quiet for as long as is allowed. The socket still answers pings, but a pong is not a price,
+    // and neither is a message of the price topic with nothing usable in it.
     clock.advance(WS_QUIET_MS);
-    first.says({ channel: 'pong' });
-    exchange.checkStream();
+    first.says({ event: 'pong' });
+    first.prices({});
+    first.dispatchEvent(new MessageEvent('message', { data: 'not json' }));
+    stream.checkStream();
     expect(first.closeCalls).toBe(0);
     expect(FakeSocket.made).toHaveLength(1);
+    expect(seen).toHaveLength(1);
 
     // A moment longer, with no close and no error from the socket: it is given up on and replaced.
     clock.advance(1);
-    exchange.checkStream();
+    stream.checkStream();
     expect(first.closeCalls).toBe(1);
     vi.advanceTimersByTime(1_000);
     expect(FakeSocket.made).toHaveLength(2);
 
     const second = FakeSocket.made[1]!;
     second.opens();
-    second.prices({ BTC: '60100' });
+    second.prices({ PERP_BTC_USDC: 60_100 });
     // Whatever the old socket still had on the way is not passed on.
-    first.prices({ BTC: '1' });
-    expect(seen).toEqual([{ BTC: 60000 }, { BTC: 60100 }]);
+    first.prices({ PERP_BTC_USDC: 1 });
+    expect(seen).toEqual([{ PERP_BTC_USDC: 60_000 }, { PERP_BTC_USDC: 60_100 }]);
     // And the working stream is left alone.
-    exchange.checkStream();
+    stream.checkStream();
     expect(FakeSocket.made).toHaveLength(2);
-    exchange.close();
+    stream.close();
   });
 
   it('gives up on a socket that never opens, and waits longer each time until prices arrive', () => {
     vi.useFakeTimers();
-    const { clock, exchange, seen } = make();
+    const { clock, stream, seen } = make();
 
     // The first socket never opens.
     clock.advance(WS_QUIET_MS + 1);
-    exchange.checkStream();
+    stream.checkStream();
     vi.advanceTimersByTime(1_000);
     expect(FakeSocket.made).toHaveLength(2);
 
     // The second opens and delivers nothing: opening proves nothing, so the next wait is twice as long.
     FakeSocket.made[1]!.opens();
     clock.advance(WS_QUIET_MS + 1);
-    exchange.checkStream();
+    stream.checkStream();
     vi.advanceTimersByTime(1_000);
     expect(FakeSocket.made).toHaveLength(2);
     vi.advanceTimersByTime(1_000);
@@ -477,138 +520,148 @@ describe('Hyperliquid price stream', () => {
     // The third delivers prices, which puts the wait back to its shortest.
     const third = FakeSocket.made[2]!;
     third.opens();
-    third.prices({ ETH: '2100.5' });
-    expect(seen).toEqual([{ ETH: 2100.5 }]);
+    third.prices({ PERP_ETH_USDC: 2_100.5 });
+    expect(seen).toEqual([{ PERP_ETH_USDC: 2_100.5 }]);
     third.dispatchEvent(new Event('close'));
     vi.advanceTimersByTime(1_000);
     expect(FakeSocket.made).toHaveLength(4);
 
     // Closed for good: nothing is opened again.
-    exchange.close();
+    stream.close();
     clock.advance(WS_QUIET_MS + 1);
-    exchange.checkStream();
+    stream.checkStream();
     vi.advanceTimersByTime(60_000);
     expect(FakeSocket.made).toHaveLength(4);
   });
 });
 
-describe('Montra adapter', () => {
-  const token = '0x339648EE6c0cb89676984adb0c1edaeadffc098c';
-  const feed = (routes: Record<string, unknown>) =>
-    new MontraFeed({
-      baseUrl: 'https://montra.invalid/',
-      token,
-      fetchImpl: (async (url: unknown) => {
-        const path = String(url).replace('https://montra.invalid', '');
-        return path in routes ? jsonResponse(routes[path]) : jsonResponse({ error: 'not found' }, 404);
-      }) as typeof fetch,
+describe('token feed', () => {
+  interface FeedFixture {
+    mint: string;
+    pool: string;
+    search: Record<string, unknown>[];
+    poolBody: Record<string, unknown>;
+    ohlcv: { data: { close: number }[] };
+    unknownPool: { status: number; body: unknown };
+  }
+  const F = fixture<FeedFixture>('token-feed-mainnet.json');
+  const DEAD = 'dead' as const;
+  type Answer = Reply | typeof DEAD;
+  /** A feed whose two sources answer what the test says. With nothing said, both answer what they really answered. */
+  const make = (routes: { search?: Answer; pool?: Answer; ohlcv?: Answer } = {}, pool: string | null = F.pool) => {
+    const clock = new FakeClock();
+    const say = (a: Answer): Reply => {
+      if (a === DEAD) throw new Error('connect ECONNREFUSED');
+      return a;
+    };
+    const net = http((req) => {
+      const u = new URL(req.url);
+      if (u.host === 'api.jup.ag' && u.pathname === '/tokens/v2/search' && u.searchParams.get('query') === F.mint) return say(routes.search ?? { body: F.search });
+      if (u.host === 'damm-v2.datapi.meteora.ag' && u.pathname === `/pools/${F.pool}`) return say(routes.pool ?? { body: F.poolBody });
+      if (u.host === 'damm-v2.datapi.meteora.ag' && u.pathname === `/pools/${F.pool}/ohlcv`) return say(routes.ohlcv ?? { body: F.ohlcv });
+      throw new Error(`a request nobody expected: ${req.url}`);
     });
-  const t = token.toLowerCase();
+    const jupiter = new JupiterApi({ clock, log: silentLogger, fetch: net.fetch, sleep: async (ms) => void clock.advance(ms) });
+    return { feed: new LiveTokenFeed({ mint: F.mint, pool, jupiter, fetch: net.fetch, clock, log: silentLogger }), net, clock };
+  };
 
-  it('reads the token card', async () => {
-    const card = await feed({
-      [`/api/tokens/${t}`]: {
-        address: t,
-        name: 'Aethr',
-        symbol: 'AETHR',
-        poolId: '0x2d35ed771b6753c488892df4a1248d2608d0b627f6aed1c198edef5b798ee839',
-        supply: '1000000000000000000000000000',
-        burned: '3826',
-        priceUsd: 0.00005904414269800889,
-        marketCapUsd: 59044.142698008895,
-        volume24hUsd: 418516.7431499475,
-        change24hPct: null,
-        holders: 506,
-        totalFeePips: 20000,
-        recipient: '0xd8e9cb6ac540df3f2cc7430d9e4fde4e7f377c9f',
-        launchBlock: 13834875,
-        pool: { hook: '0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec', totalFeePips: 20000 },
-        quote: { address: '0x0000000000000000000000000000000000000000', symbol: 'HYPE', decimals: 18, native: true },
-      },
-    }).card();
-    expect(card).toEqual({
-      address: t,
-      name: 'Aethr',
-      symbol: 'AETHR',
-      supply: '1000000000000000000000000000',
-      burned: '3826',
-      priceUsd: 0.00005904414269800889,
-      marketCapUsd: 59044.142698008895,
-      volume24hUsd: 418516.7431499475,
-      change24hPct: null,
-      holders: 506,
-      totalFeePips: 20000,
-      recipient: '0xd8e9cb6ac540df3f2cc7430d9e4fde4e7f377c9f',
-      poolId: '0x2d35ed771b6753c488892df4a1248d2608d0b627f6aed1c198edef5b798ee839',
-      hook: '0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec',
-      launchBlock: 13834875,
-      // Paired with native HYPE: the fee collector needs to know, since it only handles that.
-      quoteNative: true,
+  it("reads the token's facts from Jupiter and from our own pool on Meteora", async () => {
+    const { feed, net } = make();
+    expect(await feed.facts()).toEqual({
+      address: F.mint,
+      name: 'Retarded Bitcoin',
+      symbol: 'BITGOIN',
+      priceUsd: 2181.9712449581843,
+      marketCapUsd: 45817.643153580546,
+      // What sits in our pool and what traded in it: Meteora's figures, not Jupiter's across every pool.
+      liquidityUsd: 14200.102773283164,
+      volume24hUsd: 57315.81332692744,
+      change24hPct: 18.43259985615315,
+      holders: 740,
+      // 3%, as the pool itself is set up.
+      feeBps: 300,
     });
-    // A card that does not say what it is paired with is "unknown", never assumed to be HYPE.
-    const bare = await feed({ [`/api/tokens/${t}`]: { address: t, name: 'x', symbol: 'X' } }).card();
-    expect(bare.quoteNative).toBeNull();
-    const erc20 = await feed({ [`/api/tokens/${t}`]: { address: t, quote: { symbol: 'KNTQ', native: false } } }).card();
-    expect(erc20.quoteNative).toBe(false);
-    await expect(feed({}).card()).rejects.toThrow(/HTTP 404/);
+    // Two requests, neither with a key, and no address in any case but its own.
+    expect(net.asked.map((a) => a.url)).toEqual([`https://api.jup.ag/tokens/v2/search?query=${F.mint}`, `https://damm-v2.datapi.meteora.ag/pools/${F.pool}`]);
   });
 
-  it('averages hourly closes in USD, lists holders, and collects launchpad contracts', async () => {
-    const f = feed({
-      [`/api/tokens/${t}/candles?interval=1h&limit=24`]: {
-        interval: '1h',
-        candles: [
-          { t: 1, close: '0.000001', quoteUsd: 60 },
-          { t: 2, close: '0.000003', quoteUsd: 70 },
-          { t: 3, close: 'broken', quoteUsd: 70 },
-        ],
-      },
-      [`/api/tokens/${t}/holders?limit=200`]: {
-        holders: [
-          { address: '0x59B7cdea67901cdc1f3514a785f381a3b93927b4', balance: '25804543269641371306462517', pct: 2.58 },
-          { address: 'nope', balance: '1' },
-          { address: '0x0cb26da1cfa263a2348a6dd4fa2ccc3f5318841c', balance: '1.5' },
-        ],
-      },
-      '/api/config': {
-        chainId: 99901,
-        contracts: { poolManager: '0xE2E105D3f7209a9da11f83ccf3e7398a753823f1', hooks: ['0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec'], note: 'text', n: 5 },
-      },
-    });
-    expect(await f.avgPrice24h()).toBeCloseTo((0.000001 * 60 + 0.000003 * 70) / 2, 12);
-    expect(await f.topHolders(500)).toEqual([{ address: '0x59b7cdea67901cdc1f3514a785f381a3b93927b4', balance: 25804543269641371306462517n }]);
-    expect(await f.protocolAddresses()).toEqual(['0xe2e105d3f7209a9da11f83ccf3e7398a753823f1', '0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec']);
-    expect(await feed({ [`/api/tokens/${t}/candles?interval=1h&limit=24`]: { candles: [] } }).avgPrice24h()).toBeNull();
+  it('a source that is down costs a few figures, and only both being down is an error', async () => {
+    // Jupiter down: Meteora knows the name, the price and the holders. The day's change is Jupiter's alone.
+    const noJupiter = await make({ search: DEAD }).feed.facts();
+    expect(noJupiter).toMatchObject({ name: 'Retarded Bitcoin', symbol: 'BITGOIN', priceUsd: 2181.9712449581843, marketCapUsd: 45817.643153580546, holders: 740, change24hPct: null, feeBps: 300 });
+    // Meteora does not know the pool: Jupiter's liquidity and volume across every pool stand in, and the fee is not known.
+    const noMeteora = await make({ pool: F.unknownPool }).feed.facts();
+    expect(noMeteora).toMatchObject({ priceUsd: 2181.9712449581843, liquidityUsd: 12026.568476073558, feeBps: null });
+    expect(noMeteora.volume24hUsd).toBeCloseTo(70072.99980645516, 6);
+    // No pool configured: Meteora is not asked at all.
+    const bare = make({}, null);
+    expect(await bare.feed.facts()).toMatchObject({ symbol: 'BITGOIN', liquidityUsd: 12026.568476073558, feeBps: null });
+    expect(bare.net.asked).toHaveLength(1);
+    // A search answers with look-alikes too. A row that is not exactly our mint is not ours.
+    const lookAlike = [{ ...F.search[0], id: addr(0x5ca) }];
+    expect(await make({ search: { body: lookAlike } }).feed.facts()).toMatchObject({ name: 'Retarded Bitcoin', change24hPct: null });
+    await expect(make({ search: { body: lookAlike } }, null).feed.facts()).rejects.toThrow(/neither Jupiter nor Meteora lists the token/);
+    // A pool that is some other token's shows none of its figures as ours.
+    const wrongPool = { ...F.poolBody, token_x: { ...(F.poolBody['token_x'] as object), address: addr(0x5cb) } };
+    expect(await make({ pool: { body: wrongPool } }).feed.facts()).toMatchObject({ liquidityUsd: 12026.568476073558, feeBps: null });
+    // Nothing answers: there is nothing to show, and the caller keeps what it had.
+    await expect(make({ search: DEAD, pool: DEAD }).feed.facts()).rejects.toThrow(/Jupiter[\s\S]*Meteora/);
+    await expect(make({ search: { status: 500, body: 'oops' }, pool: { status: 502, body: '' } }).feed.facts()).rejects.toThrow(/HTTP 500[\s\S]*HTTP 502/);
+  });
+
+  it("averages the day's hourly closes, in dollars at the SOL price the pool came with", async () => {
+    const { feed, net, clock } = make();
+    const closes = F.ohlcv.data.map((c) => c.close);
+    const solUsd = (F.poolBody['token_y'] as { price: number }).price;
+    expect(closes).toHaveLength(25);
+    expect(await feed.avgPrice24h()).toBeCloseTo((closes.reduce((a, b) => a + b, 0) / closes.length) * solUsd, 9);
+    // The candles are priced in SOL, so the pool is read first for SOL's price; then exactly the last 24 hours are asked for.
+    const end = Math.floor(clock.now() / 1000);
+    expect(net.asked.map((a) => a.url)).toEqual([
+      `https://damm-v2.datapi.meteora.ag/pools/${F.pool}`,
+      `https://damm-v2.datapi.meteora.ag/pools/${F.pool}/ohlcv?timeframe=1h&start_time=${end - 86_400}&end_time=${end}`,
+    ]);
+    // A SOL price read a moment ago with the facts is used again.
+    const again = make();
+    await again.feed.facts();
+    await again.feed.avgPrice24h();
+    expect(again.net.asked.filter((a) => a.url.endsWith(F.pool))).toHaveLength(1);
+    // Broken candles are left out; no candles, or no pool, is no average.
+    const some = { data: [{ close: 2 }, { close: 'broken' }, { close: 0 }, { close: 4 }] };
+    expect(await make({ ohlcv: { body: some } }).feed.avgPrice24h()).toBeCloseTo(3 * solUsd, 9);
+    expect(await make({ ohlcv: { body: { data: [] } } }).feed.avgPrice24h()).toBeNull();
+    expect(await make({}, null).feed.avgPrice24h()).toBeNull();
+    await expect(make({ ohlcv: { body: { nothing: true } } }).feed.avgPrice24h()).rejects.toThrow(/no list of candles/);
   });
 });
 
-describe('mids feed', () => {
+describe('marks feed', () => {
   it('tops a slow stream up from REST, and goes stale only when neither delivers', async () => {
     const clock = new FakeClock();
-    const exchange = new FakeExchange(clock);
-    const feed = new MidsFeed(exchange, clock, silentLogger);
+    const venue = new FakeVenue(clock, BROKER);
+    const feed = new MarksFeed(venue, clock, silentLogger);
+    const restReads = (): number => venue.reads.filter((r) => r.method === 'marks').length;
     expect(feed.isStale()).toBe(true);
     expect(feed.ageMs()).toBe(Number.POSITIVE_INFINITY);
 
     feed.start(false);
     let updates = 0;
     const off = feed.onUpdate(() => updates++);
-    exchange.setMids({ BTC: 60_000 });
-    expect(feed.get()).toEqual({ BTC: 60_000 });
+    venue.setMarks({ PERP_BTC_USDC: 60_000 });
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 60_000 });
     expect(feed.isStale()).toBe(false);
     expect(updates).toBe(1);
 
     // The stream spoke a moment ago: no REST call is made.
     clock.advance(STREAM_SLOW_MS);
     await feed.fallbackTick();
-    expect(exchange.calls.filter((c) => c.method === 'allMids')).toHaveLength(0);
+    expect(restReads()).toBe(0);
 
-    // The stream is slow (Hyperliquid has pushed prices as rarely as every twelve seconds):
-    // the same prices are fetched over REST, and they count as fresh.
+    // The stream is slow: the same prices are fetched over REST, and they count as fresh.
     clock.advance(1);
-    exchange.setMids({ BTC: 61_000 }, false); // the price moved but the stream said nothing
+    venue.setMarks({ PERP_BTC_USDC: 61_000 }, false); // the price moved but the stream said nothing
     await feed.fallbackTick();
-    expect(feed.get()).toEqual({ BTC: 61_000 });
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 61_000 });
     expect(feed.ageMs()).toBe(0);
     expect(updates).toBe(2);
 
@@ -616,13 +669,13 @@ describe('mids feed', () => {
     await feed.fallbackTick();
     clock.advance(1_000);
     await feed.fallbackTick();
-    expect(exchange.calls.filter((c) => c.method === 'allMids')).toHaveLength(1);
+    expect(restReads()).toBe(1);
     clock.advance(2_500);
     await feed.fallbackTick();
-    expect(exchange.calls.filter((c) => c.method === 'allMids')).toHaveLength(2);
+    expect(restReads()).toBe(2);
 
     // The stream has now been silent past the limit, but REST is delivering: the feed is not stale.
-    clock.advance(MIDS_STALE_MS);
+    clock.advance(MARKS_STALE_MS);
     await feed.fallbackTick();
     expect(feed.streamQuiet()).toBe(true);
     expect(feed.isStale()).toBe(false);
@@ -630,21 +683,86 @@ describe('mids feed', () => {
     // REST fails as well. A failing poll is survived, and once nothing has arrived from
     // either source for long enough the feed is stale: this is what holds transfers.
     clock.advance(4_000);
-    exchange.failNext('allMids', new Error('down'));
+    venue.failNext('marks', new Error('down'));
     await feed.fallbackTick();
-    expect(feed.get()).toEqual({ BTC: 61_000 });
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 61_000 });
     expect(feed.isStale()).toBe(false);
-    clock.advance(MIDS_STALE_MS - 4_000 + 1);
+    clock.advance(MARKS_STALE_MS - 4_000 + 1);
     expect(feed.isStale()).toBe(true);
 
-    exchange.publishMids();
+    venue.publishMarks();
     expect(feed.isStale()).toBe(false);
     expect(feed.streamQuiet()).toBe(false);
     off();
     feed.stop();
-    exchange.setMids({ BTC: 1 });
-    expect(feed.get()).toEqual({ BTC: 61_000 });
+    venue.setMarks({ PERP_BTC_USDC: 1 });
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 61_000 });
     // One push, three REST answers, and the push that brought the stream back.
     expect(updates).toBe(5);
+    // The price poll is on the budget for everything else: it never takes from the reads of accounts.
+    expect(venue.reads.filter((r) => r.method === 'marks').every((r) => r.lane === 'misc')).toBe(true);
+    venue.close();
+  });
+
+  it('an answer with no prices proves nothing, and a market missing from an answer keeps its last price', async () => {
+    const clock = new FakeClock();
+    let push: (marks: Record<string, number>) => void = () => undefined;
+    let rest: Record<string, number> = {};
+    // A venue that says exactly what the test tells it to, on the stream and over REST.
+    const notAsked = async (): Promise<never> => {
+      throw new Error('not part of this test');
+    };
+    const venue: Venue = {
+      accountId: (owner) => orderlyAccountId(owner, BROKER),
+      markets: notAsked,
+      positions: notAsked,
+      account: notAsked,
+      liquidations: notAsked,
+      depositCredited: notAsked,
+      weightPerMin: () => 0,
+      hasBudget: () => true,
+      close: () => undefined,
+      subscribeMarks: (on) => {
+        push = on;
+        return () => undefined;
+      },
+      marks: async () => rest,
+    };
+    const feed = new MarksFeed(venue, clock, silentLogger);
+    feed.start(false);
+    let updates = 0;
+    feed.onUpdate(() => updates++);
+
+    // Nothing in the push, nothing in the answer: the venue has not been heard from.
+    push({});
+    await feed.fallbackTick();
+    expect(feed.get()).toEqual({});
+    expect(feed.isStale()).toBe(true);
+    expect(feed.ageMs()).toBe(Number.POSITIVE_INFINITY);
+    expect(updates).toBe(0);
+
+    push({ PERP_BTC_USDC: 60_000, PERP_SOL_USDC: 100 });
+    expect(feed.isStale()).toBe(false);
+    expect(updates).toBe(1);
+
+    // An answer that names one market moves that market and leaves the other where it was.
+    clock.advance(STREAM_SLOW_MS + 1);
+    rest = { PERP_SOL_USDC: 99 };
+    await feed.fallbackTick();
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 60_000, PERP_SOL_USDC: 99 });
+    expect(feed.ageMs()).toBe(0);
+    expect(updates).toBe(2);
+
+    // An empty answer afterwards neither wipes the prices in hand nor makes them look fresh.
+    clock.advance(STREAM_SLOW_MS + 1);
+    rest = {};
+    await feed.fallbackTick();
+    push({});
+    expect(feed.get()).toEqual({ PERP_BTC_USDC: 60_000, PERP_SOL_USDC: 99 });
+    expect(feed.ageMs()).toBe(STREAM_SLOW_MS + 1);
+    expect(updates).toBe(2);
+    clock.advance(MARKS_STALE_MS);
+    expect(feed.isStale()).toBe(true);
+    feed.stop();
   });
 });

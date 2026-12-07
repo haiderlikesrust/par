@@ -1,17 +1,25 @@
 import type { ProtectionConfig } from './config';
 
 /**
- * Risk math for a Hyperliquid cross-margin account.
+ * Risk maths for a cross-margin account.
  *
- * Hyperliquid liquidates a cross account when its account value falls below
- * its maintenance margin. Everything here is derived from those two numbers
- * plus the account's total cross notional.
+ * The exchange liquidates a cross account when its account value falls below
+ * its maintenance margin. Everything here is derived from those two numbers,
+ * the account's total cross notional, and the initial margin its positions
+ * require. How an exchange arrives at the two margins is its own affair: see
+ * `venue.ts`.
  */
 
-/** The three numbers that decide a cross account's fate, in USD. */
+/** The four numbers that decide a cross account's fate, in USD. */
 export interface CrossSnapshot {
   accountValue: number;
   maintenanceMargin: number;
+  /**
+   * The margin the open positions require to be held. Account value above it
+   * can be withdrawn or used to open more size, so a top-up never lifts the
+   * account past it.
+   */
+  initialMargin: number;
   notional: number;
 }
 
@@ -31,6 +39,18 @@ export function priceBuffer(s: CrossSnapshot): number {
   return (s.accountValue - s.maintenanceMargin) / s.notional;
 }
 
+/**
+ * The most room a top-up can restore, as a fraction of notional: the gap
+ * between the margin the positions require and the margin at which they are
+ * liquidated. It shrinks as leverage rises (at 100× on a market liquidated at
+ * 0.6% it is 0.4%), and above it the money would simply be withdrawable.
+ * Zero with no positions.
+ */
+export function restorableBuffer(s: CrossSnapshot): number {
+  if (s.notional <= 0) return 0;
+  return Math.max(0, (s.initialMargin - s.maintenanceMargin) / s.notional);
+}
+
 /** 1 is untouched, 0 is liquidation. For the health meter. */
 export function health(s: CrossSnapshot): number {
   const r = marginRatio(s);
@@ -47,15 +67,14 @@ export function needsRescue(s: CrossSnapshot, cfg: ProtectionConfig): boolean {
  * USD needed to bring the account back to safety.
  *
  * Restores both the target price buffer and the target ratio, but never
- * lifts account value past twice the maintenance margin: that is initial
- * margin at maximum leverage, and anything above it could be withdrawn or
- * used to open more size.
+ * lifts account value past the initial margin the positions require:
+ * anything above that could be withdrawn or used to open more size.
  */
 export function topUpWanted(s: CrossSnapshot, cfg: ProtectionConfig): number {
   if (s.notional <= 0 || s.maintenanceMargin <= 0) return 0;
   const forBuffer = s.maintenanceMargin + (cfg.targetBufferPct / 100) * s.notional;
   const forRatio = s.maintenanceMargin / cfg.targetRatio;
-  const ceiling = 2 * s.maintenanceMargin;
+  const ceiling = s.initialMargin;
   const targetValue = Math.min(Math.max(forBuffer, forRatio), ceiling);
   return Math.max(0, targetValue - s.accountValue);
 }
@@ -83,14 +102,14 @@ export interface PositionRef {
   coin: string;
   /** Signed size: positive long, negative short. */
   szi: number;
-  /** Mid price when the snapshot was taken. */
+  /** Price when the snapshot was taken. */
   refPx: number;
 }
 
 /**
- * Re-estimates a snapshot from live mid prices between polls. Mids are not
- * mark prices, so this only decides how soon to poll again; a transfer is
- * always decided on a fresh snapshot from the exchange.
+ * Re-estimates a snapshot from live prices between polls. This only decides
+ * how soon to poll again; a transfer is always decided on a fresh snapshot
+ * from the exchange.
  */
 export function estimateSnapshot(
   base: CrossSnapshot,
@@ -111,84 +130,7 @@ export function estimateSnapshot(
   return {
     accountValue: base.accountValue + pnl,
     maintenanceMargin: base.maintenanceMargin * scale,
+    initialMargin: base.initialMargin * scale,
     notional: base.notional * scale,
   };
-}
-
-/* ---------- Hyperliquid response shapes (only the fields we read) ---------- */
-
-export interface HlMarginSummary {
-  accountValue: string;
-  totalNtlPos: string;
-  totalRawUsd: string;
-  totalMarginUsed: string;
-}
-
-export interface HlPosition {
-  coin: string;
-  szi: string;
-  entryPx: string | null;
-  positionValue: string;
-  unrealizedPnl: string;
-  returnOnEquity: string;
-  liquidationPx: string | null;
-  marginUsed: string;
-  maxLeverage: number;
-  leverage: { type: 'cross' | 'isolated'; value: number; rawUsd?: string };
-  cumFunding?: { allTime: string; sinceOpen: string; sinceChange: string };
-}
-
-export interface HlClearinghouseState {
-  marginSummary: HlMarginSummary;
-  crossMarginSummary: HlMarginSummary;
-  crossMaintenanceMarginUsed: string;
-  withdrawable: string;
-  assetPositions: { type: string; position: HlPosition }[];
-  time?: number;
-}
-
-export interface AccountView {
-  cross: CrossSnapshot;
-  /** Margin locked in isolated positions, which a top-up cannot reach. */
-  isolatedMargin: number;
-  totalAccountValue: number;
-  withdrawable: number;
-  crossPositions: HlPosition[];
-  isolatedPositions: HlPosition[];
-}
-
-const num = (s: string | null | undefined): number => {
-  const n = s == null ? 0 : Number(s);
-  return Number.isFinite(n) ? n : 0;
-};
-
-export function accountView(state: HlClearinghouseState): AccountView {
-  const cross: CrossSnapshot = {
-    accountValue: num(state.crossMarginSummary.accountValue),
-    maintenanceMargin: num(state.crossMaintenanceMarginUsed),
-    notional: num(state.crossMarginSummary.totalNtlPos),
-  };
-  const positions = state.assetPositions.map((p) => p.position).filter((p) => num(p.szi) !== 0);
-  const total = num(state.marginSummary.accountValue);
-  return {
-    cross,
-    isolatedMargin: Math.max(0, total - cross.accountValue),
-    totalAccountValue: total,
-    withdrawable: num(state.withdrawable),
-    crossPositions: positions.filter((p) => p.leverage.type === 'cross'),
-    isolatedPositions: positions.filter((p) => p.leverage.type === 'isolated'),
-  };
-}
-
-/** Share of cross notional sitting in covered coins, 0..1 (1 with no positions). */
-export function coveredNotionalShare(view: AccountView, coveredCoins: string[]): number {
-  const covered = new Set(coveredCoins);
-  let total = 0;
-  let inCovered = 0;
-  for (const p of view.crossPositions) {
-    const v = Math.abs(num(p.positionValue));
-    total += v;
-    if (covered.has(p.coin)) inCovered += v;
-  }
-  return total > 0 ? inCovered / total : 1;
 }

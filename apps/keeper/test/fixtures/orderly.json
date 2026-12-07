@@ -1,0 +1,106 @@
+{
+ "about": "Orderly's public answers, recorded 2026-12-07 through the keeper's own adapter. Lists are cut to a few real rows (three markets, four Solana wallets, three wallets of another chain); nothing in a row was changed.",
+ "testnet": {
+  "brokerId": "demo",
+  "broker": {"status":200,"body":{"success":true,"data":{"rows":[{"broker_id":"demo","broker_name":"Orderly Demo"}]},"timestamp":1796616179297}},
+  "brokerUnknown": {"status":500,"body":{"success":false,"code":-1101,"message":"Broker ID does not exist"}},
+  "info": {
+   "success": true,
+   "data": {
+    "rows": [
+     {"symbol":"PERP_BTC_USDC","display_symbol_name":"BTC","broker_id":null,"quote_min":0,"quote_max":200000,"quote_tick":0.1,"base_min":0.00001,"base_max":10,"base_tick":0.00001,"min_notional":10,"price_range":0.01,"price_scope":0.6,"std_liquidation_fee":0.006,"liquidator_fee":0.003,"claim_insurance_fund_discount":0.003,"funding_period":8,"cap_funding":0.003,"floor_funding":-0.003,"interest_rate":0.0001,"created_time":1693820915671,"updated_time":1780033150795,"liquidation_tier":1,"cap_ir":0.0004,"floor_ir":-0.0004,"mark_index_price_deviation_floor":0.97,"mark_index_price_deviation_cap":1.03,"global_max_oi_cap":1000000000,"status":"ACTIVE","base_mmr":0.006,"base_imr":0.01,"imr_factor":9.1e-8,"deviation_factor":10,"is_pretge":false},
+     {"symbol":"PERP_ETH_USDC","display_symbol_name":"ETH","broker_id":null,"quote_min":0,"quote_max":100000,"quote_tick":0.01,"base_min":0.0001,"base_max":320,"base_tick":0.0001,"min_notional":10,"price_range":0.01,"price_scope":0.6,"std_liquidation_fee":0.006,"liquidator_fee":0.003,"claim_insurance_fund_discount":0.003,"funding_period":8,"cap_funding":0.003,"floor_funding":-0.003,"interest_rate":0.0001,"created_time":1693820915671,"updated_time":1780033150795,"liquidation_tier":2,"cap_ir":0.0004,"floor_ir":-0.0004,"mark_index_price_deviation_floor":0.976,"mark_index_price_deviation_cap":1.024,"global_max_oi_cap":1000000000,"status":"ACTIVE","base_mmr":0.006,"base_imr":0.01,"imr_factor":1.724e-7,"deviation_factor":8,"is_pretge":false},
+     {"symbol":"PERP_SOL_USDC","display_symbol_name":"SOL","broker_id":null,"quote_min":0,"quote_max":100000,"quote_tick":0.001,"base_min":0.01,"base_max":2000,"base_tick":0.01,"min_notional":10,"price_range":0.01,"price_scope":0.6,"std_liquidation_fee":0.006,"liquidator_fee":0.003,"claim_insurance_fund_discount":0.003,"funding_period":8,"cap_funding":0.00375,"floor_funding":-0.00375,"interest_rate":0.0001,"created_time":1699347711603,"updated_time":1780033150795,"liquidation_tier":2,"cap_ir":0.0001,"floor_ir":-0.0001,"mark_index_price_deviation_floor":0.95961625,"mark_index_price_deviation_cap":1.04038375,"global_max_oi_cap":1000000000,"status":"ACTIVE","base_mmr":0.006,"base_imr":0.01,"imr_factor":0.0000010667,"deviation_factor":10.769,"is_pretge":false},
+     {"symbol":"PERP_UMBREON215PSA10_USDC_portalbox","display_symbol_name":"UMBREON215PSA10","broker_id":"portalbox","quote_min":0,"quote_max":100000,"quote_tick":1,"base_min":0.00001,"base_max":2.89855,"base_tick":0.00001,"min_notional":10,"price_range":0.1,"price_scope":0.6,"std_liquidation_fee":0.015,"liquidator_fee":0.0075,"claim_insurance_fund_discount":0.0075,"funding_period":8,"cap_funding":0.03,"floor_funding":-0.03,"interest_rate":0.0001,"created_time":1791531180828,"updated_time":1796608650096,"liquidation_tier":2,"cap_ir":0.0001,"floor_ir":-0.0001,"mark_index_price_deviation_floor":0.9475,"mark_index_price_deviation_cap":1.0525,"global_max_oi_cap":10000,"status":"ACTIVE","base_mmr":0.1,"base_imr":0.2,"imr_factor":0.001,"deviation_factor":1.75,"is_pretge":false}
+    ]
+   },
+   "timestamp": 1796616179670
+  },
+  "futures": {
+   "success": true,
+   "data": {
+    "rows": [
+     {"symbol":"PERP_ETH_USDC","display_symbol_name":"ETH","broker_id":null,"status":"ACTIVE","index_price":1466.35,"mark_price":1466.35,"sum_unitary_funding":2646.06,"est_funding_rate":0.0001,"last_funding_rate":0.00009784,"next_funding_time":1796630400000,"open_interest":2710.1989,"is_pretge":false,"24h_open":1413.97,"24h_close":1469.78,"24h_high":1469.78,"24h_low":1407.89,"24h_volume":20.9621,"24h_amount":30232.355944},
+     {"symbol":"PERP_BTC_USDC","display_symbol_name":"BTC","broker_id":null,"status":"ACTIVE","index_price":47166.5,"mark_price":47166.5,"sum_unitary_funding":42857.6,"est_funding_rate":0.0001,"last_funding_rate":0.00009915,"next_funding_time":1796630400000,"open_interest":59.48693,"is_pretge":false,"24h_open":44094.8,"24h_close":47005.7,"24h_high":47114.2,"24h_low":43533.6,"24h_volume":2.71631,"24h_amount":124972.149365},
+     {"symbol":"PERP_SOL_USDC","display_symbol_name":"SOL","broker_id":null,"status":"ACTIVE","index_price":61.39,"mark_price":61.39,"sum_unitary_funding":38.724,"est_funding_rate":0.0001,"last_funding_rate":0.00009975,"next_funding_time":1796630400000,"open_interest":12343.34,"is_pretge":false,"24h_open":59.49,"24h_close":61.709,"24h_high":62.732,"24h_low":59.49,"24h_volume":184.48,"24h_amount":11413.22964}
+    ]
+   },
+   "timestamp": 1796616180115
+  },
+  "positions": {
+   "success": true,
+   "data": {
+    "total_long_notional": "87776.693877",
+    "total_short_notional": "51645.338474",
+    "total_positions": 178,
+    "rows": [
+     {"address":"0x6d420f32f0ea2c3981732dffcd98ef8014e87e2b","account_id":"0x224bcdc356062c55efd81a0f445333f047e2830805b8febe1b69fa92098417fb","broker_id":"demo","symbol":"PERP_ETH_USDC","side":"LONG","position_qty":"4.69760000","notional":"6888.32576","average_open_price":"1454.41233523","mark_price":"1466.35","est_liq_price":"1036.47628704","unrealized_pnl":"47.17918","unsettled_pnl":"47.17918","leverage":10,"margin_mode":"CROSS","opened_at":1796589934541},
+     {"address":"0xf6755cdb403694c889b4d32ee25a26a0dde9843b","account_id":"0x24d0e569d4d3bb7df526a19a74b4d925ce8c18c0643dfe3cd7f1c7df4ae2f425","broker_id":"demo","symbol":"PERP_1000SHIB_USDC","side":"LONG","position_qty":"2000000.00000000","notional":"6494","average_open_price":"0.00293","mark_price":"0.003247","est_liq_price":"0.00270167","unrealized_pnl":"472.2","unsettled_pnl":"472.2","leverage":10,"margin_mode":"CROSS","opened_at":1796514525702},
+     {"address":"0xf6755cdb403694c889b4d32ee25a26a0dde9843b","account_id":"0xf544a34d44197ea0226a17b632ab82003e1f617a4751df5fadbc92db23172940","broker_id":"demo","symbol":"PERP_1000SHIB_USDC","side":"LONG","position_qty":"5300000.00000000","notional":"17209.1","average_open_price":"0.00288028","mark_price":"0.003247","est_liq_price":"0.00266379","unrealized_pnl":"1071.13","unsettled_pnl":"1071.13","leverage":10,"margin_mode":"CROSS","opened_at":1796512496898},
+     {"address":"4N4X7o4Psh9s56DK79CebrqkMW3Eqd7RFvYTbb668nFq","account_id":"0x20362d516333822ef21a396fe505caac3e836e945bbcae761506c53cba63cf2a","broker_id":"demo","symbol":"PERP_SOL_USDC","side":"SHORT","position_qty":"-0.50000000","notional":"30.695","average_open_price":"70.673","mark_price":"61.39","est_liq_price":"680.2554144","unrealized_pnl":"6.112282","unsettled_pnl":"6.112282","leverage":1,"margin_mode":"CROSS","opened_at":1795492979168},
+     {"address":"GT9G5tgudLFwn85wWf5WMm3gzzmXei3qsTBrKo2Ckry9","account_id":"0x9e9da89286fb015f12d0934ce86e6736e77c3644de2fc9386be14cc54288bf95","broker_id":"demo","symbol":"PERP_SOL_USDC","side":"SHORT","position_qty":"-4.30000000","notional":"263.977","average_open_price":"87.56895117","mark_price":"61.39","est_liq_price":"138.40375554","unrealized_pnl":"121.014669","unsettled_pnl":"121.014669","leverage":10,"margin_mode":"CROSS","opened_at":1794180619541},
+     {"address":"GT9G5tgudLFwn85wWf5WMm3gzzmXei3qsTBrKo2Ckry9","account_id":"0x9e9da89286fb015f12d0934ce86e6736e77c3644de2fc9386be14cc54288bf95","broker_id":"demo","symbol":"PERP_ETH_USDC","side":"SHORT","position_qty":"-0.17560000","notional":"257.49106","average_open_price":"2154.71629272","mark_price":"1466.35","est_liq_price":"3351.92214593","unrealized_pnl":"137.524697","unsettled_pnl":"137.524697","leverage":10,"margin_mode":"CROSS","opened_at":1794180623527},
+     {"address":"9Sx6bi8pniVETUNCWvjSb2y4cLtoYra96xxTohJWaVyM","account_id":"0xe1d4f0d519bd970092b425afa7888e0c342f39731be49bbc2609e324c83c761d","broker_id":"demo","symbol":"PERP_BTC_USDC","side":"SHORT","position_qty":"-0.00238000","notional":"112.25627","average_open_price":"83103.6","mark_price":"47166.5","est_liq_price":"167155.28509614","unrealized_pnl":"86.985038","unsettled_pnl":"86.985038","leverage":1,"margin_mode":"CROSS","opened_at":1791923144096},
+     {"address":"4N4X7o4Psh9s56DK79CebrqkMW3Eqd7RFvYTbb668nFq","account_id":"0x20362d516333822ef21a396fe505caac3e836e945bbcae761506c53cba63cf2a","broker_id":"demo","symbol":"PERP_ETH_USDC","side":"LONG","position_qty":"0.01090000","notional":"15.983215","average_open_price":"1502.20094036","mark_price":"1466.35","est_liq_price":"0","unrealized_pnl":"1.672417","unsettled_pnl":"1.672417","leverage":1,"margin_mode":"CROSS","opened_at":1795565037615},
+     {"address":"4N4X7o4Psh9s56DK79CebrqkMW3Eqd7RFvYTbb668nFq","account_id":"0x20362d516333822ef21a396fe505caac3e836e945bbcae761506c53cba63cf2a","broker_id":"demo","symbol":"PERP_BTC_USDC","side":"SHORT","position_qty":"-0.00027000","notional":"12.734955","average_open_price":"60454","mark_price":"47166.5","est_liq_price":"1193203.16372137","unrealized_pnl":"3.861047","unsettled_pnl":"3.861047","leverage":1,"margin_mode":"CROSS","opened_at":1795269637063},
+     {"address":"7TwbZTK9LAifzZnFyJMoYaqHDcctd8jNVjRs6MzRcoca","account_id":"0xea385ed296f8c98b43950747e31c7c77d6a150e4b2770d5b239eef28a390709d","broker_id":"demo","symbol":"PERP_SOL_USDC","side":"LONG","position_qty":"2.00000000","notional":"122.78","average_open_price":"175.703","mark_price":"61.39","est_liq_price":"0","unrealized_pnl":"53.510945","unsettled_pnl":"53.510945","leverage":10,"margin_mode":"CROSS","opened_at":1747064393632}
+    ],
+    "next_cursor": null
+   },
+   "ts": 1796616182352
+  },
+  "account": {
+   "owner": "GT9G5tgudLFwn85wWf5WMm3gzzmXei3qsTBrKo2Ckry9",
+   "body": {
+    "success": true,
+    "data": {"address":"GT9G5tgudLFwn85wWf5WMm3gzzmXei3qsTBrKo2Ckry9","accounts":[{"broker_id":"demo","account_id":"0x9e9da89286fb015f12d0934ce86e6736e77c3644de2fc9386be14cc54288bf95","account_type":"main","account_value":"336.265816","total_collateral_value":"90","free_collateral":"31.95910784034","margin_ratio":"0.644898801774","initial_margin_ratio":"0.09999999999999999","maintenance_margin_ratio":"0.644898801774","total_unrealized_pnl":"246.265816","total_unsettled_pnl":"246.265816","total_pnl_24_h":"0","positions":[{"symbol":"PERP_ETH_USDC","side":"SHORT","position_qty":"-0.1756","notional":"257.443648","average_open_price":"2154.71629272","mark_price":"1466.08","unrealized_pnl":"137.515917","unsettled_pnl":"137.515917","pnl_24_h":"0","imr":"0.1","mmr":"0.006","est_liq_price":"3351.92214593","leverage":10,"margin_mode":"CROSS","opened_at":1794180623527,"updated_at":1794180623574},{"symbol":"PERP_SOL_USDC","side":"SHORT","position_qty":"-4.3","notional":"263.934","average_open_price":"87.56895117","mark_price":"61.38","unrealized_pnl":"121.014669","unsettled_pnl":"121.014669","pnl_24_h":"0","imr":"0.1","mmr":"0.006","est_liq_price":"138.40171368","leverage":10,"margin_mode":"CROSS","opened_at":1794180619541,"updated_at":1794180619687}]}]},
+    "ts": 1796616183158
+   }
+  },
+  "accountMissing": {
+   "owner": "13XksWxYNYQAAUgeZd1xgrjaqxFBJAdhi9GTTVomf9Gi",
+   "status": 404,
+   "body": {
+    "success": false,
+    "code": "ADDRESS_NOT_FOUND",
+    "message": "no accounts found for address: 13XksWxYNYQAAUgeZd1xgrjaqxFBJAdhi9GTTVomf9Gi",
+    "type": "accountState",
+    "ts": 1796616183535
+   }
+  }
+ },
+ "stream": {
+  "about": "One message of the mainnet stream, topic markprices, cut to five markets.",
+  "message": {
+   "topic": "markprices",
+   "ts": 1796614056000,
+   "data": [
+    {"symbol":"PERP_WOO_USDC","price":0.00855},
+    {"symbol":"PERP_XLM_USDC_mythos","price":0.1189},
+    {"symbol":"PERP_BTC_USDC","price":46836.3},
+    {"symbol":"PERP_SOL_USDC","price":61.294},
+    {"symbol":"PERP_ETH_USDC","price":1462.35}
+   ]
+  }
+ },
+ "chain": {
+  "about": "eth_blockNumber and eth_getLogs answers of Orderly's own chain: the Ledger's AccountDepositSol logs of one account on each network.",
+  "testnet": {
+   "head": "0x321b9d2",
+   "accountId": "0x631883e52b8ee07be35f87e200901aa8fce39aefb5b516c998911a07f524a05b",
+   "nonces": ["6403","6406"],
+   "logs": [
+    {"address":"0x1826b75e2ef249173fc735149ae4b8e9ea10abff","topics":["0x5616dca7e123498d47d24452efa9715ada1ca640dd323f6c9858c6389b48c594","0x631883e52b8ee07be35f87e200901aa8fce39aefb5b516c998911a07f524a05b","0x00000000000000000000000000000000000000000000000000000000000541fa","0x00000000000000000000000000000000000000000000000000000000001164ea"],"data":"0x9976d6631fc8b4382aa995896203ac038f212462af567bc516b8b08d3d953ec3d6aca1be9729c13d677335161321649cccae6a591554772516700f986f942eaa0000000000000000000000000000000000000000000000000000000005f5e1000000000000000000000000000000000000000000000000000000000035c1ee4d00000000000000000000000000000000000000000000000000000000000019033a784687a2b2ff9a2c72e22b001d33d9f2e2155a7858ff663b0990d35f14745d","blockNumber":"0x31f5652","transactionHash":"0xdddbc503b80706cef4852a74fe80830206ef583917b90181a8454b8d6f412dfe","transactionIndex":"0x4","blockHash":"0x75cee4c3e3f929e170438b840d3a8087610e8ef3e4cd59233190c7b0df0801b5","blockTimestamp":"0x6b1168f8","logIndex":"0xa","removed":false},
+    {"address":"0x1826b75e2ef249173fc735149ae4b8e9ea10abff","topics":["0x5616dca7e123498d47d24452efa9715ada1ca640dd323f6c9858c6389b48c594","0x631883e52b8ee07be35f87e200901aa8fce39aefb5b516c998911a07f524a05b","0x00000000000000000000000000000000000000000000000000000000000541fd","0x00000000000000000000000000000000000000000000000000000000001164ed"],"data":"0x9976d6631fc8b4382aa995896203ac038f212462af567bc516b8b08d3d953ec3d6aca1be9729c13d677335161321649cccae6a591554772516700f986f942eaa0000000000000000000000000000000000000000000000000000000005f5e1000000000000000000000000000000000000000000000000000000000035c1ee4d00000000000000000000000000000000000000000000000000000000000019063a784687a2b2ff9a2c72e22b001d33d9f2e2155a7858ff663b0990d35f14745d","blockNumber":"0x31f5653","transactionHash":"0x5f21108e20c4b8a28553e9058d55da6b20260425f90b2b064df7d45d1af2357b","transactionIndex":"0x1","blockHash":"0x35efd303bfb4c60d4ad8ea8b4e9c44d4efb016f00e76ebe59f835588579a1e02","blockTimestamp":"0x6b1168fa","logIndex":"0x0","removed":false}
+   ]
+  },
+  "mainnet": {
+   "head": "0x2fafc1d",
+   "accountId": "0xa70daf28299e1a836a53f2ae938e3457e8ea19e436a6903f063ce8140bf009bc",
+   "nonces": ["78233"],
+   "logs": [
+    {"address":"0x6f7a338f2aa472838defd3283eb360d4dff5d203","topics":["0x5616dca7e123498d47d24452efa9715ada1ca640dd323f6c9858c6389b48c594","0xa70daf28299e1a836a53f2ae938e3457e8ea19e436a6903f063ce8140bf009bc","0x00000000000000000000000000000000000000000000000000000000000e0051","0x000000000000000000000000000000000000000000000000000000000062b873"],"data":"0x673cd746a4450dbe14dabe3c9033aa19127b6a3b4818580cba9f133e7fa04a59d6aca1be9729c13d677335161321649cccae6a591554772516700f986f942eaa0000000000000000000000000000000000000000000000000000000001be9ff00000000000000000000000000000000000000000000000000000000035b2a824000000000000000000000000000000000000000000000000000000000001319973141172ae01b20b9380e0e8c877f05fd750150afab490aa3b0624ae8c868267","blockNumber":"0x2fafab9","transactionHash":"0x5bc9ffbd27da425deb2babb8376891c371fdf9f494adfb2fb1a57502249b11dd","transactionIndex":"0x1","blockHash":"0xca97b884b4194bce74a3f60170be6efb267261b03b116ca5459186fd76e1cb66","blockTimestamp":"0x6b162555","logIndex":"0x0","removed":false}
+   ]
+  }
+ }
+}

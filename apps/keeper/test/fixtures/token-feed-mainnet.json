@@ -1,0 +1,443 @@
+{
+ "about": "Public market data, recorded 2026-12-07 from Jupiter's token search (api.jup.ag/tokens/v2/search) and Meteora's DAMM v2 data API (damm-v2.datapi.meteora.ag): one mainnet token that is not ours, its pool, and the pool's hourly candles for a day. Bodies as answered, nothing cut. Candle prices are SOL per token.",
+ "mint": "6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ",
+ "pool": "HFVPB5T7LZnSxocPrijaJwxPaws7c7VJUorWNLorGreb",
+ "search": [
+  {
+   "id": "6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ",
+   "name": "Retarded Bitcoin",
+   "symbol": "BITGOIN",
+   "icon": "https://static.datapi.jup.ag/token-icons/e9e36736f5b86e4c488c10c63884ff8c63f56a218a7c02b40f7e10d5233448bf.webp",
+   "decimals": 6,
+   "website": "https://www.bitgoin.org/",
+   "dev": "DFded5krTvsgUCRPW27AskAv1UPFyNkymEmfYUx5aKFK",
+   "circSupply": 20.99828,
+   "totalSupply": 20.99828,
+   "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "launchpad": "met-dbc",
+   "metaLaunchpad": "met-dbc",
+   "partnerConfig": "4jHVYvTjRMBfgivuNUCxYqbEnz9uTtofgdoLxzEyUZXV",
+   "graduatedPool": "HFVPB5T7LZnSxocPrijaJwxPaws7c7VJUorWNLorGreb",
+   "graduatedAt": "2026-11-27T23:17:13Z",
+   "holderCount": 740,
+   "fdv": 45817.643153580546,
+   "mcap": 45817.643153580546,
+   "usdPrice": 2181.9712449581843,
+   "priceBlockId": 478468903,
+   "liquidity": 12026.568476073558,
+   "stats5m": {
+    "priceChange": 0.10616934708838435,
+    "liquidityChange": -0.1341605434537164,
+    "volumeChange": -71.19901509160175,
+    "buyVolume": 0.8837031540680234,
+    "sellVolume": 19.542613890559466,
+    "buyOrganicVolume": 0.8837031540680234,
+    "numBuys": 2,
+    "numSells": 4,
+    "numTraders": 2,
+    "numNetBuyers": 1
+   },
+   "stats1h": {
+    "priceChange": 14.730401767832827,
+    "holderChange": -0.8042895442359249,
+    "liquidityChange": 8.443581470258387,
+    "volumeChange": 31.67383852689846,
+    "buyVolume": 995.0419241800239,
+    "sellVolume": 378.99881541917813,
+    "buyOrganicVolume": 187.18080357475424,
+    "numBuys": 46,
+    "numSells": 51,
+    "numTraders": 46,
+    "numOrganicBuyers": 3,
+    "numNetBuyers": 14
+   },
+   "stats6h": {
+    "priceChange": 5.563698607037009,
+    "holderChange": -1.06951871657754,
+    "liquidityChange": 4.844093835178911,
+    "volumeChange": -59.312282891948975,
+    "buyVolume": 5797.910943563119,
+    "sellVolume": 5452.355508062551,
+    "buyOrganicVolume": 278.5915577957814,
+    "sellOrganicVolume": 52.646429220500856,
+    "numBuys": 340,
+    "numSells": 289,
+    "numTraders": 183,
+    "numOrganicBuyers": 11,
+    "numNetBuyers": 68
+   },
+   "stats24h": {
+    "priceChange": 18.43259985615315,
+    "holderChange": -5.612244897959184,
+    "liquidityChange": 17.27829846042407,
+    "volumeChange": -51.64558110244409,
+    "buyVolume": 35345.68014837991,
+    "sellVolume": 34727.31965807525,
+    "buyOrganicVolume": 3464.801321223074,
+    "sellOrganicVolume": 1708.6443239864223,
+    "numBuys": 2084,
+    "numSells": 1786,
+    "numTraders": 561,
+    "numOrganicBuyers": 21,
+    "numNetBuyers": 165
+   },
+   "firstPool": {
+    "id": "6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ",
+    "createdAt": "2026-11-27T22:46:11Z"
+   },
+   "audit": {
+    "mintAuthorityDisabled": true,
+    "freezeAuthorityDisabled": true,
+    "topHoldersPercentage": 28.170050118390648,
+    "devMigrations": 3,
+    "devMints": 7
+   },
+   "organicScore": 55.381647922272826,
+   "organicScoreLabel": "medium",
+   "tags": [
+    "unknown"
+   ],
+   "createdAt": "2026-11-27T22:46:11Z",
+   "updatedAt": "2026-12-07T05:31:22.697677867Z"
+  }
+ ],
+ "poolBody": {
+  "address": "HFVPB5T7LZnSxocPrijaJwxPaws7c7VJUorWNLorGreb",
+  "name": "BITGOIN-SOL",
+  "token_x": {
+   "address": "6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ",
+   "name": "Retarded Bitcoin",
+   "symbol": "BITGOIN",
+   "decimals": 6,
+   "is_verified": false,
+   "holders": 740,
+   "freeze_authority_disabled": true,
+   "total_supply": 20.99828,
+   "price": 2181.9712449581843,
+   "market_cap": 45817.643153580546
+  },
+  "token_y": {
+   "address": "So11111111111111111111111111111111111111112",
+   "name": "Wrapped SOL",
+   "symbol": "SOL",
+   "decimals": 9,
+   "is_verified": true,
+   "holders": 3820662,
+   "freeze_authority_disabled": true,
+   "total_supply": 636639246.9984534,
+   "price": 61.85927898310256,
+   "market_cap": 36495965865.632645
+  },
+  "token_x_amount": 3.22063,
+  "token_y_amount": 116.003696616,
+  "created_at": 1795821433000,
+  "vault_x": "2JwnLCi232mBk61Gi2bVeQXggHuMrhaTkF7sKE4oRQ9A",
+  "vault_y": "4yVyZtWkwM7cc1F9KVUsYM9SgWhAYRP7KLRLbL1PZR5D",
+  "alpha_vault": "11111111111111111111111111111111",
+  "pool_config": {
+   "collect_fee_mode": 1,
+   "base_fee_mode": 0,
+   "base_fee_pct": 3,
+   "protocol_fee_pct": 20,
+   "partner_fee_pct": 0,
+   "referral_fee_pct": 0,
+   "dynamic_fee_initialized": false,
+   "compounding_fee_pct": 0,
+   "pool_type": 1,
+   "concentrated_liquidity": false,
+   "min_price": 5.421214630269582e-23,
+   "max_price": 18446050713735950,
+   "activation_type": 1,
+   "activation_point": 1795821433,
+   "has_fee_scheduler": false,
+   "is_fee_scheduler_active": false
+  },
+  "tvl": 14200.102773283164,
+  "current_price": 36.01895260580201,
+  "has_farm": false,
+  "farm_apr": 0,
+  "farm_apy": 0,
+  "permanent_lock_liquidity": 14154.051963382191,
+  "vested_liquidity": {
+   "months_3": 0,
+   "months_6": 0
+  },
+  "volume": {
+   "30m": 50.8486880795486,
+   "1h": 707.3332944753322,
+   "2h": 1361.4807296699184,
+   "4h": 4356.193815241645,
+   "12h": 31746.98152330703,
+   "24h": 57315.81332692744
+  },
+  "fees": {
+   "30m": 1.2284534693416602,
+   "1h": 17.05732813064189,
+   "2h": 32.96345454600038,
+   "4h": 105.90892474182034,
+   "12h": 773.3326837285724,
+   "24h": 1395.9862004279446
+  },
+  "protocol_fees": {
+   "30m": 0.3070838979917624,
+   "1h": 4.242111444383992,
+   "2h": 8.182168178418642,
+   "4h": 26.13000282943826,
+   "12h": 188.29803262695918,
+   "24h": 342.2855599162098
+  },
+  "fee_tvl_ratio": {
+   "30m": 0.00865101815779065,
+   "1h": 0.12012115970550905,
+   "2h": 0.23213532375286458,
+   "4h": 0.7458321001808739,
+   "12h": 5.44596539951501,
+   "24h": 9.8308175843236
+  },
+  "cumulative_metrics": {
+   "volume": 3216609.628866812,
+   "fees": 78357.11168299238
+  },
+  "is_blacklisted": false,
+  "launchpad": "met-dbc",
+  "tags": []
+ },
+ "ohlcv": {
+  "start_time": 1796533200,
+  "end_time": 1796619600,
+  "timeframe": "1h",
+  "data": [
+   {
+    "timestamp": 1796533200,
+    "timestamp_str": "2026-12-06T05:00:00+00:00",
+    "open": 40.53493203867934,
+    "high": 40.83920546214798,
+    "low": 26.684360910574643,
+    "close": 26.788296620880097,
+    "volume": 3368.766615872223
+   },
+   {
+    "timestamp": 1796536800,
+    "timestamp_str": "2026-12-06T06:00:00+00:00",
+    "open": 26.21512182642836,
+    "high": 28.519124871168756,
+    "low": 26.191078807589374,
+    "close": 27.000134880698592,
+    "volume": 906.4131231768118
+   },
+   {
+    "timestamp": 1796540400,
+    "timestamp_str": "2026-12-06T07:00:00+00:00",
+    "open": 26.82427744201147,
+    "high": 28.63737934677836,
+    "low": 24.88959757795746,
+    "close": 25.657742806617726,
+    "volume": 1336.0462977856791
+   },
+   {
+    "timestamp": 1796544000,
+    "timestamp_str": "2026-12-06T08:00:00+00:00",
+    "open": 25.57875563124824,
+    "high": 25.846109853309382,
+    "low": 19.834210739893543,
+    "close": 22.036526587870934,
+    "volume": 3023.9976967704533
+   },
+   {
+    "timestamp": 1796547600,
+    "timestamp_str": "2026-12-06T09:00:00+00:00",
+    "open": 22.11374474508755,
+    "high": 22.80375292522937,
+    "low": 20.998116219590734,
+    "close": 21.000231214132203,
+    "volume": 1015.046364548187
+   },
+   {
+    "timestamp": 1796551200,
+    "timestamp_str": "2026-12-06T10:00:00+00:00",
+    "open": 20.581450852610782,
+    "high": 22.240217186775666,
+    "low": 16.861454896370386,
+    "close": 20.735717089411004,
+    "volume": 1702.9074629815989
+   },
+   {
+    "timestamp": 1796554800,
+    "timestamp_str": "2026-12-06T11:00:00+00:00",
+    "open": 20.74176970378366,
+    "high": 25.448132723792924,
+    "low": 17.966424325996947,
+    "close": 21.478291638554573,
+    "volume": 3379.6842614026687
+   },
+   {
+    "timestamp": 1796558400,
+    "timestamp_str": "2026-12-06T12:00:00+00:00",
+    "open": 21.42727573728352,
+    "high": 21.42727573728352,
+    "low": 19.017139286518443,
+    "close": 19.384838462486634,
+    "volume": 550.1537286438427
+   },
+   {
+    "timestamp": 1796562000,
+    "timestamp_str": "2026-12-06T13:00:00+00:00",
+    "open": 19.42019193200968,
+    "high": 23.702216897332352,
+    "low": 19.42019193200968,
+    "close": 20.461131226781692,
+    "volume": 1884.06998679511
+   },
+   {
+    "timestamp": 1796565600,
+    "timestamp_str": "2026-12-06T14:00:00+00:00",
+    "open": 20.593220626725344,
+    "high": 26.33487360538462,
+    "low": 18.51063661012468,
+    "close": 22.593635823129294,
+    "volume": 3009.011409739992
+   },
+   {
+    "timestamp": 1796569200,
+    "timestamp_str": "2026-12-06T15:00:00+00:00",
+    "open": 22.646777107279767,
+    "high": 36.759065921928205,
+    "low": 22.646777107279767,
+    "close": 33.88501580441746,
+    "volume": 4312.798208244289
+   },
+   {
+    "timestamp": 1796572800,
+    "timestamp_str": "2026-12-06T16:00:00+00:00",
+    "open": 34.00079618799721,
+    "high": 41.03603832794273,
+    "low": 31.486553909099275,
+    "close": 32.971476665713524,
+    "volume": 2650.021265575033
+   },
+   {
+    "timestamp": 1796576400,
+    "timestamp_str": "2026-12-06T17:00:00+00:00",
+    "open": 33.17782182526321,
+    "high": 59.697296807974276,
+    "low": 33.13893959328931,
+    "close": 54.71478801717589,
+    "volume": 6361.940953036036
+   },
+   {
+    "timestamp": 1796580000,
+    "timestamp_str": "2026-12-06T18:00:00+00:00",
+    "open": 54.50400137477361,
+    "high": 62.397242586539015,
+    "low": 38.290392199717644,
+    "close": 41.71094944455396,
+    "volume": 5901.015701513818
+   },
+   {
+    "timestamp": 1796583600,
+    "timestamp_str": "2026-12-06T19:00:00+00:00",
+    "open": 41.74336659528854,
+    "high": 41.849781956102476,
+    "low": 27.22886632244359,
+    "close": 30.873241803234976,
+    "volume": 4414.173647509908
+   },
+   {
+    "timestamp": 1796587200,
+    "timestamp_str": "2026-12-06T20:00:00+00:00",
+    "open": 30.91694392800643,
+    "high": 39.135653078957084,
+    "low": 27.27669754496365,
+    "close": 35.801363990765346,
+    "volume": 4072.934418128859
+   },
+   {
+    "timestamp": 1796590800,
+    "timestamp_str": "2026-12-06T21:00:00+00:00",
+    "open": 35.41500910227481,
+    "high": 35.73605786185635,
+    "low": 30.248663711923783,
+    "close": 32.645987489768395,
+    "volume": 2775.6055448841785
+   },
+   {
+    "timestamp": 1796594400,
+    "timestamp_str": "2026-12-06T22:00:00+00:00",
+    "open": 32.648268188352105,
+    "high": 32.89697588572613,
+    "low": 30.763051570812472,
+    "close": 30.878184656259428,
+    "volume": 604.0295882152325
+   },
+   {
+    "timestamp": 1796598000,
+    "timestamp_str": "2026-12-06T23:00:00+00:00",
+    "open": 30.88030688767809,
+    "high": 38.18354659591861,
+    "low": 30.88030688767809,
+    "close": 37.80383561509769,
+    "volume": 1057.3359235681557
+   },
+   {
+    "timestamp": 1796601600,
+    "timestamp_str": "2026-12-07T00:00:00+00:00",
+    "open": 38.10992270050136,
+    "high": 38.510733809463815,
+    "low": 32.52595302470477,
+    "close": 33.13472945766897,
+    "volume": 1886.2460953075506
+   },
+   {
+    "timestamp": 1796605200,
+    "timestamp_str": "2026-12-07T01:00:00+00:00",
+    "open": 33.942297294134484,
+    "high": 33.942297294134484,
+    "low": 27.00947556549475,
+    "close": 28.44457705068507,
+    "volume": 1920.9003718357765
+   },
+   {
+    "timestamp": 1796608800,
+    "timestamp_str": "2026-12-07T02:00:00+00:00",
+    "open": 27.718906441621847,
+    "high": 31.709324530710088,
+    "low": 26.378921637833596,
+    "close": 29.093459629633802,
+    "volume": 1937.328015460065
+   },
+   {
+    "timestamp": 1796612400,
+    "timestamp_str": "2026-12-07T03:00:00+00:00",
+    "open": 29.736676083300406,
+    "high": 30.963817604535816,
+    "low": 29.379211348617282,
+    "close": 30.603360040129918,
+    "volume": 346.78766864863917
+   },
+   {
+    "timestamp": 1796616000,
+    "timestamp_str": "2026-12-07T04:00:00+00:00",
+    "open": 30.87882044605559,
+    "high": 32.346798357783044,
+    "low": 28.77539584885601,
+    "close": 32.31963238826986,
+    "volume": 916.0526918503622
+   },
+   {
+    "timestamp": 1796619600,
+    "timestamp_str": "2026-12-07T05:00:00+00:00",
+    "open": 33.94545622741297,
+    "high": 36.12736667904189,
+    "low": 33.94545622741297,
+    "close": 36.01895260580201,
+    "volume": 430.093420732453
+   }
+  ]
+ },
+ "unknownPool": {
+  "status": 404,
+  "body": {
+   "message": "Pool not found: 6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ"
+  }
+ }
+}

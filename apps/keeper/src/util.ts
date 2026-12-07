@@ -1,20 +1,43 @@
+import bs58 from 'bs58';
+
 export const SECOND = 1_000;
 export const MINUTE = 60_000;
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 
-export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
-export const DEAD_ADDRESS = '0x000000000000000000000000000000000000dead';
-export const ONE_ADDRESS = '0x0000000000000000000000000000000000000001';
+/**
+ * Addresses are Solana public keys: base58, 32 bytes, and CASE-SENSITIVE.
+ * Two addresses that differ only in letter case are two different wallets,
+ * so nothing here ever changes the case of one.
+ */
 
-const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+/** The system program. It can sign nothing, so tokens sent to it are gone. */
+export const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+/** Solana's burn address: whatever it holds is destroyed. */
+export const INCINERATOR = '1nc1nerator11111111111111111111111111111111';
+/** Addresses that can hold tokens but are nobody's. Never covered, never paid. */
+export const BURN_ADDRESSES: readonly string[] = [SYSTEM_PROGRAM, INCINERATOR];
 
-export const isAddress = (s: unknown): s is string => typeof s === 'string' && ADDRESS_RE.test(s);
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-/** Addresses are stored and compared lowercase everywhere. */
-export const norm = (a: string): string => a.toLowerCase();
+/** The 32 bytes of an address, or null when the text is not one. */
+export function addressBytes(s: unknown): Uint8Array | null {
+  if (typeof s !== 'string' || !BASE58_RE.test(s)) return null;
+  try {
+    const bytes = bs58.decode(s);
+    return bytes.length === 32 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
 
-/** Finite number from a Hyperliquid numeric string, 0 for anything else. */
+/** True for a base58 string that decodes to exactly 32 bytes. */
+export const isAddress = (s: unknown): s is string => addressBytes(s) !== null;
+
+/** Tidies an address as typed or pasted: outer spaces go, the case stays exactly as it is. */
+export const norm = (a: string): string => a.trim();
+
+/** Finite number from a numeric string, 0 for anything else. */
 export const num = (s: string | number | null | undefined): number => {
   if (s == null) return 0;
   const n = typeof s === 'number' ? s : Number(s);
@@ -27,8 +50,12 @@ export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Token amount (18 decimals) as a JS number of whole tokens. Display and USD math only. */
-export function tokensToNumber(raw: bigint, decimals = 18): number {
+/**
+ * An amount in a token's smallest units as a JS number of whole tokens.
+ * Display and USD math only. The decimals are the mint's own (or 18 for HYPE
+ * wei): there is no default, because a wrong guess is off by a factor of millions.
+ */
+export function tokensToNumber(raw: bigint, decimals: number): number {
   const base = 10n ** BigInt(decimals);
   const whole = raw / base;
   const frac = raw % base;

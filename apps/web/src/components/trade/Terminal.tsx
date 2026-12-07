@@ -1,203 +1,192 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { DEFAULT_CONFIG, priceDecimals, triggerHealth } from '@parry/shared';
-import { ShieldCard } from '@/components/shield/ShieldCard';
+import { useCallback, useMemo, useState } from 'react';
+import { CoverCard } from '@/components/rescue/CoverCard';
 import { buttonClass } from '@/components/ui/Button';
-import { Empty } from '@/components/ui/primitives';
+import { Empty, Skeleton } from '@/components/ui/primitives';
+import { OrderlyProviders } from '@/components/venue/OrderlyProviders';
 import { DEFAULT_COIN } from '@/lib/env';
-import { shortAddr } from '@/lib/format';
-import { useAccountRisk, useAssetSettings } from '@/lib/hl/account';
-import { n } from '@/lib/hl/client';
-import { findMarket, useLiveCtx, useMarkets, useMids, useOrderBook, useTrades } from '@/lib/hl/markets';
-import { useTradingSession } from '@/lib/hl/useAgent';
-import { useShieldConfig, useWalletShield } from '@/lib/keeper';
+import { useMediaQuery, useMounted } from '@/lib/hooks';
+import { useWalletCover } from '@/lib/keeper';
+import { useRules } from '@/lib/rules';
+import { useTradingAccount } from '@/lib/venue/account';
+import { useBalanceRefresh } from '@/lib/venue/balance';
+import { symbolOf, useMarketRules, type MarketRules } from '@/lib/venue/markets';
+import { useAccountRisk, type LivePosition } from '@/lib/venue/risk';
+import { AccountCard } from './AccountCard';
 import { Chart, type ChartLine } from './Chart';
+import { FundsDialog, type FundsTab } from './FundsDialog';
 import { MarketBar } from './MarketBar';
 import { BookAndTrades } from './OrderBook';
 import { OrderForm } from './OrderForm';
 import { PositionsPanel } from './PositionsPanel';
 
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/**
+ * The trading screen. On a wide screen it fills the window under the header:
+ * the order form on the left, the chart with positions under it in the
+ * middle, the book on the right. On a narrow one the same pieces stack.
+ */
+const FRAME =
+  'lg:grid lg:h-[calc(100dvh-3.75rem)] lg:min-h-[660px] lg:grid-cols-[320px_minmax(0,1fr)_264px] lg:grid-rows-[3.5rem_minmax(0,1fr)_268px]';
+
+/** The same boxes with nothing in them, shown until the page is live and the market is known. */
+export function TerminalSkeleton() {
+  return (
+    <div className={FRAME} aria-busy="true" aria-label="Loading the trading screen">
+      <div className="flex h-14 items-center gap-4 border-b border-deep-700 bg-deep-900 px-4 lg:col-span-3">
+        <Skeleton className="h-7 w-28" />
+        <Skeleton className="h-7 w-24" />
+        <Skeleton className="hidden h-7 w-64 sm:block" />
+      </div>
+      <div className="space-y-3 border-deep-700 p-3.5 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:border-r">
+        <Skeleton className="h-8 w-32" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-12 w-full" />
+      </div>
+      <div className="h-[46vh] min-h-[300px] p-4 lg:col-start-2 lg:row-start-2 lg:h-auto lg:min-h-0">
+        <Skeleton className="h-full w-full" />
+      </div>
+      <div className="hidden border-l border-deep-700 p-3.5 lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:block">
+        <Skeleton className="h-full w-full" />
+      </div>
+      <div className="hidden border-t border-deep-700 p-3.5 lg:col-start-2 lg:row-start-3 lg:block">
+        <Skeleton className="h-full w-full" />
+      </div>
+    </div>
+  );
+}
 
 export function Terminal({ coin }: { coin: string }) {
-  const search = useSearchParams();
-  const pathname = usePathname();
-  const watchParam = search.get('address');
-  const watched = watchParam && ADDRESS.test(watchParam) ? (watchParam.toLowerCase() as `0x${string}`) : undefined;
-
-  const session = useTradingSession();
-  const address = watched ?? session.address;
-  const readOnly = !!watched;
-
-  const markets = useMarkets();
-  const market = findMarket(markets.data, coin);
-  const live = useLiveCtx(market?.coin);
-  const book = useOrderBook(market?.coin);
-  const trades = useTrades(market?.coin);
-  const mids = useMids(!!address);
-  const risk = useAccountRisk(address);
-  const settings = useAssetSettings(address, market?.coin);
-  const shield = useWalletShield(address);
-  const config = useShieldConfig();
-
-  const [prefill, setPrefill] = useState<{ px: number; at: number; coin: string } | null>(null);
-  const triggerBufferPct = config.data?.triggerBufferPct ?? DEFAULT_CONFIG.triggerBufferPct;
-  const trigger = triggerHealth(
-    { ...DEFAULT_CONFIG, triggerBufferPct, triggerRatio: config.data?.triggerRatio ?? DEFAULT_CONFIG.triggerRatio },
-    risk.data?.snapshot,
+  // Everything below talks to Orderly from the browser. Until the page is live there is nothing to ask with.
+  const mounted = useMounted();
+  if (!mounted) return <TerminalSkeleton />;
+  return (
+    <OrderlyProviders>
+      <Market coin={coin} />
+    </OrderlyProviders>
   );
-  const shielded = shield.data?.status === 'shielded' && risk.data?.mode !== 'unsupported';
+}
 
-  const position = useMemo(() => {
-    if (!risk.data || !market) return undefined;
-    return [...risk.data.view.crossPositions, ...risk.data.view.isolatedPositions].find((p) => p.coin === market.coin);
-  }, [risk.data, market]);
-
-  const mark = live?.markPx ?? market?.markPx ?? 0;
-  const precision = market ? priceDecimals(mark, market.szDecimals) : 2;
-
-  const lines = useMemo<ChartLine[]>(() => {
-    if (!position) return [];
-    const out: ChartLine[] = [];
-    const long = n(position.szi) > 0;
-    const entry = n(position.entryPx);
-    if (entry > 0) out.push({ id: 'entry', price: entry, title: 'Entry', color: '#98a1a9', dashed: true });
-    const liq = position.liquidationPx == null ? 0 : n(position.liquidationPx);
-    if (liq > 0) {
-      out.push({ id: 'liq', price: liq, title: 'Liquidation', color: '#ff5470', dashed: true });
-      if (position.leverage.type === 'cross') {
-        out.push({
-          id: 'parry',
-          price: liq * (1 + (long ? 1 : -1) * (triggerBufferPct / 100)),
-          title: shielded ? 'Parry line' : 'Rescue point',
-          color: shielded ? '#c8ff2e' : '#7c858d',
-        });
-      }
-    }
-    return out;
-  }, [position, triggerBufferPct, shielded]);
-
-  if (markets.data && !market) {
+function Market({ coin }: { coin: string }) {
+  const symbol = symbolOf(coin);
+  const { rules, loading } = useMarketRules(symbol);
+  if (loading) return <TerminalSkeleton />;
+  if (!rules) {
     return (
       <Empty
-        className="flex-1"
-        title={`No market called “${coin}”`}
+        className="min-h-[60vh]"
+        title={`There is no ${coin.toUpperCase()} market here`}
         action={
           <Link href={`/trade/${DEFAULT_COIN}`} className={buttonClass('primary', 'md')}>
             Go to {DEFAULT_COIN}
           </Link>
         }
       >
-        It may have been delisted, or the link is mistyped.
+        Orderly does not list it, or it is not open to this site. Pick another from the market list.
       </Empty>
     );
   }
-
-  if (markets.isError && !markets.data) {
-    return (
-      <Empty className="flex-1" title="Hyperliquid is not answering">
-        Market data could not be loaded. Check your connection; this page retries on its own.
-      </Empty>
-    );
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col lg:h-[calc(100dvh-3.75rem)] lg:flex-none">
-      {readOnly && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-warn/30 bg-warn-900 px-3 py-2 text-xs text-warn">
-          <span>
-            Watching <span className="num">{shortAddr(watched)}</span> — read-only. Figures are live from Hyperliquid.
-          </span>
-          <Link href={pathname} className="underline">
-            Stop watching
-          </Link>
-        </div>
-      )}
-
-      <MarketBar market={market} live={live} markets={markets.data} />
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_264px_320px] lg:grid-rows-[minmax(0,1fr)_268px]">
-        <section
-          aria-label="Price chart"
-          className="order-1 h-[420px] border-b border-ink-700 lg:order-none lg:col-start-1 lg:row-start-1 lg:h-auto lg:border-r"
-        >
-          {market ? <Chart coin={market.coin} precision={precision} lines={lines} /> : <div className="h-full animate-pulse-soft bg-ink-850" />}
-        </section>
-
-        <section
-          aria-label="Order book and trades"
-          className="order-3 h-[520px] border-b border-ink-700 lg:order-none lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:h-auto lg:border-r lg:border-b-0"
-        >
-          <BookAndTrades
-            book={book}
-            trades={trades}
-            coin={market?.coin ?? ''}
-            precision={precision}
-            szDecimals={market?.szDecimals ?? 2}
-            onPick={(px) => market && setPrefill({ px, at: Date.now(), coin: market.coin })}
-          />
-        </section>
-
-        <aside
-          aria-label="Order entry"
-          className="order-2 border-b border-ink-700 bg-ink-850 lg:order-none lg:col-start-3 lg:row-span-2 lg:row-start-1 lg:overflow-y-auto lg:border-b-0"
-        >
-          <OrderForm
-            // A new market starts with a clean form.
-            key={market?.coin ?? 'loading'}
-            market={market}
-            book={book}
-            risk={risk.data}
-            settings={settings.data}
-            position={position}
-            session={session}
-            readOnly={readOnly}
-            prefillPx={prefill && prefill.coin === market?.coin ? prefill : null}
-            shielded={!!shielded}
-            triggerBufferPct={triggerBufferPct}
-          />
-          <ShieldCard
-            address={address}
-            risk={risk.data}
-            riskLoading={!!address && risk.isLoading}
-            shield={shield.data}
-            shieldError={shield.isError}
-            trigger={trigger}
-          />
-        </aside>
-
-        <section
-          aria-label="Positions and orders"
-          className="order-4 h-[340px] lg:order-none lg:col-start-1 lg:row-start-2 lg:h-auto lg:border-r lg:border-ink-700"
-        >
-          <PositionsPanel
-            address={address}
-            risk={risk.data}
-            markets={markets.data}
-            mids={mids}
-            session={session}
-            readOnly={readOnly}
-            shielded={!!shielded}
-            triggerBufferPct={triggerBufferPct}
-          />
-        </section>
-      </div>
-    </div>
-  );
+  return <Desk symbol={symbol} rules={rules} />;
 }
 
-export function TerminalSkeleton() {
+/** Colours for the chart's price lines. A canvas cannot read the stylesheet's names, so they are spelt out. */
+const LINE = { entry: '#929db0', liquidation: '#ff4d6d', mayday: '#ff5a1f', quiet: '#7c89a0' };
+
+const NO_POSITIONS: LivePosition[] = [];
+
+function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
+  const book = useRules();
+  const account = useTradingAccount();
+  const coverQuery = useWalletCover(account.address);
+  const risk = useAccountRisk(book.cfg);
+  useBalanceRefresh();
+  const cover = account.address ? coverQuery.data : undefined;
+  const covered = cover?.status === 'covered';
+
+  const [prefill, setPrefill] = useState<{ price: number; n: number } | null>(null);
+  const pickPrice = useCallback((price: number) => setPrefill((p) => ({ price, n: (p?.n ?? 0) + 1 })), []);
+  const [funds, setFunds] = useState<{ open: boolean; tab: FundsTab }>({ open: false, tab: 'deposit' });
+  const openFunds = useCallback((tab: FundsTab) => setFunds({ open: true, tab }), []);
+
+  // The book and the tape are stacked where there is a column for them, and share one box where there is not.
+  const wide = useMediaQuery('(min-width: 1024px)');
+
+  const ready = account.stage === 'ready';
+  const lines = useMemo<ChartLine[]>(() => {
+    if (!ready) return [];
+    const out: ChartLine[] = [];
+    for (const p of risk.positions) {
+      if (p.symbol !== symbol) continue;
+      const tag = p.margin === 'isolated' ? ' (isolated)' : '';
+      if (p.entryPx) out.push({ id: `entry:${p.margin}`, price: p.entryPx, title: `Entry${tag}`, color: LINE.entry });
+      if (p.liqPx) {
+        out.push({ id: `liq:${p.margin}`, price: p.liqPx, title: `Liquidation${tag}`, color: LINE.liquidation });
+      }
+      // The line is drawn where the pool would act. Where it would not, it is left off rather than drawn as a promise.
+      if (p.linePx && p.margin === 'cross' && risk.canRescue !== false) {
+        out.push({
+          id: 'mayday',
+          price: p.linePx,
+          title: covered ? 'Mayday line' : 'Rescue point',
+          color: covered ? LINE.mayday : LINE.quiet,
+          dashed: true,
+        });
+      }
+    }
+    return out;
+  }, [ready, risk.positions, risk.canRescue, symbol, covered]);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col lg:h-[calc(100dvh-3.75rem)] lg:flex-none" aria-busy="true">
-      <div className="h-14 shrink-0 border-b border-ink-700 bg-ink-850" />
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_264px_320px]">
-        <div className="h-[420px] animate-pulse-soft border-r border-ink-700 bg-ink-850/60 lg:h-auto" />
-        <div className="hidden border-r border-ink-700 lg:block" />
-        <div className="hidden bg-ink-850 lg:block" />
+    <div className={FRAME}>
+      <div className="lg:col-span-3 lg:row-start-1">
+        <MarketBar symbol={symbol} rules={rules} />
       </div>
+
+      <div className="h-[46vh] min-h-[300px] lg:col-start-2 lg:row-start-2 lg:h-auto lg:min-h-0">
+        <Chart symbol={symbol} precision={rules.pxDecimals} lines={lines} />
+      </div>
+
+      <aside className="divide-y divide-deep-700 border-deep-700 max-lg:border-t lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:overflow-y-auto lg:border-r">
+        <OrderForm
+          symbol={symbol}
+          rules={rules}
+          book={book}
+          account={account}
+          cover={cover}
+          positions={ready ? risk.positions : NO_POSITIONS}
+          prefill={prefill}
+          onDeposit={() => openFunds('deposit')}
+        />
+        <AccountCard account={account} risk={risk} onFunds={openFunds} />
+        <CoverCard
+          address={account.address}
+          risk={ready ? risk : undefined}
+          cover={cover}
+          coverError={coverQuery.isError}
+          book={book}
+        />
+      </aside>
+
+      {/* Before the book on purpose: on a phone the pieces stack in this order, and your own position matters more than the book. */}
+      <div className="min-h-[260px] border-t border-deep-700 lg:col-start-2 lg:row-start-3 lg:min-h-0">
+        <PositionsPanel stage={account.stage} risk={risk} book={book} covered={covered} />
+      </div>
+
+      <aside className="h-[460px] border-deep-700 max-lg:border-t lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:h-auto lg:min-h-0 lg:border-l">
+        <BookAndTrades symbol={symbol} rules={rules} onPickPrice={pickPrice} layout={wide ? 'stacked' : 'tabs'} />
+      </aside>
+
+      <FundsDialog
+        open={funds.open}
+        tab={funds.tab}
+        onTab={(tab) => setFunds({ open: true, tab })}
+        onClose={() => setFunds((f) => ({ ...f, open: false }))}
+        address={account.address}
+        book={book}
+      />
     </div>
   );
 }
