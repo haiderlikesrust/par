@@ -8,7 +8,9 @@ import { MINUTE } from '../util';
 import { lamportsOf } from './amounts';
 import { Collector } from './collector';
 import { JupiterSwapper } from './live/jupiter';
+import { CurveFees, LaunchedFees } from './live/curve';
 import { MeteoraFees } from './live/meteora';
+import type { FeeSource } from './types';
 import { SolanaCollectorWallet } from './live/wallet';
 
 export { Collector } from './collector';
@@ -18,27 +20,48 @@ const SOL_MARKET = 'PERP_SOL_USDC';
 const KEY_NAME = 'COLLECTOR_PRIVATE_KEY';
 
 /**
- * The reader of the pool's fees, or null while there is no pool to read: in
- * the demo, before the token is launched, or with no pool and position set.
+ * The reader of the token's fees, or null while there is nothing to read: in
+ * the demo, before the token is launched, or with no curve and no pool set.
+ *
+ * A token launched on a bonding curve (`CURVE_ADDRESS`) has its fees on the
+ * curve until it graduates and in its pool afterwards; one put straight into a
+ * pool (`POOL_ADDRESS` and `POSITION_ADDRESS`) has them in the pool only.
  *
  * It is built whether or not the collector is switched on, because the site
  * shows the fees waiting either way. With no collector wallet set it can read
  * and cannot claim.
  */
-export function buildFeeSource(ctx: Ctx, conn: Connection): MeteoraFees | null {
+export function buildFeeSource(ctx: Ctx, conn: Connection): FeeSource | null {
   const { cfg } = ctx;
-  if (cfg.mode === 'demo' || !cfg.tokenAddress || !cfg.poolAddress || !cfg.positionAddress) return null;
-  return new MeteoraFees({
+  if (cfg.mode === 'demo' || !cfg.tokenAddress) return null;
+  const mint = cfg.tokenAddress;
+  const shared = {
     conn,
-    mint: cfg.tokenAddress,
-    pool: cfg.poolAddress,
-    position: cfg.positionAddress,
+    mint,
     collector: cfg.collector.collectorAddress,
     priorityFeeCap: cfg.priorityFeeCap,
     reserveLamports: lamportsOf(cfg.feeReserveSol),
     clock: ctx.clock,
     log: ctx.log.child('fees'),
-  });
+  };
+  const poolFees = (pool: string, position: string): MeteoraFees => new MeteoraFees({ ...shared, pool, position });
+  if (cfg.curveAddress) {
+    return new LaunchedFees({
+      conn,
+      mint,
+      collector: cfg.collector.collectorAddress,
+      curve: new CurveFees({ ...shared, curve: cfg.curveAddress }),
+      poolFees,
+      // Both or neither: one without the other says nothing, and the chain is asked.
+      pool: cfg.poolAddress && cfg.positionAddress ? cfg.poolAddress : null,
+      position: cfg.poolAddress && cfg.positionAddress ? cfg.positionAddress : null,
+      minClaimLamports: lamportsOf(cfg.collector.minClaimSol),
+      clock: ctx.clock,
+      log: ctx.log.child('fees'),
+    });
+  }
+  if (!cfg.poolAddress || !cfg.positionAddress) return null;
+  return poolFees(cfg.poolAddress, cfg.positionAddress);
 }
 
 /** What the collector is built from, besides the context: the pieces the runtime already has. */
@@ -48,7 +71,7 @@ export interface CollectorParts {
   /** The one gate every request to Jupiter goes through. */
   jupiter: JupiterApi;
   /** From `buildFeeSource`. */
-  fees: MeteoraFees | null;
+  fees: FeeSource | null;
   /** Sends and follows the collector's transactions: the same layer the payout wallet's payments use. */
   settlement: Pick<Settlement, 'broadcast' | 'outcome'>;
 }

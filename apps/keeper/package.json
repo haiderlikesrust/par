@@ -15,14 +15,17 @@
     "@app/shared": "workspace:*",
     "@hono/node-server": "^1.19.0",
     "@meteora-ag/cp-amm-sdk": "^1.5.1",
+    "@meteora-ag/dynamic-bonding-curve-sdk": "2.0.1",
     "@noble/hashes": "^1.8.0",
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.99.0",
+    "bn.js": "^5.2.5",
     "bs58": "^6.0.0",
     "hono": "^4.13.23",
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@types/bn.js": "^5.2.0",
     "@types/node": "^24",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",

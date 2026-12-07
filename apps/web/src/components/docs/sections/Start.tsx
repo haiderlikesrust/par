@@ -82,7 +82,7 @@ export function Overview({ r }: { r: Rules }) {
       </Callout>
 
       <P>
-        The pool is paid for by fees. {BRAND.cashtag} trades in one Meteora pool that charges {pct(r.feePct)} on every
+        The pool is paid for by fees. {BRAND.cashtag} trades on Meteora, which charges {pct(r.feePct)} on every
         buy and sell, taken in SOL, and {BRAND.name} adds a small fee to trades on this terminal. Both end up as USDC
         in a public Solana wallet. Nothing is minted and nothing is borrowed: the pool only spends what it has
         received. More in <Jump to="pool">Where the money comes from</Jump>.
@@ -226,7 +226,7 @@ export function QuickStart({ r }: { r: Rules }) {
             title: `Buy ${BRAND.cashtag} with the same wallet`,
             body: (
               <>
-                It trades against SOL in one Meteora pool.{' '}
+                It trades against SOL on Meteora.{' '}
                 {r.buyUrl ? (
                   <Ext href={r.buyUrl}>Buy {BRAND.cashtag}</Ext>
                 ) : (

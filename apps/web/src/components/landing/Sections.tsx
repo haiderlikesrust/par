@@ -178,7 +178,7 @@ export function PoolFlow() {
       />
       <div className="relative mx-auto max-w-6xl px-5 py-24">
         <SectionHead eyebrow="The pool" title="Funded by trading, not by promises.">
-          Every buy and sell of {T} in its Meteora pool pays a {pct(rules.feePct)} fee in SOL. Meteora keeps a
+          Every buy and sell of {T} on Meteora pays a {pct(rules.feePct)} fee in SOL. Meteora keeps a
           fifth. The rest is claimed, swapped to USDC and split between rescues and refunds. Nothing is
           minted, and the pool only ever spends what it has received.
         </SectionHead>
@@ -188,7 +188,7 @@ export function PoolFlow() {
             <FlowNode
               label={`${T} trades`}
               value={`${pct(rules.feePct)} fee`}
-              note="Taken in SOL by the Meteora pool on every buy and sell. The token itself has no tax."
+              note="Taken in SOL by Meteora on every buy and sell. The token itself has no tax."
             />
             <FlowNode
               label="Trades on the terminal"

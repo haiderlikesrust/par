@@ -135,6 +135,15 @@ describe('configuration', () => {
     expect(() => loadConfig({ ...launched, POSITION_ADDRESS: addr(0x9001) })).toThrow(/POOL_ADDRESS and POSITION_ADDRESS/);
     // The collector wallet, the pool and the position hold or handle tokens and are never holders to cover.
     expect(loadConfig(launched).excludeAddresses).toEqual(expect.arrayContaining([TOKEN, PAYOUT, COLLECTOR, addr(0x9001), addr(0x9002)]));
+    // A token launched on a bonding curve needs the curve alone: the keeper finds the pool and the position after graduation.
+    const onCurve = { ...collecting, TOKEN_ADDRESS: TOKEN, CURVE_ADDRESS: addr(0x9003) };
+    expect(loadConfig(onCurve)).toMatchObject({ tokenAddress: TOKEN, curveAddress: addr(0x9003), poolAddress: null, positionAddress: null });
+    expect(loadConfig({ ...onCurve, POOL_ADDRESS: addr(0x9001), POSITION_ADDRESS: addr(0x9002) })).toMatchObject({ curveAddress: addr(0x9003), poolAddress: addr(0x9001) });
+    expect(() => loadConfig({ ...collecting, TOKEN_ADDRESS: TOKEN })).toThrow(/the fee collector needs CURVE_ADDRESS/);
+    expect(() => loadConfig({ ...onCurve, CURVE_ADDRESS: TOKEN })).toThrow(/CURVE_ADDRESS must be the curve itself/);
+    expect(() => loadConfig({ ...onCurve, COLLECTOR_ADDRESS: addr(0x9003) })).toThrow(/COLLECTOR_ADDRESS must be a wallet: it is the same address as CURVE_ADDRESS \(the curve\)/);
+    expect(loadConfig(onCurve).excludeAddresses).toEqual(expect.arrayContaining([TOKEN, PAYOUT, COLLECTOR, addr(0x9003)]));
+    expect(loadConfig({ ...onCurve, KEEPER_MODE: 'demo' }).curveAddress).toBeNull();
     // Jupiter swaps on mainnet only.
     expect(() => loadConfig({ ...collecting, NETWORK: 'testnet' })).toThrow(/the fee collector needs NETWORK=mainnet/);
     // What the collector may do is bounded by settings with floors of their own.

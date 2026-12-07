@@ -94,8 +94,12 @@ const EnvSchema = z.object({
   KEEPER_RESOLVE_SEND: opt(z.string().regex(/^[0-9]+:(confirmed|rejected)$/, 'must look like 42:rejected or 42:confirmed')),
   LOG_LEVEL: z.preprocess(blank, z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')),
 
-  /* ---- the token's pool, and the fee collector that empties it ---- */
-  // The Meteora DAMM v2 pool the token trades in, and the liquidity position whose fees are claimed.
+  /* ---- where the token trades, and the fee collector that claims its fees ---- */
+  // The token's Meteora bonding curve, for a token launched on one. Its fees are claimed from the curve until it
+  // graduates, and from its DAMM v2 pool afterwards: the keeper finds that pool and the position in it by itself.
+  CURVE_ADDRESS: opt(address),
+  // The Meteora DAMM v2 pool the token trades in, and the liquidity position whose fees are claimed. Needed for a
+  // token that was put straight into a pool; optional beside CURVE_ADDRESS.
   POOL_ADDRESS: opt(address),
   POSITION_ADDRESS: opt(address),
   COLLECTOR: z.preprocess(blank, z.enum(['off', 'on']).default('off')),
@@ -175,6 +179,8 @@ export interface KeeperConfig {
   resolveSend: { id: number; outcome: 'confirmed' | 'rejected' } | null;
   logLevel: LogLevel;
   rules: ProtectionConfig;
+  /** The token's Meteora bonding curve, when it was launched on one. */
+  curveAddress: string | null;
   /** The token's pool on Meteora (DAMM v2). Null before the token launches. */
   poolAddress: string | null;
   /** The liquidity position in that pool whose fees are the pools' income. */
@@ -260,8 +266,11 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
     if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Jupiter swaps on mainnet only');
     if (!e.PAYOUT_ADDRESS) problems.push('the fee collector needs PAYOUT_ADDRESS');
     if (!e.COLLECTOR_ADDRESS) problems.push('the fee collector needs COLLECTOR_ADDRESS, the wallet that claims the fees and swaps them');
-    if (e.TOKEN_ADDRESS && !e.POOL_ADDRESS) problems.push("the fee collector needs POOL_ADDRESS, the token's Meteora pool");
-    if (e.TOKEN_ADDRESS && !e.POSITION_ADDRESS) problems.push('the fee collector needs POSITION_ADDRESS, the liquidity position whose fees it claims');
+    if (e.TOKEN_ADDRESS && !e.CURVE_ADDRESS) {
+      if (!e.POOL_ADDRESS && !e.POSITION_ADDRESS) problems.push("the fee collector needs CURVE_ADDRESS, the token's Meteora bonding curve (or POOL_ADDRESS and POSITION_ADDRESS for a token put straight into a pool)");
+      else if (!e.POOL_ADDRESS) problems.push("the fee collector needs POOL_ADDRESS, the token's Meteora pool");
+      else if (!e.POSITION_ADDRESS) problems.push('the fee collector needs POSITION_ADDRESS, the liquidity position whose fees it claims');
+    }
     if (mode === 'live' && role === 'keeper' && !(env.COLLECTOR_PRIVATE_KEY ?? '').trim()) {
       problems.push('the fee collector in live mode needs COLLECTOR_PRIVATE_KEY');
     }
@@ -271,6 +280,7 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
   if (e.COLLECTOR_ADDRESS && e.COLLECTOR_ADDRESS === e.PAYOUT_ADDRESS) problems.push('COLLECTOR_ADDRESS and PAYOUT_ADDRESS must be different wallets');
   const notWallets: [string, string | undefined][] = [
     ['TOKEN_ADDRESS (the mint)', e.TOKEN_ADDRESS],
+    ['CURVE_ADDRESS (the curve)', e.CURVE_ADDRESS],
     ['POOL_ADDRESS (the pool)', e.POOL_ADDRESS],
     ['POSITION_ADDRESS (the position)', e.POSITION_ADDRESS],
   ];
@@ -280,12 +290,15 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
     }
   }
   if (e.POOL_ADDRESS && e.POOL_ADDRESS === e.POSITION_ADDRESS) problems.push('POOL_ADDRESS and POSITION_ADDRESS must be different accounts: the pool, and the position in it');
+  if (e.CURVE_ADDRESS && (e.CURVE_ADDRESS === e.POOL_ADDRESS || e.CURVE_ADDRESS === e.POSITION_ADDRESS || e.CURVE_ADDRESS === e.TOKEN_ADDRESS)) {
+    problems.push('CURVE_ADDRESS must be the curve itself: it is the same address as the token, the pool or the position');
+  }
   // (The second test only tells the compiler what the first already implies: with no broker id there is a problem.)
   if (problems.length > 0 || brokerId === null) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
 
   // Never holders: the burn addresses, the mint itself, the pool, and the keeper's own two wallets.
   const exclude = new Set<string>([...BURN_ADDRESSES, ...e.EXCLUDE_ADDRESSES]);
-  for (const own of [e.TOKEN_ADDRESS, e.PAYOUT_ADDRESS, e.COLLECTOR_ADDRESS, e.POOL_ADDRESS, e.POSITION_ADDRESS]) if (own) exclude.add(own);
+  for (const own of [e.TOKEN_ADDRESS, e.PAYOUT_ADDRESS, e.COLLECTOR_ADDRESS, e.CURVE_ADDRESS, e.POOL_ADDRESS, e.POSITION_ADDRESS]) if (own) exclude.add(own);
 
   let rules: ProtectionConfig;
   try {
@@ -331,6 +344,7 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       : null,
     logLevel: e.LOG_LEVEL,
     rules,
+    curveAddress: mode === 'demo' ? null : (e.CURVE_ADDRESS ?? null),
     poolAddress: mode === 'demo' ? null : (e.POOL_ADDRESS ?? null),
     positionAddress: mode === 'demo' ? null : (e.POSITION_ADDRESS ?? null),
     collector: {

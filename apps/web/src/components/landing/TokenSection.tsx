@@ -28,7 +28,7 @@ export function TokenSection() {
   const change = data?.change24hPct ?? null;
 
   const facts = [
-    `Trades in one Meteora pool, against SOL`,
+    `Trades on Meteora, against SOL`,
     `${fee} pool fee on every buy and sell, taken in SOL`,
     'The fee is the pool’s, not a tax in the token: sending it costs nothing extra',
     `Only trades in this pool fund ${BRAND.name}. Trades anywhere else pay it nothing`,

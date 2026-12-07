@@ -199,16 +199,16 @@ export function Pool({ r }: { r: Rules }) {
       <Steps
         items={[
           {
-            title: `${BRAND.cashtag} trades in one Meteora pool`,
-            body: `The token trades against SOL in a single pool on Meteora. The pool charges ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is the pool’s fee, not a tax in the token.`,
+            title: `${BRAND.cashtag} trades on Meteora`,
+            body: `The token launches on a Meteora bonding curve against SOL. Once the curve is bought through it moves to its own Meteora pool, and that pool’s liquidity is locked for good. Both charge ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is a trading fee, not a tax in the token. For the first six seconds after launch the fee starts at 99% and falls to ${pct(r.feePct)}, to keep bots out.`,
           },
           {
             title: 'Meteora keeps a fifth',
-            body: `The rest belongs to the pool’s liquidity. While the team’s position holds essentially all of it, about ${pct(reachesPool)} of traded volume is ${BRAND.name}’s income.`,
+            body: `The rest is ${BRAND.name}’s to claim: all of it on the curve, and in the pool for as long as the locked position holds essentially all of the liquidity. That is about ${pct(reachesPool)} of traded volume.`,
           },
           {
             title: 'The SOL becomes USDC',
-            body: `The keeper claims the SOL, swaps it to USDC through Jupiter and sends the USDC to the pool’s payout wallet. All of it happens on Solana. Fees wait in the Meteora pool until they are claimed, so the ${BRAND.name} pool grows in steps, a little behind trading.`,
+            body: `The keeper claims the SOL, swaps it to USDC through Jupiter and sends the USDC to the pool’s payout wallet. All of it happens on Solana. Fees wait on Meteora until they are claimed, so the ${BRAND.name} pool grows in steps, a little behind trading.`,
           },
           {
             title: 'Every arrival is split',
@@ -232,7 +232,7 @@ export function Pool({ r }: { r: Rules }) {
 
       <H3>What does not pay the pool</H3>
       <P>
-        The {pct(r.feePct)} exists only in that one Meteora pool. Anyone can open another pool for the token, and
+        The {pct(r.feePct)} exists only on that curve and in that one pool. Anyone can open another pool for the token, and
         trades of {BRAND.cashtag} anywhere else pay the {BRAND.name} pool nothing.
       </P>
       <P>
@@ -241,7 +241,7 @@ export function Pool({ r }: { r: Rules }) {
           Rescue page
         </Link>{' '}
         shows both balances, what was sent in rescues today and 30 days of income and payments. Fees not yet claimed
-        from the Meteora pool are listed separately, so nobody mistakes them for money already in the pool.
+        on Meteora are listed separately, so nobody mistakes them for money already in the pool.
       </P>
       <Callout title="Two pools, one wallet">
         The protection pool and the refund pool are two figures in the keeper’s books, held as USDC in one Solana
@@ -325,7 +325,7 @@ export function Token({ r }: { r: Rules }) {
           [
             'Trades in',
             <span key="v">
-              One pool on <Ext href={METEORA_URL}>Meteora</Ext>, against SOL
+              <Ext href={METEORA_URL}>Meteora</Ext>, against SOL: a bonding curve first, then one pool
             </span>,
           ],
           [

@@ -44,6 +44,9 @@ ARG NEXT_PUBLIC_BROKER_ID=
 ARG NEXT_PUBLIC_SOLANA_RPC=
 ARG NEXT_PUBLIC_KEEPER_URL=https://api.mayday.fast
 ARG NEXT_PUBLIC_SITE_URL=https://mayday.fast
+# The collector wallet's public address: the only wallet /admin/launch opens
+# for. Empty keeps that page shut on mainnet.
+ARG NEXT_PUBLIC_COLLECTOR_ADDRESS=
 # A new id per build: a browser still on the previous version reloads on its
 # next navigation instead of mixing old and new code.
 ARG DEPLOYMENT_ID
@@ -51,7 +54,8 @@ ENV NEXT_PUBLIC_VENUE_NETWORK=$NEXT_PUBLIC_VENUE_NETWORK \
     NEXT_PUBLIC_BROKER_ID=$NEXT_PUBLIC_BROKER_ID \
     NEXT_PUBLIC_SOLANA_RPC=$NEXT_PUBLIC_SOLANA_RPC \
     NEXT_PUBLIC_KEEPER_URL=$NEXT_PUBLIC_KEEPER_URL \
-    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_COLLECTOR_ADDRESS=$NEXT_PUBLIC_COLLECTOR_ADDRESS
 RUN cd apps/web \
  && NEXT_DEPLOYMENT_ID="${DEPLOYMENT_ID:-$(date +%s)}" pnpm build \
  && rm -rf .next/cache \

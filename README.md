@@ -5,7 +5,7 @@ Perps on Orderly at up to 100×, with a fee-funded pool that answers the call wh
 - Holders trade on the Mayday terminal from a Solana wallet. The keeper watches every account opened through it.
 - When a holder's cross-margin position gets close to liquidation, the pool adds USDC margin to their account (a **rescue**).
 - If they are liquidated anyway, the loss joins a first-in-first-out **refund queue** that is paid as fees arrive.
-- The pool is funded by the 3% fee of `$MAYDAY`'s own Meteora pool, taken in SOL on buys and sells, and by the terminal's trading fee.
+- The pool is funded by the 3% fee on every buy and sell of `$MAYDAY` on Meteora, taken in SOL, and by the terminal's trading fee. The token launches on a Meteora bonding curve and moves to its own Meteora pool, with the liquidity locked, when the curve is bought out.
 - Everything is on Solana: the token, the pools' USDC, the refunds.
 
 > Rescues are best-effort. Refunds are paid as fees arrive. Nothing here is a guarantee, and the site says so everywhere.
@@ -76,7 +76,7 @@ The tier numbers are placeholders. Set them once the token's supply, price and v
 - **A rescue that lands after the liquidation is a gift.** The money takes 26 to 60 seconds and cannot be recalled.
 - **The payment limits are real limits.** `MAX_SEND_USD` (the most in one payment, default $1,000) and `MAX_DEST_DAILY_USD` (the most one wallet can be sent in any 24 hours, default $3,000) cap what the payout wallet will send whatever the rules say. `MAX_GLOBAL_DAILY_USD` adds an overall daily limit; the default is none. Raise them as the float grows.
 - **Orderly is small.** Large orders move the price, and everything depends on Orderly and its cross-chain messaging working.
-- **The fee exists only in our pool.** Trades of `$MAYDAY` in a pool somebody else opens pay nothing.
+- **The fee exists only on our curve and in our pool.** Trades of `$MAYDAY` in a pool somebody else opens pay nothing.
 - **Legal.** Whether a token-funded refund scheme needs sign-off where you operate is yours to check.
 
 ## Keeper modes
@@ -106,13 +106,13 @@ pnpm --filter @app/keeper api      # read-only API, no key
 
 ## Moving fees into the pool
 
-The pool's 3% is collected in SOL inside the Meteora position. With `COLLECTOR=on` the keeper moves it by itself:
+The 3% is collected in SOL and waits on Meteora: on the bonding curve until the token graduates, and in the locked liquidity position of its pool after that. The keeper is told the curve (`CURVE_ADDRESS`) and finds the pool and the position by itself when the time comes. With `COLLECTOR=on` it moves the fees by itself:
 
 1. **It claims** the SOL once at least `COLLECT_MIN_SOL` is waiting (it looks every `COLLECT_EVERY_MINUTES`).
 2. **It swaps** the SOL for USDC through Jupiter, in swaps of at most `COLLECT_MAX_ORDER_USD`. The USDC is paid **straight into the payout wallet**; it never rests in the collector wallet.
 3. The keeper sees the USDC arrive and splits it 70/30 between the two pools.
 
-This uses a second wallet, the **collector wallet**. It is the only key that ever signs a transaction somebody else (Jupiter) wrote most of, which is why it is never the payout wallet. Before a swap is signed it must pass every check in [`docs/INTEGRATION.md`](docs/INTEGRATION.md): only the expected programs, only the expected accounts, a simulation that pays at least SOL's price at Orderly less `COLLECT_MAX_SLIPPAGE_PCT` into the payout wallet, and nothing else of the wallet touched. What Jupiter's program does inside its own instruction cannot be read beforehand; one swap is capped at `COLLECT_MAX_ORDER_USD` for that reason.
+This uses a second wallet, the **collector wallet**: the wallet the token was launched from, which the curve names as its fee wallet. It is the only key that ever signs a transaction somebody else (Jupiter) wrote most of, which is why it is never the payout wallet. Before a swap is signed it must pass every check in [`docs/INTEGRATION.md`](docs/INTEGRATION.md): only the expected programs, only the expected accounts, a simulation that pays at least SOL's price at Orderly less `COLLECT_MAX_SLIPPAGE_PCT` into the payout wallet, and nothing else of the wallet touched. What Jupiter's program does inside its own instruction cannot be read beforehand; one swap is capped at `COLLECT_MAX_ORDER_USD` for that reason.
 
 A problem it cannot settle by itself sets the batch aside and stops new ones until you have looked (`collection set aside` in the log). `COLLECTOR_RETRY=<batch>` puts it back to work; `COLLECTOR_CLOSE=<batch>` ends it as it is. In `dry-run` the collector is a rehearsal: it reports what it would claim and what the swap would pay, and signs nothing.
 
@@ -121,7 +121,7 @@ With `COLLECTOR=off` you move fees by hand: claim on Meteora, swap to USDC, send
 ## Deploying and launching
 
 - [`docs/DOKPLOY.md`](docs/DOKPLOY.md) sets the three processes up on Dokploy with zero-downtime updates. One [`Dockerfile`](Dockerfile) builds all three images.
-- [`docs/LAUNCH.md`](docs/LAUNCH.md) is the launch checklist: what to create, in which order, and what has not been proven with real money yet.
+- [`docs/LAUNCH.md`](docs/LAUNCH.md) is the launch checklist: what to create, in which order, and what has not been proven with real money yet. The token itself is launched from the site, at `/admin/launch`, which opens only for the collector wallet.
 
 ## Web app settings
 
@@ -133,7 +133,8 @@ In `apps/web/.env.local` (build arguments in Dokploy):
 | `NEXT_PUBLIC_BROKER_ID` | Our id at Orderly. Empty on mainnet: prices and markets show, and the site says trading has not opened yet |
 | `NEXT_PUBLIC_SOLANA_RPC` | A Solana RPC the browser may use. Anything put here is public |
 | `NEXT_PUBLIC_KEEPER_URL` | Where the keeper API is |
-| `NEXT_PUBLIC_SITE_URL` | Public URL, for social cards |
+| `NEXT_PUBLIC_SITE_URL` | Public URL, for social cards and for the link written into the token |
+| `NEXT_PUBLIC_COLLECTOR_ADDRESS` | The collector wallet's public address. `/admin/launch` opens only for it. Empty on mainnet: the page stays shut |
 
 Trading uses an Orderly trading key generated in the user's browser and approved once by their wallet. It can place and cancel orders; it cannot withdraw. Mayday never holds user funds.
 

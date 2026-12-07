@@ -9,7 +9,7 @@ What to do, in order, to take Mayday from the demo to real money. Every step tha
 - [ ] **Domain.** `mayday.fast`: A records for `mayday.fast`, `www.mayday.fast` and `api.mayday.fast` pointing at the server. After the records exist, reload each app in Dokploy once so its certificate is issued.
 - [ ] **Orderly builder profile** on Orderly One (one-time $10). It gives you the **broker id**. Set the trading fee you add on top of Orderly's (the plan is 2 bps).
 - [ ] **Ask Orderly three things** (draft below).
-- [ ] **A paid Solana RPC.** The public one is too limited for the holder list. Keep the key out of the browser: the web app's `NEXT_PUBLIC_SOLANA_RPC` is public, so use a key locked to your domain there, or leave it empty.
+- [ ] **A paid Solana RPC.** The public one is too limited for the holder list. Keep the key out of the browser: the web app's `NEXT_PUBLIC_SOLANA_RPC` is public, so use a key locked to your domain there. The launch page (step 3) needs one on mainnet.
 - [ ] **A Jupiter API key** (optional, free). It only raises the rate limit.
 
 ### Message to Orderly
@@ -22,43 +22,60 @@ What to do, in order, to take Mayday from the demo to real money. Every step tha
 
 ## 2. Wallets
 
-Create three, and write down which is which.
+Two wallets. The decision taken for launch: **the dev wallet is the collector**.
 
 | Wallet | What it does | Where its key lives |
 | --- | --- | --- |
-| **Treasury** (hardware wallet or multisig) | Creates the token and the pool, owns the liquidity position | Never on a server |
+| **Dev / collector** (hot) | Launches the token, is the wallet the curve pays its fees to, later holds the locked liquidity position, claims the SOL fees and swaps them | In your browser wallet for the launch, and as `COLLECTOR_PRIVATE_KEY` in the `keeper` app only. Its address is `COLLECTOR_ADDRESS` |
 | **Payout** (hot) | Holds the two pools' USDC. Sends rescues and refunds | `PAYOUT_PRIVATE_KEY`, in the `keeper` app only |
-| **Collector** (hot) | Claims the pool's SOL fees and swaps them. Holds almost nothing | `COLLECTOR_PRIVATE_KEY`, in the `keeper` app only |
 
 - [ ] Send the **payout wallet** about 1 SOL for fees (a rescue costs about 0.02 SOL) and **any small amount of USDC**. The USDC matters: the collector pays into the payout wallet's USDC account and will not open one for it.
-- [ ] Send the **collector wallet** about 0.3 SOL. It must stay above `FEE_RESERVE_SOL` (0.1). Do not keep wrapped SOL in it: a claim or a swap unwraps all of it.
-- [ ] The payout and collector wallets must be different addresses. The keeper refuses to start otherwise.
+- [ ] Keep at least 0.3 SOL in the **dev wallet**, plus whatever you want to spend on the first buy. It must stay above `FEE_RESERVE_SOL` (0.1). Do not keep wrapped SOL in it: a claim or a swap unwraps all of it.
+- [ ] The payout and dev wallets must be different addresses. The keeper refuses to start otherwise.
+- [ ] **Keep as little as possible in the dev wallet.** Its key is on the server. The liquidity is locked for good at graduation and nobody can take it out, but whoever gets that key gets every future fee. Move the tokens from your first buy, and any team or treasury tokens, to a wallet whose key is not on a server (and list that wallet in `EXCLUDE_ADDRESSES`).
+- The fee wallet is written into the curve when it is made and cannot be changed afterwards. Choose the dev wallet before step 3 and do not lose its key.
 
-## 3. The token and its pool
+## 3. Launch the token
 
-- [ ] **Create `$MAYDAY`** as a plain SPL token (not Token-2022 with extensions), from the treasury.
-- [ ] **Create the pool on Meteora, DAMM v2**, with exactly these settings. The keeper checks them and will not collect from a pool that differs:
+`$MAYDAY` launches on a **Meteora bonding curve**, paired with SOL, and moves to its own Meteora pool when the curve is bought out. You do the whole launch from the site, at **`/admin/launch`**. The page opens only for the dev wallet.
 
-  | Setting | Value |
-  | --- | --- |
-  | First token (A) | `$MAYDAY` |
-  | Second token (B) | SOL (wrapped SOL) |
-  | Base fee | 3% flat (300 bps), no schedule |
-  | Fee collected in | **SOL only** (collect fee mode "only B") |
-  | Dynamic fee | Off |
+What the page sets, and what cannot be changed later:
 
-  We keep 2.4% of volume (Meteora keeps a fifth of the 3%) for as long as we own essentially all the liquidity. The fee exists only in this pool.
-- [ ] **Let the collector wallet claim.** Either the collector wallet holds the position, or, better, the treasury keeps the position and gives the collector wallet the **`ClaimPositionFee`** permission (not `ClaimPositionFeeToOwner`, which the keeper refuses). A delegate can claim fees; it cannot move the position or the liquidity.
-- [ ] **Write down:** the token mint, the pool address, the position address.
+| Setting | Value |
+| --- | --- |
+| Supply | 1,000,000,000, 6 decimals, no more can ever be made |
+| Paired with | SOL |
+| Market cap at the start | $2,500 |
+| Market cap at graduation | $28,000 (about $6,400 of buys; about 77% of the supply is sold on the curve) |
+| Fee | 3% on buys and sells, taken in SOL |
+| First six seconds | The fee starts at 99% and falls to 3%, so a bot that buys in the first seconds pays for it. Your own first buy is in the launch transaction itself and pays 3% |
+| Fees go to | The dev wallet (Meteora keeps a fifth) |
+| After graduation | A Meteora DAMM v2 pool, 3% in SOL. All of the liquidity is locked for good in a position the dev wallet holds, and that position keeps earning the fee |
+
+Before the launch:
+
+- [ ] **DNS is live** and `https://mayday.fast/token.json` and `https://mayday.fast/token-logo.png` open in a browser. The token's name, symbol and that link are written once and can never be changed. Wallets read the logo and description through the link.
+- [ ] `web` is built with `NEXT_PUBLIC_COLLECTOR_ADDRESS` (the dev wallet's public address), `NEXT_PUBLIC_VENUE_NETWORK=mainnet` and a `NEXT_PUBLIC_SOLANA_RPC` a browser can use. The public Solana RPC refuses browsers on mainnet, so the page cannot work without one.
+
+The launch:
+
+- [ ] Open `https://mayday.fast/admin/launch` and connect the **dev wallet**.
+- [ ] **Step 1, "Set the curve".** Check the SOL price shown (it is filled in from the live price) and approve. This writes the settings above to the chain and costs about 0.006 SOL. The two market caps are fixed in SOL at this moment: if SOL moves 10% before graduation, so do the dollar figures.
+- [ ] **Step 2, "Launch the coin".** Type how much SOL your first buy is (zero is allowed), tick the box, approve. One transaction creates the token, opens the curve and makes your buy, so nobody can buy before you. The page shows about how many tokens the buy gets before you approve.
+- [ ] **Step 3.** The page shows the three lines to paste into the keeper: `TOKEN_ADDRESS`, `CURVE_ADDRESS`, `COLLECTOR_ADDRESS`.
 - [ ] Open the default buy link once with the real mint and check it shows the right swap: `https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=<mint>`. If it does not, set `BUY_URL`.
+
+Graduation needs nothing from you. When the curve is bought out, Meteora's own keepers normally move it to the pool shortly after. If that has not happened, the page shows a **"Graduate it now"** button that does the same thing. The Mayday keeper notices the move by itself and starts claiming from the pool; no setting changes.
+
+Every transaction the page makes is simulated before your wallet is asked, and the page tells you if the simulation fails. Public addresses are remembered in your browser, so a reload in the middle loses nothing.
 
 ## 4. Settings
 
 In Dokploy, `keeper` and `api` (same values in both where both have the name):
 
 - [ ] `BROKER_ID`, `TOKEN_ADDRESS`, `PAYOUT_ADDRESS`, and your own non-covered wallets (treasury, team) in `EXCLUDE_ADDRESSES`.
-- [ ] `keeper` only: `SOLANA_RPC_URL` (and a different `SOLANA_RPC_URL_2` if you have one), `POOL_ADDRESS`, `POSITION_ADDRESS`, `COLLECTOR_ADDRESS`, `JUPITER_API_KEY`.
-- [ ] `web` build arguments: `NEXT_PUBLIC_BROKER_ID` (same id), then redeploy `web`. Until it is set the site shows markets and says trading has not opened.
+- [ ] `keeper` only: `SOLANA_RPC_URL` (and a different `SOLANA_RPC_URL_2` if you have one), `CURVE_ADDRESS`, `COLLECTOR_ADDRESS`, `JUPITER_API_KEY`. `POOL_ADDRESS` and `POSITION_ADDRESS` stay empty: after graduation the keeper finds the pool and the position by itself.
+- [ ] `web` build arguments: `NEXT_PUBLIC_BROKER_ID` (same id) and `NEXT_PUBLIC_COLLECTOR_ADDRESS`, then redeploy `web`. Until the broker id is set the site shows markets and says trading has not opened.
 - [ ] Set the tiers in a `RULES_CONFIG` file now that supply and price are known.
 
 ## 5. Dry run (no keys, nothing sent)
@@ -88,7 +105,10 @@ Each of these has been built, tested against recordings of real traffic, and sim
 | --- | --- | --- |
 | Rescue (a deposit our wallet pays into a holder's Orderly account) | Our instruction matches Orderly's own faucet byte for byte and simulates clean on mainnet | Our own live deposit, and Orderly confirming it for our broker id |
 | Refund (USDC to a holder's wallet) | Built and simulated on mainnet | A first real one |
-| Claim from our own position | Simulated on other people's 3% SOL pools on mainnet, as holder and as delegate | Our own pool; pool creation with these exact settings has only passed the SDK's check, not the program |
+| Launch from `/admin/launch` | Both transactions simulated clean on mainnet with a stand-in wallet: the curve settings with our exact numbers, and the launch with a first buy (on somebody else's live settings, since ours do not exist yet) | The real launch; the launch on our own settings; a launch signed by a real browser wallet |
+| Graduation | The pool's address is worked out the way a real graduated coin's pool was found | Our own graduation; the "Graduate it now" button has never been run or simulated (it needs a bought-out curve that nobody has moved yet) |
+| Claim from the curve | The keeper's own claim simulated clean on mainnet on other people's coins, with their fee wallets named: a live curve, and a graduated curve that still held fees | Our own curve |
+| Claim from the graduated pool | The keeper found the pool and the locked position of two coins that graduated from a curve, and its claim simulated clean on both. Those pools charge 2%, not 3% | Our own pool; a 3% pool that came from a curve has not been seen |
 | Swap through Jupiter | Over thirty real orders simulated and held to every check | A real swap; reading a landed swap back is proven on a USDC transfer only |
 | Wallet deposit from the site | Account, orders, withdraw and settle work on the test network | A deposit from a browser wallet (it needs devnet SOL) |
 
@@ -98,4 +118,5 @@ Known limits that stay:
 - A withdrawal from Orderly to a different wallet, or in another token, has not been seen and would not be noticed by the withdrawal check.
 - The withdrawal check reads at most 3,000 of the vault's transactions per look; beyond that it stops with an error rather than guess.
 - Jupiter's program runs inside one instruction the keeper cannot read beforehand. The swap is simulated and capped at `COLLECT_MAX_ORDER_USD`; a simulation is not the real run.
+- If the buy that completes the curve brings more SOL than the curve needs, the extra waits on the curve as a surplus. The keeper does not claim it; it would have to be withdrawn by hand.
 - The promo film in `promo/` is still Parry's.

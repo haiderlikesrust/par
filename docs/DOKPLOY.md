@@ -70,6 +70,7 @@ Create the three applications in one Dokploy project. Do the keeper first: it cr
   | `NEXT_PUBLIC_SOLANA_RPC` | The Solana RPC the browser uses. Empty means the public one, which is slow and rate limited. A browser can read this address, so use one that is safe to publish (locked to your domain) |
   | `NEXT_PUBLIC_KEEPER_URL` | Defaults to `https://api.mayday.fast` |
   | `NEXT_PUBLIC_SITE_URL` | Defaults to `https://mayday.fast` |
+  | `NEXT_PUBLIC_COLLECTOR_ADDRESS` | The dev (collector) wallet's public address. The launch page, `/admin/launch`, opens only for this wallet. Empty on mainnet means the page stays shut. On mainnet the page also needs `NEXT_PUBLIC_SOLANA_RPC`: the public RPC refuses browsers |
 
 - **Advanced → Volumes:** a **Volume Mount**, volume name `mayday-web-static`, mount path `/app/apps/web/.next/static`.
 - **Domains:** `mayday.fast`, path `/`, container port **3000**, HTTPS with Let's Encrypt. Add `www.mayday.fast` the same way, then a "www to non-www" redirect under **Advanced → Redirects**.
@@ -138,7 +139,7 @@ For the keeper, watch the new container's log. It shows `standby: another keeper
 
 The first deploy is the demo. To run with real money, follow the launch checklist in [`docs/LAUNCH.md`](LAUNCH.md). In Dokploy it comes down to this:
 
-**Before the token exists.** You can leave the demo behind as soon as the wallets and the Orderly broker id are ready. Set `KEEPER_MODE=dry-run` and everything else in **both** `keeper` and `api`, leave `TOKEN_ADDRESS` empty, and redeploy both. The site then shows no sample data, only real figures, with a banner saying the token has not launched yet. On launch day, set `TOKEN_ADDRESS` (and the pool settings for the fee collector) and redeploy: nothing else changes.
+**Before the token exists.** You can leave the demo behind as soon as the wallets and the Orderly broker id are ready. Set `KEEPER_MODE=dry-run` and everything else in **both** `keeper` and `api`, leave `TOKEN_ADDRESS` empty, and redeploy both. The site then shows no sample data, only real figures, with a banner saying the token has not launched yet. On launch day, set `TOKEN_ADDRESS` (and `CURVE_ADDRESS` for the fee collector) and redeploy: nothing else changes.
 
 1. In **both** `keeper` and `api`, set `KEEPER_MODE=dry-run`, `NETWORK`, `BROKER_ID`, `TOKEN_ADDRESS` and `PAYOUT_ADDRESS`, and redeploy. In `keeper` also set `SOLANA_RPC_URL` to a Solana RPC of your own. Let it watch for a day or two. Each mode keeps its own database file, so the demo's sample data never mixes with real data.
 2. Add the private keys to `keeper` **only**, as runtime variables. Never put one in Build-time Arguments, and never in `api`:

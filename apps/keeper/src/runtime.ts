@@ -391,7 +391,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     log.warn('token not launched yet: no TOKEN_ADDRESS, so there are no holders to watch and nothing will be sent', {
       next: 'set TOKEN_ADDRESS in the keeper and the API when the token is live, then redeploy both',
     });
-    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS, POOL_ADDRESS and POSITION_ADDRESS are set');
+    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS and CURVE_ADDRESS are set');
   }
   if (collector) {
     log.info('fee collector on', {
