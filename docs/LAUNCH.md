@@ -48,7 +48,7 @@ What the page sets, and what cannot be changed later:
 | Market cap at the start | $2,500 |
 | Market cap at graduation | $28,000 (about $6,400 of buys; about 77% of the supply is sold on the curve) |
 | Fee | 3% on buys and sells, taken in SOL |
-| First six seconds | The fee starts at 99% and falls to 3%, so a bot that buys in the first seconds pays for it. Your own first buy is in the launch transaction itself and pays 3% |
+| At the start | The same 3% from the first second. There is no higher fee against bots; your own first buy is in the launch transaction itself, so it is ahead of everyone |
 | Fees go to | The dev wallet (Meteora keeps a fifth) |
 | After graduation | A Meteora DAMM v2 pool, 3% in SOL. All of the liquidity is locked for good in a position the dev wallet holds, and that position keeps earning the fee |
 

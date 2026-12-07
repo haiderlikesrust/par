@@ -200,7 +200,7 @@ export function Pool({ r }: { r: Rules }) {
         items={[
           {
             title: `${BRAND.cashtag} trades on Meteora`,
-            body: `The token launches on a Meteora bonding curve against SOL. Once the curve is bought through it moves to its own Meteora pool, and that pool’s liquidity is locked for good. Both charge ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is a trading fee, not a tax in the token. For the first six seconds after launch the fee starts at 99% and falls to ${pct(r.feePct)}, to keep bots out.`,
+            body: `The token launches on a Meteora bonding curve against SOL. Once the curve is bought through it moves to its own Meteora pool, and that pool’s liquidity is locked for good. Both charge ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is a trading fee, not a tax in the token.`,
           },
           {
             title: 'Meteora keeps a fifth',

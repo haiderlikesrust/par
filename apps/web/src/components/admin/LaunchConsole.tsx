@@ -16,7 +16,6 @@ import {
   DECIMALS,
   FEE_BPS,
   GRADUATION_CAP_USD,
-  SNIPE,
   START_CAP_USD,
   SUPPLY,
   SUPPLY_RAW,
@@ -432,8 +431,7 @@ export function LaunchConsole({ address }: { address: string }) {
             {FEE_BPS / 100}% fee on every buy and sell, taken in SOL, before and after graduation. Meteora keeps a fifth of it; the rest is this wallet’s to claim.
           </Fact>
           <Fact ok>
-            For the first {SNIPE.seconds} seconds the fee starts at {SNIPE.startBps / 100}% and falls to {FEE_BPS / 100}%, against bots. Your own first buy, made in the launch itself, pays the plain{' '}
-            {FEE_BPS / 100}%.
+            The fee is the same {FEE_BPS / 100}% from the first second: there is no higher fee at the start. Your own first buy is made in the launch itself, ahead of everyone.
           </Fact>
           <Fact ok>
             {SUPPLY.toLocaleString('en-US')} tokens, all of them inside the curve at the start. Nobody can mint more, freeze an account, or change the name.

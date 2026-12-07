@@ -58,14 +58,16 @@ describe('the curve settings', () => {
     for (const price of [60, 150, 420]) expect((Number(graduationLamports(price)) / 1e9) * price).toBeCloseTo(6441.76, 0);
   });
 
-  it('take 3% in SOL, starting at 99% for six seconds, with nothing for a separate creator', () => {
+  it('take a flat 3% in SOL from the first second, with nothing for a separate creator', () => {
     expect(p.collectFeeMode).toBe(0);
-    expect(big(p.poolFees.baseFee.cliffFeeNumerator)).toBe(990_000_000n);
-    expect(p.poolFees.baseFee.firstFactor).toBe(6);
+    expect(big(p.poolFees.baseFee.cliffFeeNumerator)).toBe(30_000_000n);
+    expect(p.poolFees.baseFee.firstFactor).toBe(0);
+    expect(big(p.poolFees.baseFee.secondFactor)).toBe(0n);
+    expect(big(p.poolFees.baseFee.thirdFactor)).toBe(0n);
     expect(p.poolFees.dynamicFee).toBeNull();
     expect(p.creatorTradingFeePercentage).toBe(0);
     expect(big(p.poolCreationFee)).toBe(0n);
-    expect(p.enableFirstSwapWithMinFee).toBe(true);
+    expect(p.enableFirstSwapWithMinFee).toBe(false);
   });
 
   it('graduate to a 3% pool in SOL with all the liquidity locked to the fee wallet', () => {

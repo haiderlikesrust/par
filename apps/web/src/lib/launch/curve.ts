@@ -25,10 +25,9 @@ import BN from 'bn.js';
  *
  *  - The whole supply starts inside the curve. Nobody is given any: the first
  *    tokens anyone holds are tokens somebody bought.
- *  - Every buy and sell pays a 3% fee, taken in SOL. For the first six seconds
- *    the fee starts at 99% and falls to 3%, so a bot that buys in the same
- *    second pays almost all of it away. The launcher's own first buy, made in
- *    the launch transaction, pays the plain 3%.
+ *  - Every buy and sell pays a flat 3% fee, taken in SOL, from the first
+ *    second. There is no higher fee at the start. The launcher's own first
+ *    buy is made in the launch transaction, so it is ahead of everyone.
  *  - When enough has been bought the curve is complete and the token moves
  *    ("graduates") to an ordinary Meteora pool (DAMM v2) with the same 3% in
  *    SOL. All of its liquidity is locked for good, and the fees of that locked
@@ -47,8 +46,6 @@ export const DECIMALS = 6;
 export const SUPPLY_RAW = BigInt(SUPPLY) * 10n ** BigInt(DECIMALS);
 /** The fee on every buy and sell, on the curve and after it: 3%. */
 export const FEE_BPS = 300;
-/** The fee's first seconds: from 99% down to 3% in six one-second steps. */
-export const SNIPE = { startBps: 9900, periods: 6, seconds: 6 } as const;
 /** The market cap the token starts at, and the one at which it graduates, in dollars. */
 export const START_CAP_USD = 2_500;
 export const GRADUATION_CAP_USD = 28_000;
@@ -71,8 +68,9 @@ export function curveSettings(solUsd: number): ReturnType<typeof buildCurveWithM
     },
     fee: {
       baseFeeParams: {
-        baseFeeMode: BaseFeeMode.FeeSchedulerExponential,
-        feeSchedulerParam: { startingFeeBps: SNIPE.startBps, endingFeeBps: FEE_BPS, numberOfPeriod: SNIPE.periods, totalDuration: SNIPE.seconds },
+        // Flat: the same fee from the first second. The toolkit wants zero periods and zero duration for that.
+        baseFeeMode: BaseFeeMode.FeeSchedulerLinear,
+        feeSchedulerParam: { startingFeeBps: FEE_BPS, endingFeeBps: FEE_BPS, numberOfPeriod: 0, totalDuration: 0 },
       },
       dynamicFeeEnabled: false,
       collectFeeMode: CollectFeeMode.QuoteToken,
@@ -80,7 +78,8 @@ export function curveSettings(solUsd: number): ReturnType<typeof buildCurveWithM
       creatorTradingFeePercentage: 0,
       // A launchpad charges this to whoever launches a coin on it. There is one coin here, and it is ours.
       poolCreationFee: 0,
-      enableFirstSwapWithMinFee: true,
+      // Only means something with a fee that starts high. This one does not.
+      enableFirstSwapWithMinFee: false,
     },
     migration: {
       migrationOption: MigrationOption.MET_DAMM_V2,
@@ -204,6 +203,10 @@ export async function readSettings(conn: Connection, config: PublicKey, wallet: 
   if (!c.quoteMint.equals(NATIVE_MINT)) problem = 'These settings are not paired with SOL.';
   else if (!c.feeClaimer.equals(wallet)) problem = `These settings pay their fees to another wallet (${c.feeClaimer.toBase58()}).`;
   else if (c.collectFeeMode !== CollectFeeMode.QuoteToken) problem = 'These settings do not take the fee in SOL only.';
+  // Fees are parts of a billion on the chain: 300 bps is 30,000,000. A first factor above zero is a fee that changes over time.
+  else if (big(c.poolFees.baseFee.cliffFeeNumerator) !== BigInt(FEE_BPS) * 100_000n || c.poolFees.baseFee.firstFactor !== 0 || c.poolFees.dynamicFee.initialized !== 0) {
+    problem = 'The curve of these settings does not charge a flat 3%.';
+  }
   else if (c.creatorTradingFeePercentage !== 0) problem = 'These settings give part of the fee to a separate creator.';
   else if (c.migrationOption !== MigrationOption.MET_DAMM_V2) problem = 'These settings do not graduate to a Meteora DAMM v2 pool.';
   else if (c.migratedPoolFeeBps !== FEE_BPS || c.migratedCollectFeeMode !== MigratedCollectFeeMode.QuoteToken || c.migratedDynamicFee !== DammV2DynamicFeeMode.Disabled) {
