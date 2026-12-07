@@ -6,6 +6,7 @@ import {
   queuePosition,
   type ActivityResponse,
   type ActivityView,
+  type CoinResponse,
   type ConfigResponse,
   type CoverStatus,
   type Envelope,
@@ -28,6 +29,7 @@ import {
   type WalletResponse,
 } from '@app/shared';
 import type { KeeperConfig } from '../config';
+import { COIN_KV, readCoin } from '../coin';
 import { LAUNCH_KV } from '../launch';
 import { KV, getSupply, rescuesUsedNow, tierMinimums, walletCoverage, wholeTokens } from '../core/coverage';
 import {
@@ -495,6 +497,23 @@ export function launchView({ db, cfg }: ViewEnv, now: number, fromSettings: bool
     listening: !configured && !demo && said === 'yes',
     notListening: configured || (!demo && said === 'yes') ? null : demo ? 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.' : (said ?? 'The keeper has not said it is ready. Is it running?'),
     refused: configured ? null : db.kvJson<{ curve: string; reason: string; at: number }>(LAUNCH_KV.refused),
+  };
+}
+
+/** The coin's description and links as the keeper keeps them, and whether it would take new ones. */
+export function coinView({ db, cfg }: ViewEnv, now: number): CoinResponse {
+  const saved = readCoin(db);
+  const said = db.kvGet(COIN_KV.listening);
+  const demo = cfg.mode === 'demo';
+  const canSave = !demo && said === 'yes';
+  return {
+    mode: cfg.mode,
+    asOf: now,
+    details: saved?.details ?? null,
+    savedAt: saved?.at ?? null,
+    canSave,
+    cannotSave: canSave ? null : demo ? 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.' : (said ?? 'The keeper has not said it is ready. Is it running?'),
+    refused: db.kvJson<{ reason: string; at: number }>(COIN_KV.refused),
   };
 }
 

@@ -219,6 +219,18 @@ After a launch the keeper has to learn two public addresses, the token and its c
 - `meta_kv` keys: `launchtry:<curve>` (a waiting note), `launch_listening` (`yes`, or the sentence saying why not), `launch_refused` (the last refusal: curve, reason, time).
 - Shown so far [tested; test network]: 20 tests with real ed25519 keys and a made-up chain, and one rehearsal against devnet with a throwaway wallet, in which the keeper checked the signature, read the chain and refused a curve whose fee wallet was another wallet. A launch accepted on a real chain has not been seen [open].
 
+## The coin's description and links
+
+The token carries one link for good, `https://mayday.fast/token.json`. What the link answers is typed on the launch page and can be changed later.
+
+- `token.json` (`apps/web/src/app/token.json/route.ts`) is answered at request time. It asks the keeper's API for `GET /v1/coin` (2.5 s at most) and serves what the keeper kept; with nothing kept it serves the built-in description. If the API does not answer it serves what the API said last, so a short outage changes nothing; a site restarted while the API is down serves the built-in description until the API is back.
+- The answer, built by `coinJson` in `packages/shared/src/coin.ts`: `name`, `symbol`, `description`, `image`, `external_url`, and the links three ways because readers differ: `website` / `twitter` / `telegram` at the top (the launchpad habit), and the same under `extensions`. A link that is not set is left out.
+- Saving. The page tidies what was typed (`tidyCoin`: one paragraph, whole https links, `@name` becomes the X link), the wallet signs `coinMessage(network, details, at)`, seven lines naming the network, the time and every field, and the page sends `POST /v1/coin` with `{ details, at, signature }`. The API checks the form only and leaves a note under `cointry:<start of the signature>`; it refuses the demo (409), a keeper that is not listening (409), a time more than 10 minutes from its clock (400), 6 tries a minute from one address and 20 waiting notes (429).
+- The keeper (`apps/keeper/src/coin.ts`) reads the notes every 2 seconds, before the launch and after it, and keeps one only when the collector wallet signed exactly that message, the time is within 10 minutes of its clock, and the time is later than that of what it already keeps. So an old signature sent again cannot bring an old description back. No field can contain a line break, so the signed text cannot be read two ways.
+- `meta_kv` keys: `cointry:<id>` (a waiting save), `coin_details` (`{ details, at }`), `coin_listening` (`yes`, or the sentence saying why not), `coin_refused` (the last refusal).
+- The launch page reads the link itself, the way a wallet would, and holds the launch until the link shows what is typed. [tested; run end to end locally with a throwaway wallet]
+- Not checked [open]: which of the link fields each wallet and explorer shows, and how long each keeps an old answer.
+
 ## Meteora (the token's pool)
 
 This is the pool the curve graduates to. A token can also be put straight into such a pool with no curve (`POOL_ADDRESS` and `POSITION_ADDRESS`); Mayday does not launch that way.

@@ -4,14 +4,14 @@ import { AccountLayout, MINT_SIZE, MintLayout, TOKEN_PROGRAM_ID, getAssociatedTo
 import { useConnection, useWallet as useSolanaWallet } from '@solana/wallet-adapter-react';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { BRAND, launchMessage } from '@app/shared';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { BRAND, COIN_LIMITS, coinDefaults, coinMessage, coinProblem, launchMessage, sameCoin, tidyCoin, type CoinDetails } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { ArrowUpRight } from '@/components/ui/icons';
 import { Pill } from '@/components/ui/primitives';
 import { IS_TESTNET, KEEPER_URL, NETWORK, SITE_URL, explorerAddress, explorerTx } from '@/lib/env';
 import { cx, fmtUsd } from '@/lib/format';
-import { getLaunch, sendLaunch } from '@/lib/keeper';
+import { getCoin, getLaunch, sendCoin, sendLaunch } from '@/lib/keeper';
 import { LAMPORTS, formatUnits, parseUnits } from '@/lib/launch/amounts';
 import {
   DECIMALS,
@@ -197,6 +197,179 @@ const bytes = (s: string): number => new TextEncoder().encode(s).length;
 /** What a launch costs on top of the first buy: the token's and the curve's accounts, and fees. Measured by simulation: about 0.02 SOL. */
 const LAUNCH_SPARE = 40_000_000n;
 
+/* ------------------------------ the coin's description and links ------------------------------ */
+
+/** The description link this site serves. Only what it answers can be set from here. */
+const OUR_LINK = `${SITE_URL}/token.json`;
+/** Details as the link shows them: an empty website means the site itself. */
+const shown = (d: CoinDetails): CoinDetails => ({ ...d, website: d.website || SITE_URL });
+
+/** What a description link answers, read the way a wallet reads it. Null when it is not a description. */
+async function readLink(uri: string): Promise<CoinDetails | null> {
+  const res = await fetch(uri, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`The link answered ${res.status}.`);
+  const j = (await res.json()) as Record<string, unknown> | null;
+  const s = (v: unknown): string => (typeof v === 'string' ? v : '');
+  if (!j || !s(j.description)) return null;
+  return tidyCoin({ description: j.description, website: s(j.website) || s(j.external_url), x: j.twitter, telegram: j.telegram });
+}
+
+/**
+ * The coin's description, website and links.
+ *
+ * The token carries only a link, for good. What the link answers is typed
+ * here: the wallet signs the text (no transaction), the keeper keeps it on
+ * that signature, and the site's token.json answers with it. The launch waits
+ * until the link itself shows what is typed, because wallets and explorers
+ * read it the moment the coin exists and may not read it again for a while.
+ */
+function CoinDetailsForm({ uri, disabled, onBlock }: { uri: string; disabled: boolean; onBlock?: (why: string | null) => void }) {
+  const { signMessage } = useSolanaWallet();
+  const ours = uri.trim() === OUR_LINK;
+  // Null until something is typed: the form then shows what the link shows.
+  const [fields, setFields] = useState<CoinDetails | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Set once a save is with the keeper.
+  const [sent, setSent] = useState<{ at: number; refusedBefore: number; details: CoinDetails } | null>(null);
+  const coin = useQuery({
+    queryKey: ['keeper', 'coin'],
+    queryFn: getCoin,
+    enabled: ours,
+    retry: false,
+    refetchInterval: (q) => (sent && (q.state.data?.savedAt ?? 0) < sent.at ? 1_500 : 15_000),
+  });
+  const link = useQuery({
+    queryKey: ['launch', 'link', OUR_LINK],
+    queryFn: () => readLink(OUR_LINK),
+    enabled: ours,
+    retry: false,
+    refetchInterval: (q) => (sent && !(q.state.data && sameCoin(shown(q.state.data), shown(sent.details))) ? 2_000 : 30_000),
+  });
+
+  const served = link.data ?? null;
+  const value = fields ?? served ?? coinDefaults(SITE_URL);
+  const tidy = tidyCoin(value);
+  const problem = coinProblem(tidy);
+  const dirty = served !== null ? !sameCoin(shown(tidy), shown(served)) : fields !== null;
+  const kept = sent !== null && (coin.data?.savedAt ?? 0) >= sent.at;
+  const refusal = sent !== null && !kept && coin.data?.refused && coin.data.refused.at > sent.refusedBefore ? coin.data.refused.reason : null;
+  const waiting = sent !== null && !refusal && dirty;
+  const cannot = coin.isError ? `The keeper\u2019s API did not answer at ${KEEPER_URL}.` : coin.data && !coin.data.canSave ? coin.data.cannotSave : null;
+
+  let block: string | null = null;
+  if (ours) {
+    if (dirty) block = 'Save the description and links first, or put them back: the description link still shows the old ones.';
+    else if (!IS_TESTNET && link.isPending) block = 'The description link is still being read.';
+    else if (!IS_TESTNET && served === null) block = 'The description link did not answer with a description. It has to work before the launch: wallets read it right away.';
+  }
+  useEffect(() => {
+    onBlock?.(block);
+  }, [onBlock, block]);
+
+  if (!ours) {
+    return (
+      <p className="mt-4 text-xs leading-relaxed text-chalk-500">
+        The description link below is not this site&rsquo;s, so the description, the website and the X link are whatever that address answers. They cannot be set here.
+      </p>
+    );
+  }
+
+  const set = (key: keyof CoinDetails) => (v: string): void => {
+    setFields({ ...value, [key]: v });
+    setSent(null);
+    setError(null);
+  };
+
+  const save = async (): Promise<void> => {
+    setError(null);
+    if (problem) return;
+    if (!signMessage) {
+      setError('This wallet cannot sign a message, so it cannot save a description.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const at = Date.now();
+      const signature = await signMessage(new TextEncoder().encode(coinMessage(NETWORK, tidy, at)));
+      let text = '';
+      for (const b of signature) text += String.fromCharCode(b);
+      const refusedBefore = coin.data?.refused?.at ?? 0;
+      await sendCoin({ details: tidy, at, signature: window.btoa(text) });
+      setFields(tidy);
+      setSent({ at, refusedBefore, details: tidy });
+      void coin.refetch();
+    } catch (e) {
+      setError(refused(e) ? 'You turned the request down in your wallet. Nothing was saved.' : /Failed to fetch|NetworkError/i.test(String(e)) ? `The keeper\u2019s API did not answer at ${KEEPER_URL}.` : explain(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const locked = disabled || busy || waiting;
+  return (
+    <div className="mt-4">
+      <label className="block">
+        <span className="eyebrow">Description</span>
+        <textarea
+          rows={3}
+          spellCheck
+          value={value.description}
+          disabled={locked}
+          onChange={(e) => set('description')(e.target.value)}
+          className="mt-1.5 block w-full resize-y rounded-sm border border-deep-600 bg-deep-900 px-3 py-2.5 text-[15px] leading-relaxed text-chalk-100 transition-colors placeholder:text-chalk-500 focus:border-signal focus:outline-none disabled:text-chalk-500"
+        />
+        <span className="mt-1.5 block text-xs leading-relaxed text-chalk-500">
+          Shown by wallets and explorers next to the coin. {tidy.description.length} of {COIN_LIMITS.description} characters.
+        </span>
+      </label>
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <Field label="Website" value={value.website} onChange={set('website')} disabled={locked} mono placeholder={SITE_URL} />
+        <Field label="X link" value={value.x} onChange={set('x')} disabled={locked} mono placeholder="https://x.com/yourcoin" />
+        <Field label="Telegram (optional)" value={value.telegram} onChange={set('telegram')} disabled={locked} mono placeholder="https://t.me/yourgroup" />
+      </div>
+
+      {fields !== null && problem ? (
+        <p className="mt-3 text-sm text-down">{problem}</p>
+      ) : error ? (
+        <p className="mt-3 text-sm text-down">{error}</p>
+      ) : refusal ? (
+        <p className="mt-3 text-sm text-down">The keeper did not keep it. {refusal}</p>
+      ) : waiting ? (
+        <p className="mt-3 text-sm text-chalk-400">Saving. The description link shows it in a few seconds.</p>
+      ) : dirty && cannot ? (
+        <p className="mt-3 text-sm text-warn">The keeper will not take a description yet. {cannot}</p>
+      ) : dirty ? (
+        <p className="mt-3 text-sm text-warn">Not saved yet. The description link still shows the old description and links.</p>
+      ) : served ? (
+        <p className="mt-3 text-sm text-up">✓ The description link shows exactly this.</p>
+      ) : link.isError ? (
+        <p className="mt-3 text-sm text-warn">The description link did not answer, so what it shows could not be checked.</p>
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <Button loading={busy || waiting} disabled={locked || !dirty || !!problem || !!cannot} onClick={() => void save()}>
+          Save description and links
+        </Button>
+        {dirty && !busy && !waiting && (
+          <button
+            type="button"
+            className="text-xs text-chalk-500 hover:text-chalk-200"
+            onClick={() => {
+              setFields(null);
+              setSent(null);
+              setError(null);
+            }}
+          >
+            Put back what the link shows
+          </button>
+        )}
+        <span className="text-xs text-chalk-500">Saving is a message your wallet signs. It is not a transaction and costs nothing.</span>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------ handing over to the keeper ------------------------------ */
 
 /**
@@ -338,6 +511,8 @@ export function LaunchConsole({ address }: { address: string }) {
   const [name, setName] = useState<string>(BRAND.name);
   const [symbol, setSymbol] = useState<string>(BRAND.ticker);
   const [uri, setUri] = useState(`${SITE_URL}/token.json`);
+  // Why the description is not ready for a launch yet, from its form. Null when it is.
+  const [coinBlock, setCoinBlock] = useState<string | null>(null);
   const [firstBuy, setFirstBuy] = useState('');
   const [checked, setChecked] = useState(false);
   const [existing, setExisting] = useState('');
@@ -456,6 +631,7 @@ export function LaunchConsole({ address }: { address: string }) {
   else if (!name.trim() || bytes(name.trim()) > NAME_MAX) launchProblem = `The name must be 1 to ${NAME_MAX} characters.`;
   else if (!symbol.trim() || bytes(symbol.trim()) > SYMBOL_MAX) launchProblem = `The symbol must be 1 to ${SYMBOL_MAX} characters.`;
   else if (!/^https:\/\/\S+$/.test(uri.trim()) || bytes(uri.trim()) > URI_MAX) launchProblem = `The description link must be an https address of at most ${URI_MAX} characters.`;
+  else if (coinBlock) launchProblem = coinBlock;
   else if (buyLamports === null || buyLamports < 0n) launchProblem = 'The first buy is not a number.';
   else if ((buyLamports * BigInt(10_000 - FEE_BPS)) / 10_000n >= settings.thresholdLamports) {
     launchProblem = `A first buy that large would buy the whole curve. It completes at about ${sol4(settings.thresholdLamports)} SOL.`;
@@ -677,6 +853,13 @@ export function LaunchConsole({ address }: { address: string }) {
               </div>
             )}
             {error?.at === 'graduate' && <p className="mt-4 text-sm leading-relaxed text-down">{error.text}</p>}
+            <details className="mt-4">
+              <summary className="cursor-pointer text-xs text-chalk-500 hover:text-chalk-200">Change the description, the website or the X link</summary>
+              <CoinDetailsForm uri={OUR_LINK} disabled={busy !== null} />
+              <p className="mt-3 text-xs leading-relaxed text-chalk-500">
+                This changes what {OUR_LINK} answers. A wallet or explorer that has already read it may show the old text for a while.
+              </p>
+            </details>
             <div className="mt-4 flex flex-wrap items-center gap-4 text-xs">
               {saved.launchSig && (
                 <a className="text-chalk-400 hover:text-chalk-100" href={explorerTx(saved.launchSig)} target="_blank" rel="noreferrer">
@@ -696,16 +879,20 @@ export function LaunchConsole({ address }: { address: string }) {
               <Field label="Name" value={name} onChange={setName} disabled={busy !== null} />
               <Field label="Symbol" value={symbol} onChange={setSymbol} disabled={busy !== null} mono />
             </div>
-            <div className="mt-4">
-              <Field
-                label="Description link"
-                value={uri}
-                onChange={setUri}
-                disabled={busy !== null}
-                mono
-                hint="Wallets read the token’s name and picture from this address. It can never be changed, so it must keep working: the default is served by this site, and the site’s domain must be live."
-              />
-            </div>
+            <CoinDetailsForm uri={uri} disabled={busy !== null} onBlock={setCoinBlock} />
+            <details className="mt-4">
+              <summary className="cursor-pointer text-xs text-chalk-500 hover:text-chalk-200">The description link written into the token</summary>
+              <div className="mt-3">
+                <Field
+                  label="Description link"
+                  value={uri}
+                  onChange={setUri}
+                  disabled={busy !== null}
+                  mono
+                  hint="The token carries this address for good, and wallets read the description, the picture and the links from it. The default is served by this site with what you save above, so the site’s domain must stay live. Change it only if you host the description somewhere else."
+                />
+              </div>
+            </details>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label="Your first buy (optional)"
@@ -726,7 +913,7 @@ export function LaunchConsole({ address }: { address: string }) {
 
             <label className="mt-5 flex items-start gap-3 text-sm text-chalk-300">
               <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--color-signal)]" checked={checked} onChange={(e) => setChecked(e.target.checked)} disabled={busy !== null} />
-              <span>I have checked the name, the symbol, the link and the first buy. A launch cannot be undone, and anybody can trade the moment it lands.</span>
+              <span>I have checked the name, the symbol, the description, the links and the first buy. A launch cannot be undone, and anybody can trade the moment it lands.</span>
             </label>
 
             {unseen && (

@@ -32,6 +32,7 @@ import { RefundPayer } from './jobs/refunds';
 import { RescueEngine } from './jobs/rescue';
 import { Sender } from './jobs/sender';
 import { Treasury } from './jobs/treasury';
+import { CoinWatcher } from './coin';
 import { LAUNCH_KV, LaunchWatcher, type LaunchRecord } from './launch';
 import { createLogger, type Logger } from './log';
 import { systemClock, type HolderSource, type Settlement, type Signer, type TokenFeed, type Venue } from './ports';
@@ -427,6 +428,9 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     },
   });
   watcher.announce();
+  // The coin's description and links are kept the same way, before the launch and after it.
+  const coinWatcher = new CoinWatcher({ cfg, db, clock: systemClock, log: log.child('coin') });
+  coinWatcher.announce();
   const listening = db.kvGet(LAUNCH_KV.listening) === 'yes' && liveConn !== null;
   if (prelaunch) log.info(listening ? 'waiting for the launch: the launch page can hand the token over' : 'the launch page cannot hand the token over to this keeper', { why: LaunchWatcher.notListening(cfg) ?? 'ready' });
   if (collector) {
@@ -543,6 +547,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     every(log, 'token snapshot', demo ? MINUTE : 5 * MINUTE, () => jobs.housekeeping.snapshotToken(), true),
     ...(readPoolFees ? [every(log, 'fees waiting in the pool', 2 * MINUTE, readPoolFees, true)] : []),
     ...(collector ? [every(log, 'collector', 30_000, () => collector.tick(), true)] : []),
+    ...(CoinWatcher.notListening(cfg) === null ? [every(log, 'coin description', 2_000, () => coinWatcher.tick())] : []),
     ...(listening
       ? [
           every(log, 'launch', 5_000, async () => {

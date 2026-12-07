@@ -1,5 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
+import { isCoinDetails } from '@app/shared';
+import { COIN_KV, COIN_MAX_AGE_MS, MAX_COIN_WAITING } from '../coin';
 import type { KeeperConfig } from '../config';
 import type { Store } from '../db';
 import { LAUNCH_KV, MAX_WAITING, withLaunch, type LaunchRecord } from '../launch';
@@ -7,6 +9,7 @@ import type { Clock } from '../ports';
 import { isAddress, norm } from '../util';
 import {
   activityView,
+  coinView,
   configView,
   healthView,
   launchView,
@@ -29,6 +32,8 @@ export interface ApiDeps {
   launch?: () => LaunchRecord | null;
   /** Leaves a launch request for the keeper to check. It decides nothing: the keeper does. */
   launchTry?: (curve: string, value: string) => void;
+  /** Leaves the coin's description and links for the keeper to check. It decides nothing either. */
+  coinTry?: (id: string, value: string) => void;
   clock?: Clock;
 }
 
@@ -72,9 +77,10 @@ function clientIp(c: Context): string {
 /**
  * The read API. It serves what the keeper has written to the database and
  * nothing else: no request here can reach the venue or the chain, and no
- * request can make the keeper send money. It writes two kinds of note for
- * the keeper to read, and neither decides anything: a hint to look at a
- * holder sooner, and a launch request from the launch page.
+ * request can make the keeper send money. It writes three kinds of note for
+ * the keeper to read, and none decides anything: a hint to look at a holder
+ * sooner, a launch request from the launch page, and the coin's description
+ * typed there.
  */
 export function createApp(deps: ApiDeps): Hono {
   const { cfg } = deps;
@@ -83,6 +89,7 @@ export function createApp(deps: ApiDeps): Hono {
   const cache = new Map<string, { exp: number; body: string }>();
   const hintBuckets = new Map<string, { count: number; resetAt: number }>();
   const launchBuckets = new Map<string, { count: number; resetAt: number }>();
+  const coinBuckets = new Map<string, { count: number; resetAt: number }>();
 
   app.use(
     '*',
@@ -249,6 +256,56 @@ export function createApp(deps: ApiDeps): Hono {
     if (waiting >= MAX_WAITING) throw new HttpError(429, 'busy', 'The keeper is still reading earlier tries. Try again in a moment.');
     if (!deps.launchTry) throw new HttpError(503, 'unavailable', 'this API cannot pass a launch on');
     deps.launchTry(curve, JSON.stringify({ token, signature: sent.signature, at: now }));
+    return c.json({ status: 'checking' }, 202);
+  });
+
+  /*
+   * The coin's description and links, typed on the launch page. As with a
+   * launch, nothing is decided here: the save is left for the keeper, which
+   * keeps it only on the collector wallet's signature. The site's token.json
+   * reads what was kept from the GET.
+   */
+  app.get('/v1/coin', (c) => cached(c, 1_000, (now) => coinView(env(), now)));
+
+  app.post('/v1/coin', async (c) => {
+    const now = clock.now();
+    const ip = clientIp(c);
+    let bucket = coinBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + 60_000 };
+      coinBuckets.set(ip, bucket);
+      if (coinBuckets.size > 10_000) {
+        for (const [k, v] of coinBuckets) if (v.resetAt <= now) coinBuckets.delete(k);
+      }
+    }
+    bucket.count++;
+    if (bucket.count > LAUNCH_TRIES_PER_MINUTE) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute.');
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      throw new HttpError(400, 'bad_request', 'body must be JSON');
+    }
+    const sent = (typeof body === 'object' && body !== null ? body : {}) as { details?: unknown; at?: unknown; signature?: unknown };
+    if (!isCoinDetails(sent.details)) throw new HttpError(400, 'bad_details', 'The description or one of the links is not in the form the page sends.');
+    if (typeof sent.at !== 'number' || !Number.isSafeInteger(sent.at) || Math.abs(now - sent.at) > COIN_MAX_AGE_MS) {
+      throw new HttpError(400, 'bad_time', 'The save was signed too long ago, or this computer\u2019s clock is wrong. Press save again.');
+    }
+    if (typeof sent.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(sent.signature)) {
+      throw new HttpError(400, 'bad_signature', 'signature must be the 64 bytes of a wallet signature, in base64');
+    }
+
+    const e = env();
+    if (cfg.mode === 'demo') throw new HttpError(409, 'demo_mode', 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.');
+    const said = e.db.kvGet(COIN_KV.listening);
+    if (said !== 'yes') throw new HttpError(409, 'not_listening', said ?? 'The keeper has not said it is ready. Is it running?');
+    const waiting = e.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM meta_kv WHERE key LIKE ?', `${COIN_KV.tryPrefix}%`)?.n ?? 0;
+    if (waiting >= MAX_COIN_WAITING) throw new HttpError(429, 'busy', 'The keeper is still reading earlier saves. Try again in a moment.');
+    if (!deps.coinTry) throw new HttpError(503, 'unavailable', 'this API cannot pass a description on');
+    const d = sent.details;
+    // The key is the start of the signature: a second press of the same save lands on the same row.
+    deps.coinTry(sent.signature.slice(0, 24), JSON.stringify({ details: { description: d.description, website: d.website, x: d.x, telegram: d.telegram }, at: sent.at, signature: sent.signature }));
     return c.json({ status: 'checking' }, 202);
   });
 

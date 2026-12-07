@@ -58,7 +58,13 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
     notes.write(curve, value);
   };
 
-  const app = createApp({ cfg, db, hint, launch, launchTry });
+  let coinNotes: LaunchNoteWriter | null = null;
+  const coinTry = (id: string, value: string): void => {
+    if (!coinNotes) coinNotes = new LaunchNoteWriter(cfg.dbPath, 'cointry:');
+    coinNotes.write(id, value);
+  };
+
+  const app = createApp({ cfg, db, hint, launch, launchTry, coinTry });
   db();
 
   return new Promise<ApiHandle>((resolve, reject) => {
@@ -72,6 +78,7 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
               store?.close();
               hints?.close();
               notes?.close();
+              coinNotes?.close();
               done();
             });
             // Keep-alive connections would otherwise hold the port open.

@@ -3,6 +3,8 @@
 import { useQuery, type UseQueryOptions, type UseQueryResult } from '@tanstack/react-query';
 import type {
   ActivityResponse,
+  CoinRequest,
+  CoinResponse,
   ConfigResponse,
   HealthResponse,
   LaunchRequest,
@@ -165,6 +167,26 @@ export function hintKeeper(address: string): void {
 }
 
 /** Whether the keeper knows its token yet, and whether the launch page may hand it one. */
+export function getCoin(): Promise<CoinResponse> {
+  return get<CoinResponse>('/v1/coin');
+}
+
+/**
+ * Sends the coin's description and links with the collector wallet's signature.
+ * The keeper decides; this only asks. Throws with the keeper's own sentence
+ * when it will not look at it.
+ */
+export async function sendCoin(body: CoinRequest): Promise<void> {
+  const res = await fetch(`${KEEPER_URL}/v1/coin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (res.ok) return;
+  const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  throw new Error(json?.error?.message ?? `The keeper's API answered ${res.status}.`);
+}
+
 export function getLaunch(): Promise<LaunchResponse> {
   return get<LaunchResponse>('/v1/launch');
 }
