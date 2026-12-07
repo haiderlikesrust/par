@@ -56,13 +56,15 @@ Before the launch:
 
 - [ ] **DNS is live** and `https://mayday.fast/token.json` and `https://mayday.fast/token-logo.png` open in a browser. The token's name, symbol and that link are written once and can never be changed. Wallets read the logo and description through the link.
 - [ ] `web` is built with `NEXT_PUBLIC_COLLECTOR_ADDRESS` (the dev wallet's public address), `NEXT_PUBLIC_VENUE_NETWORK=mainnet` and a `NEXT_PUBLIC_SOLANA_RPC` a browser can use. The public Solana RPC refuses browsers on mainnet, so the page cannot work without one.
+- [ ] `keeper` and `api` are out of the demo (`KEEPER_MODE=dry-run` or `live`), `keeper` has `COLLECTOR_ADDRESS` set to the dev wallet's public address and a `SOLANA_RPC_URL`, and `TOKEN_ADDRESS` is empty in both. That is what lets the page hand the new token to the keeper in step 3. Check it before you launch: when something is missing, step 3 of the page says "The keeper will not take a launch yet" and why.
 
 The launch:
 
 - [ ] Open `https://mayday.fast/admin/launch` and connect the **dev wallet**.
 - [ ] **Step 1, "Set the curve".** Check the SOL price shown (it is filled in from the live price) and approve. This writes the settings above to the chain and costs about 0.006 SOL. The two market caps are fixed in SOL at this moment: if SOL moves 10% before graduation, so do the dollar figures.
 - [ ] **Step 2, "Launch the coin".** Type how much SOL your first buy is (zero is allowed), tick the box, approve. One transaction creates the token, opens the curve and makes your buy, so nobody can buy before you. The page shows about how many tokens the buy gets before you approve.
-- [ ] **Step 3.** The page shows the three lines to paste into the keeper: `TOKEN_ADDRESS`, `CURVE_ADDRESS`, `COLLECTOR_ADDRESS`.
+- [ ] **Step 3, "Save to the keeper".** Press it and approve in the wallet. This is a message to sign, not a transaction: it costs nothing and moves nothing. The keeper checks that the dev wallet signed it and that the chain agrees (the curve is this token's, pairs with SOL, and pays its fees to the dev wallet), saves the token and the curve, and starts using them by itself. No setting is pasted and nothing is redeployed. Right after a launch the check can take a minute, because the keeper waits until the chain has made the launch final. The page says "The keeper has the token" when it is done, and the "not launched yet" banner leaves the site.
+- [ ] If the keeper does not take it, the page says why. You can always set the addresses by hand instead: open "Or set them by hand in Dokploy" on the page, paste the lines into `keeper` (and `TOKEN_ADDRESS` into `api`), and redeploy both.
 - [ ] Open the default buy link once with the real mint and check it shows the right swap: `https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=<mint>`. If it does not, set `BUY_URL`.
 
 Graduation needs nothing from you. When the curve is bought out, Meteora's own keepers normally move it to the pool shortly after. If that has not happened, the page shows a **"Graduate it now"** button that does the same thing. The Mayday keeper notices the move by itself and starts claiming from the pool; no setting changes.
@@ -73,8 +75,9 @@ Every transaction the page makes is simulated before your wallet is asked, and t
 
 In Dokploy, `keeper` and `api` (same values in both where both have the name):
 
-- [ ] `BROKER_ID`, `TOKEN_ADDRESS`, `PAYOUT_ADDRESS`, and your own non-covered wallets (treasury, team) in `EXCLUDE_ADDRESSES`.
-- [ ] `keeper` only: `SOLANA_RPC_URL` (and a different `SOLANA_RPC_URL_2` if you have one), `CURVE_ADDRESS`, `COLLECTOR_ADDRESS`, `JUPITER_API_KEY`. `POOL_ADDRESS` and `POSITION_ADDRESS` stay empty: after graduation the keeper finds the pool and the position by itself.
+- [ ] `BROKER_ID`, `PAYOUT_ADDRESS`, and your own non-covered wallets (treasury, team) in `EXCLUDE_ADDRESSES`.
+- [ ] `keeper` only: `SOLANA_RPC_URL` (and a different `SOLANA_RPC_URL_2` if you have one), `COLLECTOR_ADDRESS`, `JUPITER_API_KEY`. `POOL_ADDRESS` and `POSITION_ADDRESS` stay empty: after graduation the keeper finds the pool and the position by itself.
+- [ ] `TOKEN_ADDRESS` and `CURVE_ADDRESS` stay empty: the "Save to the keeper" button on the launch page fills them in. The keeper keeps what it saved in a small file, `launch-mainnet.json`, next to its database on the `mayday-data` volume, so it survives restarts and redeploys. If you ever set `TOKEN_ADDRESS` yourself, your setting wins and the file is ignored. To make the keeper forget a saved launch, delete that file and restart `keeper`.
 - [ ] `web` build arguments: `NEXT_PUBLIC_BROKER_ID` (same id) and `NEXT_PUBLIC_COLLECTOR_ADDRESS`, then redeploy `web`. Until the broker id is set the site shows markets and says trading has not opened.
 - [ ] Set the tiers in a `RULES_CONFIG` file now that supply and price are known.
 
@@ -106,6 +109,7 @@ Each of these has been built, tested against recordings of real traffic, and sim
 | Rescue (a deposit our wallet pays into a holder's Orderly account) | Our instruction matches Orderly's own faucet byte for byte and simulates clean on mainnet | Our own live deposit, and Orderly confirming it for our broker id |
 | Refund (USDC to a holder's wallet) | Built and simulated on mainnet | A first real one |
 | Launch from `/admin/launch` | Both transactions simulated clean on mainnet with a stand-in wallet: the curve settings with our exact numbers, and the launch with a first buy (on somebody else's live settings, since ours do not exist yet) | The real launch; the launch on our own settings; a launch signed by a real browser wallet |
+| "Save to the keeper" | Tested with a made-up chain: the keeper takes a launch only when the dev wallet signed it and the chain agrees, saves it, and starts again with the token. Rehearsed once against the real test network with a throwaway wallet: the keeper checked the signature, read the chain, and correctly refused a curve that pays another wallet | A launch the keeper accepts on a real chain, and its restart there |
 | Graduation | The pool's address is worked out the way a real graduated coin's pool was found | Our own graduation; the "Graduate it now" button has never been run or simulated (it needs a bought-out curve that nobody has moved yet) |
 | Claim from the curve | The keeper's own claim simulated clean on mainnet on other people's coins, with their fee wallets named: a live curve, and a graduated curve that still held fees | Our own curve |
 | Claim from the graduated pool | The keeper found the pool and the locked position of two coins that graduated from a curve, and its claim simulated clean on both. Those pools charge 2%, not 3% | Our own pool; a 3% pool that came from a curve has not been seen |

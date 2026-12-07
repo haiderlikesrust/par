@@ -6,7 +6,8 @@ import { errMsg } from './util';
 
 /**
  * Entry point for the public read API. It never loads the signing key and
- * never talks to the venue or to Solana: it serves what the keeper wrote.
+ * never talks to the venue or to Solana: it serves what the keeper wrote, and
+ * leaves the keeper two kinds of note (a hint, a launch request).
  */
 async function main(): Promise<void> {
   let cfg;

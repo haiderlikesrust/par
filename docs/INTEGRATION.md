@@ -205,6 +205,20 @@ The token launches on a bonding curve and graduates to a DAMM v2 pool. The model
 - web3.js `getTransaction` with `maxSupportedTransactionVersion: 0` throws on the newer version-1 transactions; a raw `getTransaction` call with `maxSupportedTransactionVersion: 1` reads them.
 - Not handled [open]: a surplus left on the curve when the completing buy overshoots (`partner_withdraw_surplus`); the migration transaction (`migration.migrateToDammV2`) has not been simulated.
 
+## Handing the launch to the keeper
+
+After a launch the keeper has to learn two public addresses, the token and its curve. The launch page hands them over, so nothing is pasted into Dokploy.
+
+- The page asks the wallet to sign a text (`signMessage`, ed25519, no transaction): `launchMessage(network, token, curve)` in `packages/shared/src/launch.ts`, which reads `Mayday: use this launch.` / `Network: mainnet` / `Token: <mint>` / `Curve: <curve>` on four lines. The network is in the text so a test-network signature is worth nothing on mainnet.
+- `POST /v1/launch` with `{ token, curve, signature }` (signature in base64). The API has no chain access and decides nothing: it leaves a note in `meta_kv` under `launchtry:<curve>` and answers 202 `{ status: "checking" }`. It refuses in demo mode (409 `demo_mode`), when a token is already set (409 `already_set`, or 200 `saved` when it is the same token), when the keeper is not listening (409 `not_listening`, with the keeper's own sentence), past 6 requests a minute from one address (429) and past 20 waiting notes (429 `busy`).
+- `GET /v1/launch` tells the page where things stand: the token and curve in use, whether they came from `settings` or were `saved`, whether the keeper is listening and why not, and the last refusal with its reason.
+- The keeper listens only while it has no token, is not the demo, has `COLLECTOR_ADDRESS`, and has a database file. Every 5 seconds it reads up to 5 notes and takes one only when **both** hold: the signature is the collector wallet's over exactly that text, and the chain, read at `finalized`, shows a curve of the bonding-curve program for that token, paired with SOL, plain SPL, fee in SOL, with the collector wallet as fee wallet. A curve that is not on the chain yet is tried again for up to two minutes.
+- Why both. Anybody can create settings that name our wallet as fee wallet and launch a token on them, so the chain alone proves nothing about which token is ours. And the signature alone would let the wallet's owner hand over a curve whose fees go elsewhere by mistake. The curve's `creator` field is not used: the creator signs the launch, but the SDK also has an instruction that moves the creator, and its signer rules were not checked.
+- A launch that is taken is written to `launch-<network>.json` beside the database (written to a temporary file, then renamed). The keeper then stops and starts again inside the same process with the token; it holds its keys in memory only for as long as it is waiting for a launch. The API reads the same file (at most every 2 seconds) and lays it over its settings on every request, so the site shows the token without a redeploy.
+- Settings win: with `TOKEN_ADDRESS` set, the file is not read. A file naming the payout or the collector wallet as the token is ignored. Deleting the file forgets the launch.
+- `meta_kv` keys: `launchtry:<curve>` (a waiting note), `launch_listening` (`yes`, or the sentence saying why not), `launch_refused` (the last refusal: curve, reason, time).
+- Shown so far [tested; test network]: 20 tests with real ed25519 keys and a made-up chain, and one rehearsal against devnet with a throwaway wallet, in which the keeper checked the signature, read the chain and refused a curve whose fee wallet was another wallet. A launch accepted on a real chain has not been seen [open].
+
 ## Meteora (the token's pool)
 
 This is the pool the curve graduates to. A token can also be put straight into such a pool with no curve (`POOL_ADDRESS` and `POSITION_ADDRESS`); Mayday does not launch that way.

@@ -21,6 +21,9 @@ const CLAIM_UNITS = 60_000;
 /** Where each account sits in the curve program's `claim_trading_fee` instruction. */
 const IX = { config: 1, pool: 2, tokenA: 3, tokenB: 4, baseVault: 5, quoteVault: 6, feeClaimer: 9 } as const;
 
+/** What reading a curve says when no account is at its address (yet). */
+export const CURVE_NOT_FOUND = 'CURVE_ADDRESS is not an account on this chain';
+
 type CurveState = VirtualPool['poolState'];
 const big = (v: { toString(): string }): bigint => BigInt(v.toString());
 
@@ -115,7 +118,7 @@ export class CurveFees implements FeeSource {
     const { conn } = this.o;
     const res = await conn.getMultipleAccountsInfoAndContext([this.curve], commitment);
     const info = res.value[0];
-    if (!info) return { problem: 'CURVE_ADDRESS is not an account on this chain' };
+    if (!info) return { problem: CURVE_NOT_FOUND };
     if (!info.owner.equals(DYNAMIC_BONDING_CURVE_PROGRAM_ID)) return { problem: 'CURVE_ADDRESS is not a Meteora bonding curve (another program owns it)' };
     const state = this.decode<VirtualPool>('virtualPool', info.data)?.poolState ?? null;
     if (!state) return { problem: 'CURVE_ADDRESS is not a Meteora bonding curve' };

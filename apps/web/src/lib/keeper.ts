@@ -5,6 +5,8 @@ import type {
   ActivityResponse,
   ConfigResponse,
   HealthResponse,
+  LaunchRequest,
+  LaunchResponse,
   PoolResponse,
   PositionsResponse,
   QueueResponse,
@@ -160,4 +162,25 @@ export function hintKeeper(address: string): void {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ address }),
   }).catch(() => undefined);
+}
+
+/** Whether the keeper knows its token yet, and whether the launch page may hand it one. */
+export function getLaunch(): Promise<LaunchResponse> {
+  return get<LaunchResponse>('/v1/launch');
+}
+
+/**
+ * Hands a launch to the keeper: the token, its curve and the launching wallet's
+ * signature of the message that names them. The keeper decides; this only asks.
+ * Throws with the keeper's own sentence when it will not look at it.
+ */
+export async function sendLaunch(body: LaunchRequest): Promise<'checking' | 'saved'> {
+  const res = await fetch(`${KEEPER_URL}/v1/launch`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => null)) as { status?: string; error?: { message?: string } } | null;
+  if (!res.ok) throw new Error(json?.error?.message ?? `The keeper's API answered ${res.status}.`);
+  return json?.status === 'saved' ? 'saved' : 'checking';
 }

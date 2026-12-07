@@ -89,7 +89,7 @@ Set `KEEPER_MODE` in `.env` (copy [`.env.example`](.env.example)).
 | `dry-run` | Watches real accounts and records what it *would* send. Sends nothing | `BROKER_ID` on mainnet; `TOKEN_ADDRESS`, or a `WATCHLIST` of wallets to practise on |
 | `live` | Sends real USDC | `BROKER_ID`, `SOLANA_RPC_URL`, `PAYOUT_ADDRESS`, `PAYOUT_PRIVATE_KEY`, and `TOKEN_ADDRESS` once the token exists |
 
-**Before the token launches.** Leave `TOKEN_ADDRESS` empty in `dry-run` or `live` and the keeper and the API still run. There are no holders, so nothing is watched and nothing is sent, and a banner on every page says `$MAYDAY` has not launched yet. Launch day is then one change: set the token's addresses and restart.
+**Before the token launches.** Leave `TOKEN_ADDRESS` empty in `dry-run` or `live` and the keeper and the API still run. There are no holders, so nothing is watched and nothing is sent, and a banner on every page says `$MAYDAY` has not launched yet. Launch day then needs no setting at all: after launching from `/admin/launch`, press **Save to the keeper** there and sign the message. The keeper checks that the collector wallet signed it and that the chain agrees, saves the token and its curve next to its database, and starts using them without a redeploy. For that the keeper needs `COLLECTOR_ADDRESS` (a public address) set beforehand. Setting `TOKEN_ADDRESS` and `CURVE_ADDRESS` by hand still works and wins over a saved launch.
 
 In `live`, run the two processes separately so a signing key never shares a process with the public API:
 

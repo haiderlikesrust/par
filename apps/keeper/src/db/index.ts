@@ -437,6 +437,37 @@ export class HintWriter {
   }
 }
 
+/**
+ * The API's other write: a request from the launch page, left for the keeper
+ * to check. Like a hint it is one statement on a handle of its own, and it
+ * decides nothing: the keeper takes a launch only on a signature and on what
+ * the chain says.
+ */
+export class LaunchNoteWriter {
+  private readonly raw: DatabaseSync;
+  private readonly stmt: StatementSync;
+
+  constructor(path: string) {
+    this.raw = new DatabaseSync(path);
+    this.raw.exec('PRAGMA busy_timeout = 1000');
+    this.stmt = this.raw.prepare(
+      "INSERT INTO meta_kv (key, value) VALUES ('launchtry:' || ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    );
+  }
+
+  write(curve: string, value: string): void {
+    this.stmt.run(curve, value);
+  }
+
+  close(): void {
+    try {
+      this.raw.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
 /* ------------------------------ shared queries ---------------------------- */
 
 export function poolBalance(db: Store, bucket: Bucket): number {

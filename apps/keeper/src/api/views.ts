@@ -10,6 +10,7 @@ import {
   type CoverStatus,
   type Envelope,
   type HealthResponse,
+  type LaunchResponse,
   type PoolResponse,
   type PositionView,
   type PositionsResponse,
@@ -27,6 +28,7 @@ import {
   type WalletResponse,
 } from '@app/shared';
 import type { KeeperConfig } from '../config';
+import { LAUNCH_KV } from '../launch';
 import { KV, getSupply, rescuesUsedNow, tierMinimums, walletCoverage, wholeTokens } from '../core/coverage';
 import {
   pauseInfo,
@@ -476,6 +478,24 @@ export function activityView(env: ViewEnv, now: number, limit: number): Activity
     note: e.note,
   }));
   return { ...envelope(env, now), items };
+}
+
+/** Whether the keeper knows its token, and whether the launch page could hand it one. */
+export function launchView({ db, cfg }: ViewEnv, now: number, fromSettings: boolean): LaunchResponse {
+  const configured = cfg.tokenAddress !== null;
+  const said = db.kvGet(LAUNCH_KV.listening);
+  const demo = cfg.mode === 'demo';
+  return {
+    mode: cfg.mode,
+    asOf: now,
+    configured,
+    tokenAddress: cfg.tokenAddress,
+    curveAddress: cfg.curveAddress,
+    source: fromSettings ? 'settings' : configured ? 'saved' : null,
+    listening: !configured && !demo && said === 'yes',
+    notListening: configured || (!demo && said === 'yes') ? null : demo ? 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.' : (said ?? 'The keeper has not said it is ready. Is it running?'),
+    refused: configured ? null : db.kvJson<{ curve: string; reason: string; at: number }>(LAUNCH_KV.refused),
+  };
 }
 
 export function tokenView(env: ViewEnv, now: number): TokenResponse {

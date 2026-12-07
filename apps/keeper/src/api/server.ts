@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import type { KeeperConfig } from '../config';
-import { HintWriter, openReadOnly, type Store } from '../db';
+import { HintWriter, LaunchNoteWriter, openReadOnly, type Store } from '../db';
+import { readLaunch, type LaunchRecord } from '../launch';
 import type { Logger } from '../log';
 import { errMsg } from '../util';
 import { createApp } from './app';
@@ -14,7 +15,8 @@ const RETRY_OPEN_MS = 2_000;
 
 /**
  * Starts the read API on its own database handles: one read-only handle for
- * every query, and a single-statement writer for hints. It works before the
+ * every query, and two single-statement writers: one for hints, one for a
+ * launch request from the launch page. It works before the
  * keeper has created the database (answering 503) and picks the file up as
  * soon as it exists.
  */
@@ -43,7 +45,20 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
     hints.write(address, ts);
   };
 
-  const app = createApp({ cfg, db, hint });
+  // The launch saved from the launch page, read from its file at most every two seconds.
+  let saved: { at: number; record: LaunchRecord | null } | null = null;
+  const launch = (): LaunchRecord | null => {
+    const now = Date.now();
+    if (!saved || now - saved.at >= RETRY_OPEN_MS) saved = { at: now, record: readLaunch(cfg) };
+    return saved.record;
+  };
+  let notes: LaunchNoteWriter | null = null;
+  const launchTry = (curve: string, value: string): void => {
+    if (!notes) notes = new LaunchNoteWriter(cfg.dbPath);
+    notes.write(curve, value);
+  };
+
+  const app = createApp({ cfg, db, hint, launch, launchTry });
   db();
 
   return new Promise<ApiHandle>((resolve, reject) => {
@@ -56,6 +71,7 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
             server.close(() => {
               store?.close();
               hints?.close();
+              notes?.close();
               done();
             });
             // Keep-alive connections would otherwise hold the port open.

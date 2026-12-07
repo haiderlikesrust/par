@@ -5,12 +5,13 @@ import { useConnection, useWallet as useSolanaWallet } from '@solana/wallet-adap
 import { Keypair, PublicKey } from '@solana/web3.js';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { BRAND } from '@app/shared';
+import { BRAND, launchMessage } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { ArrowUpRight } from '@/components/ui/icons';
 import { Pill } from '@/components/ui/primitives';
-import { IS_TESTNET, NETWORK, SITE_URL, explorerAddress, explorerTx } from '@/lib/env';
+import { IS_TESTNET, KEEPER_URL, NETWORK, SITE_URL, explorerAddress, explorerTx } from '@/lib/env';
 import { cx, fmtUsd } from '@/lib/format';
+import { getLaunch, sendLaunch } from '@/lib/keeper';
 import { LAMPORTS, formatUnits, parseUnits } from '@/lib/launch/amounts';
 import {
   DECIMALS,
@@ -195,6 +196,117 @@ const URI_MAX = 200;
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
 /** What a launch costs on top of the first buy: the token's and the curve's accounts, and fees. Measured by simulation: about 0.02 SOL. */
 const LAUNCH_SPARE = 40_000_000n;
+
+/* ------------------------------ handing over to the keeper ------------------------------ */
+
+/**
+ * Step three: telling the keeper which token this is, with one press.
+ *
+ * The wallet signs a short message that names the token and its curve. It is
+ * not a transaction: it moves nothing and costs nothing. The keeper takes the
+ * launch only if that signature is the collector wallet's and the chain shows
+ * the same curve, so nobody else can hand it a token.
+ */
+function KeeperHandover({ mint, curve, lines }: { mint: string | null; curve: string | null; lines: string | null }) {
+  const { signMessage } = useSolanaWallet();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Set once a request is with the keeper: the time of the last refusal it had shown before, so only a newer one is ours.
+  const [sentAfter, setSentAfter] = useState<number | null>(null);
+  const status = useQuery({ queryKey: ['keeper', 'launch'], queryFn: getLaunch, refetchInterval: sentAfter !== null ? 2_000 : 10_000, retry: false });
+  const s = status.data;
+
+  const has = !!s?.configured;
+  const done = has && s?.tokenAddress === mint && mint !== null;
+  const refusal = s?.refused && sentAfter !== null && s.refused.curve === curve && s.refused.at > sentAfter ? s.refused.reason : null;
+  const checking = sentAfter !== null && !has && !refusal;
+
+  const send = async (): Promise<void> => {
+    if (!mint || !curve) return;
+    setError(null);
+    if (!signMessage) {
+      setError('This wallet cannot sign a message. Set the three lines below by hand instead.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const signature = await signMessage(new TextEncoder().encode(launchMessage(NETWORK, mint, curve)));
+      let text = '';
+      for (const b of signature) text += String.fromCharCode(b);
+      const before = s?.refused?.at ?? 0;
+      await sendLaunch({ token: mint, curve, signature: window.btoa(text) });
+      setSentAfter(before);
+      void status.refetch();
+    } catch (e) {
+      setError(refused(e) ? 'You turned the request down in your wallet. Nothing was sent.' : /Failed to fetch|NetworkError/i.test(String(e)) ? `The keeper's API did not answer at ${KEEPER_URL}.` : explain(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card step={3} title="Hand the token to the keeper" done={done}>
+      {!mint || !curve ? (
+        <p className="text-sm leading-relaxed text-chalk-500">Once the coin is launched, one press here tells the keeper which token it is. Nothing to paste into Dokploy.</p>
+      ) : done ? (
+        <>
+          <ul className="space-y-1.5">
+            <Fact ok>
+              The keeper has the token{s?.source === 'settings' ? ', from its own settings' : ''}. It watches its holders and claims its fees from here on, and after graduation it finds the pool by itself.
+            </Fact>
+          </ul>
+          <div className="mt-4">
+            <AddressRow label="Token" address={mint} />
+            <AddressRow label="Curve" address={curve} />
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-sm leading-relaxed text-chalk-400">
+            Your wallet signs one short message that names the token and its curve. It is not a transaction: it moves nothing and costs nothing. The keeper takes the launch only
+            with this wallet&rsquo;s signature and after finding the same curve on the chain, then starts watching holders by itself.
+          </p>
+          {status.isError ? (
+            <p className="mt-4 text-sm text-warn">The keeper&rsquo;s API did not answer at {KEEPER_URL}. It has to be running before it can take the token.</p>
+          ) : has ? (
+            <p className="mt-4 text-sm text-down">The keeper already has another token ({s?.tokenAddress}). It keeps that one until its settings or its saved launch are changed by hand.</p>
+          ) : s && !s.listening ? (
+            <p className="mt-4 text-sm text-warn">The keeper will not take a launch yet. {s.notListening}</p>
+          ) : null}
+          {refusal && <p className="mt-4 text-sm text-down">The keeper did not take it. {refusal}</p>}
+          {error && <p className="mt-4 text-sm text-down">{error}</p>}
+          <div className="mt-5 flex flex-wrap items-center gap-4">
+            <Button variant="primary" size="lg" loading={busy || checking} disabled={busy || checking || has || !s?.listening} onClick={() => void send()}>
+              Save to the keeper
+            </Button>
+            {checking && <span className="text-sm text-chalk-400">The keeper is checking the chain. Right after a launch this can take a minute.</span>}
+          </div>
+          {lines && (
+            <details className="mt-6">
+              <summary className="cursor-pointer text-xs text-chalk-500 hover:text-chalk-200">Or set them by hand in Dokploy</summary>
+              <p className="mt-3 text-sm leading-relaxed text-chalk-400">
+                <span className="text-chalk-200">TOKEN_ADDRESS</span> goes into both <span className="text-chalk-200">keeper</span> and <span className="text-chalk-200">api</span>; the other two into{' '}
+                <span className="text-chalk-200">keeper</span> only. Then redeploy both. Settings typed there win over a launch saved from here.
+              </p>
+              <pre className="num mt-3 overflow-x-auto rounded-lg bg-deep-900 p-4 text-[12.5px] leading-relaxed text-chalk-100">{lines}</pre>
+              <div className="mt-3">
+                <CopyButton text={lines} />
+              </div>
+            </details>
+          )}
+        </>
+      )}
+      {mint && (
+        <div className="mt-5">
+          <a className="text-xs text-chalk-400 hover:text-chalk-100" href={`https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${mint}`} target="_blank" rel="noreferrer">
+            Open the Buy link the site will use
+          </a>
+        </div>
+      )}
+      {IS_TESTNET && mint && <p className="mt-4 text-sm text-warn">This is the test network. A launch here is a rehearsal, not the live token.</p>}
+    </Card>
+  );
+}
 
 /* ---------------------------------- the console -------------------------------- */
 
@@ -552,7 +664,7 @@ export function LaunchConsole({ address }: { address: string }) {
                 </Fact>
               )}
               <Fact ok>
-                Fees waiting on the curve: {formatUnits(curve.feeLamports, LAMPORTS)} SOL. The keeper claims them once <span className="text-chalk-100">CURVE_ADDRESS</span> is set.
+                Fees waiting on the curve: {formatUnits(curve.feeLamports, LAMPORTS)} SOL. The keeper claims them once it has the token (step 3).
               </Fact>
             </ul>
             {complete && !curve.graduated && (
@@ -651,33 +763,8 @@ export function LaunchConsole({ address }: { address: string }) {
         )}
       </Card>
 
-      {/* ------------------------------ 3. the settings ------------------------------ */}
-      <Card step={3} title="Put the addresses into Dokploy" done={false}>
-        {lines ? (
-          <>
-            <p className="text-sm leading-relaxed text-chalk-400">
-              These three public addresses are what the keeper needs. <span className="text-chalk-200">TOKEN_ADDRESS</span> goes into both{' '}
-              <span className="text-chalk-200">keeper</span> and <span className="text-chalk-200">api</span>; the other two into <span className="text-chalk-200">keeper</span> only. Then redeploy
-              both. After graduation the keeper finds the pool and the position by itself.
-            </p>
-            <pre className="num mt-4 overflow-x-auto rounded-lg bg-deep-900 p-4 text-[12.5px] leading-relaxed text-chalk-100">{lines}</pre>
-            <div className="mt-3 flex flex-wrap items-center gap-4">
-              <CopyButton text={lines} />
-              <a
-                className="text-xs text-chalk-400 hover:text-chalk-100"
-                href={`https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${curve?.mint ?? ''}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open the Buy link the site will use
-              </a>
-            </div>
-            {IS_TESTNET && <p className="mt-4 text-sm text-warn">This is the test network. These addresses are for a rehearsal, not for the live settings.</p>}
-          </>
-        ) : (
-          <p className="text-sm leading-relaxed text-chalk-500">The token and curve addresses appear here once the coin is launched.</p>
-        )}
-      </Card>
+      {/* ------------------------------ 3. the keeper ------------------------------ */}
+      <KeeperHandover mint={curve?.mint ?? null} curve={curve && saved.curve ? saved.curve : null} lines={lines} />
     </>
   );
 }

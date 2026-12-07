@@ -2,12 +2,14 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import type { KeeperConfig } from '../config';
 import type { Store } from '../db';
+import { LAUNCH_KV, MAX_WAITING, withLaunch, type LaunchRecord } from '../launch';
 import type { Clock } from '../ports';
 import { isAddress, norm } from '../util';
 import {
   activityView,
   configView,
   healthView,
+  launchView,
   poolView,
   positionsView,
   queueView,
@@ -21,20 +23,25 @@ export interface ApiDeps {
   cfg: KeeperConfig;
   /** The read-only database handle, or null while the keeper has not created it yet. */
   db: () => Store | null;
-  /** Leaves a "read this wallet's account sooner" note for the keeper. The API's only write. */
+  /** Leaves a "read this wallet's account sooner" note for the keeper. One of the API's two writes; the other is `launchTry`. */
   hint: (address: string, ts: number) => void;
+  /** The launch saved from the launch page, when there is one. It stands in for a token the settings leave open. */
+  launch?: () => LaunchRecord | null;
+  /** Leaves a launch request for the keeper to check. It decides nothing: the keeper does. */
+  launchTry?: (curve: string, value: string) => void;
   clock?: Clock;
 }
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 const HINTS_PER_MINUTE = 10;
+const LAUNCH_TRIES_PER_MINUTE = 6;
 
 class HttpError extends Error {
-  readonly status: 400 | 404 | 429 | 503;
+  readonly status: 400 | 404 | 409 | 429 | 503;
   readonly code: string;
 
-  constructor(status: 400 | 404 | 429 | 503, code: string, message: string) {
+  constructor(status: 400 | 404 | 409 | 429 | 503, code: string, message: string) {
     super(message);
     this.status = status;
     this.code = code;
@@ -65,7 +72,9 @@ function clientIp(c: Context): string {
 /**
  * The read API. It serves what the keeper has written to the database and
  * nothing else: no request here can reach the venue or the chain, and no
- * request can make the keeper send money.
+ * request can make the keeper send money. It writes two kinds of note for
+ * the keeper to read, and neither decides anything: a hint to look at a
+ * holder sooner, and a launch request from the launch page.
  */
 export function createApp(deps: ApiDeps): Hono {
   const { cfg } = deps;
@@ -73,6 +82,7 @@ export function createApp(deps: ApiDeps): Hono {
   const app = new Hono();
   const cache = new Map<string, { exp: number; body: string }>();
   const hintBuckets = new Map<string, { count: number; resetAt: number }>();
+  const launchBuckets = new Map<string, { count: number; resetAt: number }>();
 
   app.use(
     '*',
@@ -94,7 +104,8 @@ export function createApp(deps: ApiDeps): Hono {
   const env = (): ViewEnv => {
     const db = deps.db();
     if (!db) throw new HttpError(503, 'unavailable', 'the keeper has not started yet');
-    return { db, cfg };
+    // A launch saved from the page counts as the token wherever the settings name none.
+    return { db, cfg: withLaunch(cfg, deps.launch?.() ?? null) };
   };
 
   /** Serves a JSON view, reusing the last answer for a few seconds. */
@@ -186,6 +197,59 @@ export function createApp(deps: ApiDeps): Hono {
       }
     }
     return c.body(null, 204);
+  });
+
+  /*
+   * The launch page hands the token over here. Nothing is decided in this
+   * process: a request is only left for the keeper, which takes it on the
+   * collector wallet's signature and on what the chain says. So this stays
+   * true: no request here can make the keeper send money.
+   */
+  app.get('/v1/launch', (c) => cached(c, 1_000, (now) => launchView(env(), now, cfg.tokenAddress !== null)));
+
+  app.post('/v1/launch', async (c) => {
+    const now = clock.now();
+    const ip = clientIp(c);
+    let bucket = launchBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + 60_000 };
+      launchBuckets.set(ip, bucket);
+      if (launchBuckets.size > 10_000) {
+        for (const [k, v] of launchBuckets) if (v.resetAt <= now) launchBuckets.delete(k);
+      }
+    }
+    bucket.count++;
+    if (bucket.count > LAUNCH_TRIES_PER_MINUTE) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute.');
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      throw new HttpError(400, 'bad_request', 'body must be JSON');
+    }
+    const sent = (typeof body === 'object' && body !== null ? body : {}) as { token?: unknown; curve?: unknown; signature?: unknown };
+    if (!isAddress(sent.token) || !isAddress(sent.curve) || sent.token === sent.curve) {
+      throw new HttpError(400, 'bad_address', 'token and curve must be two Solana addresses: base58, 32 bytes');
+    }
+    if (typeof sent.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(sent.signature)) {
+      throw new HttpError(400, 'bad_signature', 'signature must be the 64 bytes of a wallet signature, in base64');
+    }
+    const token = norm(sent.token);
+    const curve = norm(sent.curve);
+
+    const e = env();
+    if (cfg.mode === 'demo') throw new HttpError(409, 'demo_mode', 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.');
+    if (e.cfg.tokenAddress) {
+      if (e.cfg.tokenAddress === token && e.cfg.curveAddress === curve) return c.json({ status: 'saved' }, 200);
+      throw new HttpError(409, 'already_set', 'The keeper already has a token, and it is not this one.');
+    }
+    const said = e.db.kvGet(LAUNCH_KV.listening);
+    if (said !== 'yes') throw new HttpError(409, 'not_listening', said ?? 'The keeper has not said it is ready. Is it running?');
+    const waiting = e.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM meta_kv WHERE key LIKE ?', `${LAUNCH_KV.tryPrefix}%`)?.n ?? 0;
+    if (waiting >= MAX_WAITING) throw new HttpError(429, 'busy', 'The keeper is still reading earlier tries. Try again in a moment.');
+    if (!deps.launchTry) throw new HttpError(503, 'unavailable', 'this API cannot pass a launch on');
+    deps.launchTry(curve, JSON.stringify({ token, signature: sent.signature, at: now }));
+    return c.json({ status: 'checking' }, 202);
   });
 
   return app;

@@ -1,5 +1,6 @@
 import { startApi } from './api/server';
 import { ConfigError, loadConfig } from './config';
+import { awaitsLaunch, readLaunch, withLaunch } from './launch';
 import { createLogger } from './log';
 import { startKeeper } from './runtime';
 import { errMsg } from './util';
@@ -26,6 +27,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const log = createLogger(cfg.logLevel, 'keeper');
+  // A launch saved from the launch page stands in for the token settings. One handed over while this
+  // runs is saved and logged; restart to watch its holders.
+  if (awaitsLaunch(cfg)) cfg = withLaunch(cfg, readLaunch(cfg));
   // The API first: it answers 503 until the database exists, and a first
   // catch-up of the holder index can keep the keeper busy for minutes.
   const api = await startApi(cfg, log.child('api'));
