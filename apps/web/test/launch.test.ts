@@ -43,7 +43,7 @@ describe('the curve settings', () => {
   const SOL = 150;
   const p = curveSettings(SOL);
 
-  it('start at $2,500 and graduate at $28,000, whatever SOL costs', () => {
+  it('start at $2,500 and graduate at $25,000, whatever SOL costs', () => {
     for (const price of [60, 150, 420]) {
       const s = curveSettings(price);
       expect(capSol(big(s.sqrtStartPrice)) * price).toBeCloseTo(START_CAP_USD, 0);
@@ -53,9 +53,9 @@ describe('the curve settings', () => {
 
   it('are one stretch of curve that completes after the same dollars of buys at any SOL price', () => {
     expect(p.curve).toHaveLength(1);
-    // Measured against the program on mainnet by simulation: 42.945047693 SOL at $150.
-    expect(graduationLamports(SOL)).toBe(42_945_047_693n);
-    for (const price of [60, 150, 420]) expect((Number(graduationLamports(price)) / 1e9) * price).toBeCloseTo(6441.76, 0);
+    // Measured against the program on mainnet by simulation: 40.042178892 SOL at $150.
+    expect(graduationLamports(SOL)).toBe(40_042_178_892n);
+    for (const price of [60, 150, 420]) expect((Number(graduationLamports(price)) / 1e9) * price).toBeCloseTo(6006.33, 0);
   });
 
   it('take a flat 3% in SOL from the first second, with nothing for a separate creator', () => {
@@ -114,11 +114,11 @@ describe('what a first buy gets', () => {
     expect(two).toBeLessThan(2n * one);
   });
 
-  it('is about 77% of the supply for a buy that completes the curve', () => {
-    // From $2,500 to $28,000 on one stretch of curve: (1 - sqrt(2500/28000)) / (1 - 2500/28000) of the supply.
+  it('is about 76% of the supply for a buy that completes the curve', () => {
+    // From $2,500 to $25,000 on one stretch of curve: (1 - sqrt(2500/25000)) / (1 - 2500/25000) of the supply.
     const whole = (graduationLamports(150) * 10_000n) / BigInt(10_000 - FEE_BPS);
     const share = Number(firstBuyTokens(s, whole)) / Number(SUPPLY_RAW);
-    expect(share).toBeCloseTo((1 - Math.sqrt(2500 / 28000)) / (1 - 2500 / 28000), 3);
+    expect(share).toBeCloseTo((1 - Math.sqrt(2500 / 25000)) / (1 - 2500 / 25000), 3);
   });
 });
 

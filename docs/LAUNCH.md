@@ -46,7 +46,7 @@ What the page sets, and what cannot be changed later:
 | Supply | 1,000,000,000, 6 decimals, no more can ever be made |
 | Paired with | SOL |
 | Market cap at the start | $2,500 |
-| Market cap at graduation | $28,000 (about $6,400 of buys; about 77% of the supply is sold on the curve) |
+| Market cap at graduation | $25,000 (about $6,000 of buys; about 76% of the supply is sold on the curve) |
 | Fee | 3% on buys and sells, taken in SOL |
 | At the start | The same 3% from the first second. There is no higher fee against bots; your own first buy is in the launch transaction itself, so it is ahead of everyone |
 | Fees go to | The dev wallet (Meteora keeps a fifth) |

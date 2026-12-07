@@ -48,7 +48,7 @@ export const SUPPLY_RAW = BigInt(SUPPLY) * 10n ** BigInt(DECIMALS);
 export const FEE_BPS = 300;
 /** The market cap the token starts at, and the one at which it graduates, in dollars. */
 export const START_CAP_USD = 2_500;
-export const GRADUATION_CAP_USD = 28_000;
+export const GRADUATION_CAP_USD = 25_000;
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const big = (v: { toString(): string }): bigint => BigInt(v.toString());
