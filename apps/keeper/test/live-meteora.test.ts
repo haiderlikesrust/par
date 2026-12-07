@@ -544,18 +544,18 @@ describe('a claim that is not a plain claim is never handed back', () => {
   });
 
   it('rent for a token account the claim opens counts towards what was paid', async () => {
-    // As it is for a wallet that has never held the token: 2,039,280 lamports stay in the new account.
+    // As it is for a wallet that has never held the token: 1,488,440 lamports stay in the new account.
     const { fees } = make(F.claim, {
       edit: sim((v) => {
         v.preBalances![IX_MY_TOKEN] = 0;
-        v.postBalances![IX_MY_TOKEN] = 2_039_280;
-        v.postBalances![IX_WALLET]! -= 2_039_280;
+        v.postBalances![IX_MY_TOKEN] = 1_488_440;
+        v.postBalances![IX_WALLET]! -= 1_488_440;
         v.preTokenBalances = v.preTokenBalances.filter((t) => t.accountIndex !== IX_MY_TOKEN);
       }),
     });
     const report = await fees.rehearse();
-    expect(report.rentLamports).toBe(2_039_280n);
-    expect(report.gainedLamports).toBe(WAITING - 6_500n - 2_039_280n);
+    expect(report.rentLamports).toBe(1_488_440n);
+    expect(report.gainedLamports).toBe(WAITING - 6_500n - 1_488_440n);
   });
 
   it("less of the token in the wallet's own account", async () => {

@@ -1,6 +1,7 @@
 import { startApi } from './api/server';
 import { ConfigError, loadConfig } from './config';
 import { createLogger } from './log';
+import { SECRET_NAMES } from './secrets';
 import { errMsg } from './util';
 
 /**
@@ -15,9 +16,8 @@ async function main(): Promise<void> {
     console.error(e instanceof ConfigError ? e.message : errMsg(e));
     process.exit(1);
   }
-  // Belt and braces: this process has no use for the key, so it does not keep it.
-  delete process.env['PAYOUT_PRIVATE_KEY'];
-  delete process.env['DEV_PRIVATE_KEY'];
+  // Belt and braces: this process has no use for any key, so it does not keep one.
+  for (const name of SECRET_NAMES) delete process.env[name];
   const log = createLogger(cfg.logLevel, 'api');
   const api = await startApi(cfg, log);
 
