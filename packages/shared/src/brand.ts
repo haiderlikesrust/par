@@ -15,7 +15,7 @@ export const BRAND = {
   siteUrl: 'https://mayday.fast',
   apiUrl: 'https://api.mayday.fast',
   /** The X account, with the @. Empty until there is one: nothing links to a handle that does not exist. */
-  xHandle: '',
+  xHandle: '@maydayperps',
 } as const;
 
 export type Brand = typeof BRAND;
