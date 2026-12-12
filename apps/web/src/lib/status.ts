@@ -57,6 +57,15 @@ export function keeperStatus(
       text: 'Rehearsal: the keeper is watching real accounts and recording what it would send. No money is being moved.',
     };
   }
+  // Before the token is out nothing is covered, so there is nothing a pause could hold back:
+  // "not launched" is the truer answer, and a red "paused" would only alarm.
+  if (prelaunch) {
+    return {
+      tone: 'warn',
+      label: 'Pre-launch',
+      text: `The keeper is running. ${BRAND.cashtag} has not launched yet, so nothing is covered and nothing is paid.`,
+    };
+  }
   if (health.paused) {
     // An API from before this field existed says only that it is paused.
     const why = health.pauseReason?.trim().replace(/[.!]+$/, '');
@@ -68,13 +77,6 @@ export function keeperStatus(
   }
   if (health.rescuesHeld) {
     return { tone: 'warn', label: 'Rescues on hold', text: 'Rescues are on hold. Refunds are still being paid as fees arrive.' };
-  }
-  if (prelaunch) {
-    return {
-      tone: 'warn',
-      label: 'Pre-launch',
-      text: `The keeper is running. ${BRAND.cashtag} has not launched yet, so nothing is covered and nothing is paid.`,
-    };
   }
   const scan = health.lastScanAt;
   if (scan != null && now - scan > SCAN_OLD_MS) {

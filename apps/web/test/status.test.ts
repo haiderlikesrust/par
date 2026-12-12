@@ -43,9 +43,15 @@ describe('keeperStatus', () => {
     expect(stopped).toMatchObject({ tone: 'down', label: 'Keeper stopped' });
     expect(stopped.text).toContain('10m ago');
     expect(keeperStatus(health({ ok: false, keeperHeartbeat: null }), false, false, NOW).text).toMatch(/has not started yet/);
-    // Paused beats pre-launch and a hold on rescues.
-    expect(keeperStatus(health({ paused: true, rescuesHeld: true }), false, true, NOW).label).toBe('Payouts paused');
-    expect(keeperStatus(health({ rescuesHeld: true }), false, true, NOW).label).toBe('Rescues on hold');
+    // Paused beats a hold on rescues.
+    expect(keeperStatus(health({ paused: true, rescuesHeld: true }), false, false, NOW).label).toBe('Payouts paused');
+    expect(keeperStatus(health({ rescuesHeld: true }), false, false, NOW).label).toBe('Rescues on hold');
+    // Before the launch there is nothing to pause: an unfunded payout wallet is not news yet.
+    const before = keeperStatus(health({ paused: true, pauseReason: 'the payout wallet has 0 SOL for fees', rescuesHeld: true }), false, true, NOW);
+    expect(before).toMatchObject({ tone: 'warn', label: 'Pre-launch' });
+    expect(before.text).not.toMatch(/paused/i);
+    // A keeper that is not there is still said first, launch or no launch.
+    expect(keeperStatus(health({ ok: false }), false, true, NOW).label).toBe('Keeper stopped');
   });
 
   it('never passes sample or rehearsal figures off as real money', () => {
