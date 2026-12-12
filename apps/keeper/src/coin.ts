@@ -1,7 +1,7 @@
 import { coinMessage, isCoinDetails, type CoinDetails } from '@app/shared';
 import type { KeeperConfig } from './config';
 import type { Store } from './db';
-import { signedBy } from './launch';
+import { announceSigner, signedBy } from './launch';
 import type { Logger } from './log';
 import type { Clock } from './ports';
 
@@ -74,6 +74,7 @@ export class CoinWatcher {
   /** Says in the database whether this keeper is listening, for the API to pass on. */
   announce(): void {
     this.o.db.kvSet(COIN_KV.listening, CoinWatcher.notListening(this.o.cfg) ?? 'yes');
+    announceSigner(this.o.db, this.o.cfg);
   }
 
   private refuse(reason: string): void {

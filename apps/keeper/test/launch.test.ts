@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchMessage, type LaunchResponse } from '@app/shared';
@@ -208,6 +208,40 @@ describe('the keeper taking a launch from the page', () => {
     expect(db.kvJson<{ reason: string }>(LAUNCH_KV.refused)?.reason).toMatch(/could not be checked.*rpc down/);
   });
 
+  it('is not held up by requests nobody signed, however many stand in front', async () => {
+    // Thirty made-up curves that sort before the real one, none of them signed by the collector wallet.
+    for (let i = 0; i < 30; i++) leave(addr(0x200 + i), { token: addr(0x300 + i), signature: wallet().sign('x'), at: now });
+    leave(CURVE, signed());
+    const taken = await watcher().tick();
+    expect(taken).toMatchObject({ token: TOKEN, curve: CURVE });
+    // The chain was asked about the signed one only.
+    expect(asked).toEqual([CURVE]);
+    expect(waiting()).toBe(0);
+  });
+
+  it('takes a launch the keeper before it already saved, without being asked', async () => {
+    // The old keeper took the launch while this one was waiting to start, so this one was started without it.
+    writeLaunch(cfg, { network: cfg.network, token: TOKEN, curve: CURVE, savedAt: 5 });
+    const w = watcher();
+    w.announce();
+    expect(await w.tick()).toEqual({ network: cfg.network, token: TOKEN, curve: CURVE, savedAt: 5 });
+    expect(asked).toEqual([]);
+    expect(db.kvGet(LAUNCH_KV.listening)).not.toBe('yes');
+  });
+
+  it('says so when the launch cannot be written down', async () => {
+    // The place for the file is taken by a folder, as a volume that cannot be written would behave.
+    mkdirSync(launchFileOf(cfg)!);
+    leave(CURVE, signed());
+    expect(await watcher().tick()).toBeNull();
+    expect(db.kvJson<{ reason: string }>(LAUNCH_KV.refused)?.reason).toMatch(/could not save the launch/);
+  });
+
+  it('writes down whose signature counts, for the API', () => {
+    watcher().announce();
+    expect(db.kvGet(LAUNCH_KV.signer)).toBe(collector.address);
+  });
+
   it('drops what is not a request at all without a word', async () => {
     leave(CURVE, 'not json');
     leave('not-an-address', signed());
@@ -288,6 +322,20 @@ describe('the API passing a launch on', () => {
     const other = await w.post({ ...w.good(), curve: addr(0x75) });
     expect(other.status).toBe(409);
     expect(((await other.json()) as { error: { code: string } }).error.code).toBe('already_set');
+  });
+
+  it('turns away what the collector wallet did not sign, once the keeper has said whose signature counts', async () => {
+    const w = world();
+    w.writer.kvSet(LAUNCH_KV.listening, 'yes');
+    w.writer.kvSet(LAUNCH_KV.signer, collector.address);
+    const forged = await w.post({ ...w.good(), signature: wallet().sign(launchMessage(w.cfg.network, TOKEN, CURVE)) });
+    expect(forged.status).toBe(400);
+    expect(((await forged.json()) as { error: { code: string } }).error.code).toBe('not_signed');
+    // The real signature, sent with another curve, is not a signature for that curve.
+    expect((await w.post({ ...w.good(), curve: addr(0x76) }, '10.0.0.5')).status).toBe(400);
+    // Nothing was stored: nobody else can write over the owner's request or fill the list.
+    expect(w.writer.get<{ n: number }>('SELECT COUNT(*) AS n FROM meta_kv WHERE key LIKE ?', `${LAUNCH_KV.tryPrefix}%`)?.n).toBe(0);
+    expect((await w.post(w.good(), '10.0.0.6')).status).toBe(202);
   });
 
   it('passes on why the keeper did not take the last one', async () => {

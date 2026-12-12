@@ -36,6 +36,21 @@ function hint(logs: readonly string[] | null | undefined): string {
 }
 
 /**
+ * Why a simulation failed, in words. The usual reason is the wallet's SOL, and
+ * the chain's own name for that ("AccountNotFound") tells the owner nothing.
+ */
+export function simulationProblem(err: unknown, logs: readonly string[] | null | undefined): string {
+  const name = typeof err === 'string' ? err : err !== null && typeof err === 'object' ? (Object.keys(err)[0] ?? '') : '';
+  if (name === 'AccountNotFound') return 'Nothing was sent: your wallet has no SOL on this network, so it cannot pay for the transaction. Send it some SOL first.';
+  if (name === 'InsufficientFundsForFee') return 'Nothing was sent: your wallet does not hold enough SOL to pay the network fee.';
+  if (name === 'InsufficientFundsForRent' || (logs ?? []).some((l) => /insufficient lamports/i.test(l))) {
+    return 'Nothing was sent: your wallet does not hold enough SOL for this. Send it some more SOL first.';
+  }
+  if (name === 'BlockhashNotFound') return 'Nothing was sent: the Solana RPC is a little behind the chain. Try again in a moment.';
+  return `The simulation failed, so nothing was sent: ${JSON.stringify(err)}${hint(logs)}`;
+}
+
+/**
  * Builds the transaction and proves it by simulation. Throws, in words, when
  * the simulation fails: such a transaction is never shown to the wallet.
  */
@@ -60,7 +75,7 @@ export async function prepare(conn: Connection, payer: PublicKey, instructions: 
       commitment: 'confirmed',
       accounts: { encoding: 'base64', addresses: [payer.toBase58()] },
     });
-    if (res.value.err) throw new Error(`The simulation failed, so nothing was sent: ${JSON.stringify(res.value.err)}${hint(res.value.logs)}`);
+    if (res.value.err) throw new Error(simulationProblem(res.value.err, res.value.logs));
     return res.value;
   };
 
@@ -77,21 +92,35 @@ export async function prepare(conn: Connection, payer: PublicKey, instructions: 
 
 export type Landing = 'landed' | 'failed' | 'expired';
 
+/** A margin past the last valid height, so a transaction in its very last block is not called dead early. */
+const PAST_LAST_VALID = 20;
+
+/** True once a transaction built on a blockhash that was valid up to this height can no longer land. */
+export async function cannotLandAnyMore(conn: Connection, lastValidBlockHeight: number): Promise<boolean> {
+  return (await conn.getBlockHeight('confirmed')) > lastValidBlockHeight + PAST_LAST_VALID;
+}
+
+/** One look at a sent transaction: confirmed, failed, past the height it could land at, or still on its way. */
+export async function look(conn: Connection, signature: string, lastValidBlockHeight: number): Promise<Landing | 'waiting'> {
+  const [status, height] = await Promise.all([
+    conn.getSignatureStatuses([signature], { searchTransactionHistory: true }),
+    conn.getBlockHeight('confirmed'),
+  ]);
+  const s = status.value[0];
+  if (s?.err) return 'failed';
+  if (s && (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized')) return 'landed';
+  if (!s && height > lastValidBlockHeight + PAST_LAST_VALID) return 'expired';
+  return 'waiting';
+}
+
 /**
  * Follows a sent transaction by asking for its status, until it is confirmed,
  * has failed, or can no longer land (the chain is past its last valid height).
  */
 export async function follow(conn: Connection, signature: string, lastValidBlockHeight: number, onTick?: () => void): Promise<Landing> {
   for (;;) {
-    const [status, height] = await Promise.all([
-      conn.getSignatureStatuses([signature], { searchTransactionHistory: true }),
-      conn.getBlockHeight('confirmed'),
-    ]);
-    const s = status.value[0];
-    if (s?.err) return 'failed';
-    if (s && (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized')) return 'landed';
-    // A margin past the last valid height, so a transaction in its very last block is not called dead early.
-    if (!s && height > lastValidBlockHeight + 20) return 'expired';
+    const out = await look(conn, signature, lastValidBlockHeight);
+    if (out !== 'waiting') return out;
     onTick?.();
     await new Promise((r) => setTimeout(r, 2000));
   }

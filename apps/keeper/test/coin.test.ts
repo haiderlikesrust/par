@@ -224,11 +224,28 @@ describe('the API passing the coin’s description on', () => {
     expect(await w.view()).toMatchObject({ details: DETAILS, savedAt: body.at, refused: null });
   });
 
-  it('leaves even a wrongly signed one for the keeper, which refuses it, and passes the reason on', async () => {
+  it('turns a wrongly signed one away at the door once the keeper has said whose signature counts', async () => {
     const w = world();
     w.keeper().announce();
     const forged = { ...w.good(), signature: wallet().sign('anything') };
-    expect((await w.post(forged)).status).toBe(202);
+    const res = await w.post(forged);
+    expect(res.status).toBe(400);
+    expect(await code(res)).toBe('not_signed');
+    // Nothing was stored, so nobody but the collector wallet can fill the keeper's reading list.
+    expect(w.waiting()).toBe(0);
+    // A real save signed for other words is no better.
+    const other = await w.post({ ...w.good(), details: { ...DETAILS, description: 'Something else.' } });
+    expect(other.status).toBe(400);
+    expect(w.waiting()).toBe(0);
+    expect((await w.post(w.good())).status).toBe(202);
+  });
+
+  it('passes on why the keeper did not keep one that reached it', async () => {
+    // One that got past the door, as from an API that did not know the wallet yet. The keeper still decides.
+    const w = world();
+    w.keeper().announce();
+    const forged = { ...w.good(), signature: wallet().sign('anything') };
+    w.writer.kvSet(`${COIN_KV.tryPrefix}forged`, JSON.stringify(forged));
     w.keeper().tick();
     const v = await w.view();
     expect(v.details).toBeNull();

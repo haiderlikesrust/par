@@ -1,10 +1,10 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
-import { isCoinDetails } from '@app/shared';
+import { coinMessage, isCoinDetails, launchMessage } from '@app/shared';
 import { COIN_KV, COIN_MAX_AGE_MS, MAX_COIN_WAITING } from '../coin';
 import type { KeeperConfig } from '../config';
 import type { Store } from '../db';
-import { LAUNCH_KV, MAX_WAITING, withLaunch, type LaunchRecord } from '../launch';
+import { LAUNCH_KV, MAX_WAITING, signedBy, withLaunch, type LaunchRecord } from '../launch';
 import type { Clock } from '../ports';
 import { isAddress, norm } from '../util';
 import {
@@ -113,6 +113,17 @@ export function createApp(deps: ApiDeps): Hono {
     if (!db) throw new HttpError(503, 'unavailable', 'the keeper has not started yet');
     // A launch saved from the page counts as the token wherever the settings name none.
     return { db, cfg: withLaunch(cfg, deps.launch?.() ?? null) };
+  };
+
+  /**
+   * The collector wallet, when it is known: from this process's own settings, or as the keeper wrote
+   * it in the database. A request that wallet did not sign is turned away here and never stored, so
+   * nobody else can fill the keeper's reading list or write over the owner's request. This is a
+   * filter and not the decision: the keeper checks the signature again, and the chain.
+   */
+  const signerOf = (e: ViewEnv): string | null => {
+    const known = cfg.collector.collectorAddress ?? e.db.kvGet(LAUNCH_KV.signer);
+    return isAddress(known) ? known : null;
   };
 
   /** Serves a JSON view, reusing the last answer for a few seconds. */
@@ -252,6 +263,10 @@ export function createApp(deps: ApiDeps): Hono {
     }
     const said = e.db.kvGet(LAUNCH_KV.listening);
     if (said !== 'yes') throw new HttpError(409, 'not_listening', said ?? 'The keeper has not said it is ready. Is it running?');
+    const signer = signerOf(e);
+    if (signer && !signedBy(signer, launchMessage(cfg.network, token, curve), sent.signature)) {
+      throw new HttpError(400, 'not_signed', 'This was not signed by the collector wallet for this token and curve.');
+    }
     const waiting = e.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM meta_kv WHERE key LIKE ?', `${LAUNCH_KV.tryPrefix}%`)?.n ?? 0;
     if (waiting >= MAX_WAITING) throw new HttpError(429, 'busy', 'The keeper is still reading earlier tries. Try again in a moment.');
     if (!deps.launchTry) throw new HttpError(503, 'unavailable', 'this API cannot pass a launch on');
@@ -300,10 +315,14 @@ export function createApp(deps: ApiDeps): Hono {
     if (cfg.mode === 'demo') throw new HttpError(409, 'demo_mode', 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.');
     const said = e.db.kvGet(COIN_KV.listening);
     if (said !== 'yes') throw new HttpError(409, 'not_listening', said ?? 'The keeper has not said it is ready. Is it running?');
+    const d = sent.details;
+    const signer = signerOf(e);
+    if (signer && !signedBy(signer, coinMessage(cfg.network, { description: d.description, website: d.website, x: d.x, telegram: d.telegram }, sent.at), sent.signature)) {
+      throw new HttpError(400, 'not_signed', 'This was not signed by the collector wallet.');
+    }
     const waiting = e.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM meta_kv WHERE key LIKE ?', `${COIN_KV.tryPrefix}%`)?.n ?? 0;
     if (waiting >= MAX_COIN_WAITING) throw new HttpError(429, 'busy', 'The keeper is still reading earlier saves. Try again in a moment.');
     if (!deps.coinTry) throw new HttpError(503, 'unavailable', 'this API cannot pass a description on');
-    const d = sent.details;
     // The key is the start of the signature: a second press of the same save lands on the same row.
     deps.coinTry(sent.signature.slice(0, 24), JSON.stringify({ details: { description: d.description, website: d.website, x: d.x, telegram: d.telegram }, at: sent.at, signature: sent.signature }));
     return c.json({ status: 'checking' }, 202);

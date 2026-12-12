@@ -463,7 +463,11 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   }
   if (cfg.resumeOnStart && clearPaused(db, systemClock.now(), 'resumed by owner')) log.warn('pause cleared by KEEPER_RESUME');
   const pause = pauseInfo(db);
-  if (pause.paused) log.warn('keeper is PAUSED: nothing will be sent', { reason: pause.reason, hint: 'start once with KEEPER_RESUME=1 to clear' });
+  if (pause.paused) {
+    // A pause for want of SOL lifts by itself once the wallet is topped up. Any other is the owner's to lift.
+    const hint = pause.source === 'fee-reserve' ? 'send SOL to the payout wallet: this pause lifts by itself within a minute of it arriving' : 'start once with KEEPER_RESUME=1 to clear';
+    log.warn('keeper is PAUSED: nothing will be sent', { reason: pause.reason, hint });
+  }
 
   // The stream of mark prices. While none arrive, from the stream or over REST, nothing is sent.
   ctx.marks.start();

@@ -79,6 +79,9 @@ async function main(): Promise<void> {
     let waitingSince: number | null = null;
     let started: KeeperHandle | null = null;
     while (!closing && !started) {
+      // The keeper that still holds the database may take the launch while this one waits. Then the
+      // file has it, and this one must not start without it.
+      if (awaitsLaunch(cfg)) cfg = withLaunch(cfg, readLaunch(cfg));
       try {
         started = await startKeeper(cfg, log, forOneStart(secrets ?? {}));
       } catch (e) {
@@ -95,6 +98,9 @@ async function main(): Promise<void> {
     // waiting for the launch keeps them for the one more start that follows it.
     if (!started || !awaitsLaunch(cfg)) secrets = null;
     if (!started) return;
+    // The switches that are meant for one start have done their work. The start that follows a launch
+    // must not lift a pause or settle a transfer a second time, with nobody looking.
+    cfg = { ...cfg, resumeOnStart: false, resolveSend: null, collector: { ...cfg.collector, retryBatch: null, closeBatch: null } };
 
     state = 'active';
     if (waitingSince !== null) log.info('active: took over from the previous keeper', { waitedMs: Date.now() - waitingSince });

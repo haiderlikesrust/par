@@ -31,7 +31,7 @@ import {
   readSettings,
 } from '@/lib/launch/curve';
 import { checkPool, positionsOf } from '@/lib/launch/pool';
-import { follow, prepare } from '@/lib/launch/send';
+import { cannotLandAnyMore, follow, look, prepare } from '@/lib/launch/send';
 import { usePublicMarkets } from '@/lib/venue/public';
 import { SOLANA_ADDRESS } from '@/lib/wallet';
 
@@ -50,6 +50,11 @@ interface Saved {
   /** The curve itself: the account the token trades against until it graduates. */
   curve?: string;
   launchSig?: string;
+  /**
+   * The last block height the launch transaction can land at. Set only for a launch started here, never
+   * for an address that was pasted in. Past it, a launch the chain does not show is known to be dead.
+   */
+  launchLastValid?: number;
 }
 
 const STORE = `mayday.launch.${NETWORK}`;
@@ -173,8 +178,10 @@ function explain(e: unknown): string {
     return `The wallet did not send it: ${msg.slice(0, 240)}`;
   }
   if (/reject|denied the request|user cancel/i.test(msg)) return 'You turned the request down in your wallet. Nothing was sent.';
-  if (/403|429|Failed to fetch|NetworkError/i.test(msg)) {
-    return 'The Solana RPC did not answer. The public one refuses browsers: set NEXT_PUBLIC_SOLANA_RPC to an RPC of your own and redeploy the site.';
+  // Our own sentences about a simulation carry figures from the chain's log. They are not RPC status codes.
+  if (/^(Nothing was sent|The simulation failed|The transaction)/.test(msg)) return msg.slice(0, 400);
+  if (/\b(403|429)\b|Failed to fetch|NetworkError/i.test(msg)) {
+    return 'The Solana RPC did not answer: it refused the request, or it is limiting how many this browser may make. Wait a moment and try again. If it keeps happening, the site needs an RPC of its own in NEXT_PUBLIC_SOLANA_RPC (the public one refuses browsers).';
   }
   return msg.slice(0, 400) || 'Something went wrong.';
 }
@@ -196,6 +203,14 @@ const URI_MAX = 200;
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
 /** What a launch costs on top of the first buy: the token's and the curve's accounts, and fees. Measured by simulation: about 0.02 SOL. */
 const LAUNCH_SPARE = 40_000_000n;
+/** What the wallet should hold before it creates the settings (about 0.006 SOL of rent, and fees). */
+const SETTINGS_SPARE = 10_000_000n;
+/** And before it graduates the coin by hand (about 0.03 SOL of rent, and fees). */
+const GRADUATE_SPARE = 40_000_000n;
+/** How long a save may wait for the keeper before the page stops waiting and says so. */
+const COIN_WAIT_MS = 30_000;
+/** The keeper asks the chain about a launch for two minutes. A little longer than that, and it is not answering. */
+const HANDOVER_WAIT_MS = 180_000;
 
 /* ------------------------------ the coin's description and links ------------------------------ */
 
@@ -255,6 +270,8 @@ function CoinDetailsForm({ uri, disabled, onBlock }: { uri: string; disabled: bo
   const kept = sent !== null && (coin.data?.savedAt ?? 0) >= sent.at;
   const refusal = sent !== null && !kept && coin.data?.refused && coin.data.refused.at > sent.refusedBefore ? coin.data.refused.reason : null;
   const waiting = sent !== null && !refusal && dirty;
+  // The keeper holds one description and the link shows another: the site could not reach the keeper's API, and answered with its built-in words.
+  const behind = !dirty && served !== null && !!coin.data?.details && !sameCoin(shown(coin.data.details), shown(served));
   const cannot = coin.isError ? `The keeper\u2019s API did not answer at ${KEEPER_URL}.` : coin.data && !coin.data.canSave ? coin.data.cannotSave : null;
 
   let block: string | null = null;
@@ -262,10 +279,20 @@ function CoinDetailsForm({ uri, disabled, onBlock }: { uri: string; disabled: bo
     if (dirty) block = 'Save the description and links first, or put them back: the description link still shows the old ones.';
     else if (!IS_TESTNET && link.isPending) block = 'The description link is still being read.';
     else if (!IS_TESTNET && served === null) block = 'The description link did not answer with a description. It has to work before the launch: wallets read it right away.';
+    else if (behind) block = 'The description link is not showing the saved description yet. Wait a few seconds. If it stays, the site cannot reach the keeper\u2019s API.';
   }
   useEffect(() => {
     onBlock?.(block);
   }, [onBlock, block]);
+  // A save the keeper never answers must not lock the form for good.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setTimeout(() => {
+      setSent(null);
+      setError('The keeper has not answered. Check that it is running, then save again.');
+    }, COIN_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [waiting]);
 
   if (!ours) {
     return (
@@ -341,6 +368,8 @@ function CoinDetailsForm({ uri, disabled, onBlock }: { uri: string; disabled: bo
         <p className="mt-3 text-sm text-warn">The keeper will not take a description yet. {cannot}</p>
       ) : dirty ? (
         <p className="mt-3 text-sm text-warn">Not saved yet. The description link still shows the old description and links.</p>
+      ) : behind ? (
+        <p className="mt-3 text-sm text-warn">The description link is not showing the saved description yet. If this stays, the site cannot reach the keeper&rsquo;s API.</p>
       ) : served ? (
         <p className="mt-3 text-sm text-up">✓ The description link shows exactly this.</p>
       ) : link.isError ? (
@@ -393,6 +422,14 @@ function KeeperHandover({ mint, curve, lines }: { mint: string | null; curve: st
   const done = has && s?.tokenAddress === mint && mint !== null;
   const refusal = s?.refused && sentAfter !== null && s.refused.curve === curve && s.refused.at > sentAfter ? s.refused.reason : null;
   const checking = sentAfter !== null && !has && !refusal;
+  useEffect(() => {
+    if (!checking) return;
+    const t = window.setTimeout(() => {
+      setSentAfter(null);
+      setError('The keeper has not answered in three minutes. Check that it is running, then press again.');
+    }, HANDOVER_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [checking]);
 
   const send = async (): Promise<void> => {
     if (!mint || !curve) return;
@@ -420,7 +457,21 @@ function KeeperHandover({ mint, curve, lines }: { mint: string | null; curve: st
   return (
     <Card step={3} title="Hand the token to the keeper" done={done}>
       {!mint || !curve ? (
-        <p className="text-sm leading-relaxed text-chalk-500">Once the coin is launched, one press here tells the keeper which token it is. Nothing to paste into Dokploy.</p>
+        <>
+          <p className="text-sm leading-relaxed text-chalk-500">Once the coin is launched, one press here tells the keeper which token it is. Nothing to paste into Dokploy.</p>
+          {/* Said before the launch, while it can still be put right in peace. */}
+          {status.isError ? (
+            <p className="mt-3 text-sm text-warn">
+              The keeper&rsquo;s API did not answer at {KEEPER_URL}. The launch itself does not need it, but the keeper has to be running before it can take the token.
+            </p>
+          ) : has ? (
+            <p className="mt-3 text-sm text-warn">The keeper already has a token ({s?.tokenAddress}). It will not take another one from this page.</p>
+          ) : s && !s.listening ? (
+            <p className="mt-3 text-sm text-warn">The keeper will not take a launch yet. {s.notListening}</p>
+          ) : s ? (
+            <p className="mt-3 text-sm text-up">✓ The keeper is running and ready to take the token.</p>
+          ) : null}
+        </>
       ) : done ? (
         <>
           <ul className="space-y-1.5">
@@ -559,40 +610,92 @@ export function LaunchConsole({ address }: { address: string }) {
   const configKey = c?.configKey ?? null;
   const refetch = chain.refetch;
 
+  // A curve this browser started, or was given, that the chain does not show (yet).
+  const unseen = !!saved.curve && !!c && !curve && busy !== 'launch';
+  // Started here, as opposed to an address that was pasted in.
+  const startedHere = saved.launchLastValid !== undefined;
+  /*
+   * Is that launch still on its way? Until this says it is dead, nothing else may be sent: a second
+   * launch would be a second coin. It is dead when its transaction failed, or when the chain is past
+   * the last height it could land at and the curve is still not there.
+   */
+  const pending = useQuery({
+    queryKey: ['launch', 'pending', NETWORK, saved.curve ?? '', saved.launchSig ?? '', saved.launchLastValid ?? 0],
+    enabled: unseen && startedHere,
+    refetchInterval: 4_000,
+    retry: false,
+    queryFn: async (): Promise<'waiting' | 'dead'> => {
+      if (!saved.curve || saved.launchLastValid === undefined) return 'waiting';
+      if (saved.launchSig) {
+        const out = await look(connection, saved.launchSig, saved.launchLastValid);
+        if (out === 'landed' || out === 'waiting') return 'waiting';
+        if (out === 'failed') return 'dead';
+      } else if (!(await cannotLandAnyMore(connection, saved.launchLastValid))) return 'waiting';
+      // Past its time. One last look at the curve itself, so a launch that landed in its last block is not called dead.
+      return (await readCurve(connection, new PublicKey(saved.curve))) ? 'waiting' : 'dead';
+    },
+  });
+  const launchDead = unseen && startedHere && pending.data === 'dead';
+  const launchOnItsWay = unseen && startedHere && !launchDead;
+
   /** Sends one prepared transaction and follows it. `remember` is written down before it leaves, `forget` restores what was there. */
   const run = async (at: Busy, what: string, build: () => Promise<{ send: () => Promise<{ sig: string; lastValid: number }>; onSent: (sig: string) => void; forget: () => void }>) => {
     setBusy(at);
     setError(null);
     setNote('Building and simulating the transaction…');
     let asked = false;
+    let sent = false;
     let forget: (() => void) | null = null;
     try {
       const b = await build();
       forget = b.forget;
-      setNote('Approve it in your wallet.');
+      setNote('Approve it in your wallet, within about a minute.');
       asked = true;
       const { sig, lastValid } = await b.send();
+      sent = true;
       b.onSent(sig);
       setNote('Sent. Waiting for the chain to confirm it…');
       const out = await follow(connection, sig, lastValid);
+      // Both are final: it is certain nothing came of it, so the address is forgotten and the way is clear again.
+      if (out !== 'landed') b.forget();
       if (out === 'failed') throw new Error(`The transaction failed on chain. ${what} Only the network fee was spent.`);
       if (out === 'expired') throw new Error(`The transaction did not land in time and never will. ${what} Try again.`);
     } catch (e) {
       // Stopped before the wallet was asked, or turned down in the wallet: nothing is on its way, so the address is forgotten.
-      // After any other failure it may still land, so it is kept and the chain is watched for it.
-      if (forget && (!asked || refused(e))) forget();
+      // After any other failure it may still land, so it is kept and the chain is watched for it. Once the wallet has
+      // sent it, no error is taken for a "no": a dropped connection can read like one, while the transaction lands.
+      if (forget && !sent && (!asked || refused(e))) forget();
       setError({ at, text: explain(e) });
     } finally {
+      // The chain is read again BEFORE the buttons come back, so a launch that just landed is on the page by then.
+      await refetch().catch(() => undefined);
       setBusy(null);
       setNote(null);
-      void refetch();
     }
   };
 
   /* ---- step 1: the curve's settings ---- */
-  const typedPrice = priceText.trim() === '' ? null : Number(priceText.replace(/[$,\s]/g, ''));
+  // A typed price is read strictly: "182,50" is not 18,250. Only digits, with a dot before the cents.
+  const priceRaw = priceText.trim().replace(/^\$\s*/, '');
+  const typedPrice = priceRaw === '' ? null : /^\d+(\.\d+)?$/.test(priceRaw) ? Number(priceRaw) : NaN;
   const price = typedPrice ?? solUsd;
-  const priceProblem = price === null ? 'Waiting for the SOL price…' : !Number.isFinite(price) || price <= 0 ? 'The SOL price is not a number.' : null;
+  // How far a typed price is from the live one. A slip of the finger here would move both market caps for good.
+  const priceOff = typedPrice !== null && Number.isFinite(typedPrice) && solUsd ? Math.abs(typedPrice / solUsd - 1) : 0;
+  const priceProblem =
+    price === null
+      ? 'Waiting for the SOL price…'
+      : !Number.isFinite(price) || price <= 0
+        ? 'The SOL price must be a plain number, with a dot before the cents: 182.50'
+        : priceOff > 0.1
+          ? `That is ${Math.round(priceOff * 100)}% away from the live SOL price of ${fmtUsd(solUsd)}, so the coin would not start at $${START_CAP_USD.toLocaleString('en-US')}. Leave the field empty to use the live price.`
+          : null;
+  const settingsProblem = !c
+    ? 'The chain is still being read.'
+    : launchOnItsWay
+      ? 'A launch from this browser is still on its way. Wait until the chain shows it, or until it can no longer land.'
+      : c.sol < SETTINGS_SPARE
+        ? `Your wallet holds ${sol4(c.sol)} SOL. Creating the settings needs about 0.01 SOL.`
+        : null;
   const plan = useMemo(() => {
     if (price === null || !Number.isFinite(price) || price <= 0) return null;
     try {
@@ -608,17 +711,19 @@ export function LaunchConsole({ address }: { address: string }) {
   const createSettings = (): Promise<void> =>
     run('settings', 'No settings were created.', async () => {
       if (price === null || priceProblem) throw new Error(priceProblem ?? 'The SOL price is missing.');
+      if (settingsProblem) throw new Error(settingsProblem);
       const owner = new PublicKey(address);
       const key = Keypair.generate();
       const prepared = await prepare(connection, owner, await createSettingsInstructions(connection, { wallet: owner, config: key.publicKey, solUsd: price }));
       // The new account's own key signs once, to claim its address. After that it has no power over anything.
       prepared.tx.sign([key]);
       // Written down before it is sent, so a reload cannot lose track of it.
+      const before = saved;
       save({ config: key.publicKey.toBase58() });
       return {
         send: async () => ({ sig: await sendTransaction(prepared.tx, connection, { preflightCommitment: 'confirmed', maxRetries: 5 }), lastValid: prepared.lastValidBlockHeight }),
         onSent: (sig) => save({ config: key.publicKey.toBase58(), configSig: sig }),
-        forget: () => save({}),
+        forget: () => save(before),
       };
     });
 
@@ -626,9 +731,13 @@ export function LaunchConsole({ address }: { address: string }) {
   const buyLamports = firstBuy.trim() === '' ? 0n : parseUnits(firstBuy, LAMPORTS);
   const buyGets = settings && buyLamports !== null && buyLamports > 0n ? firstBuyTokens(settings, buyLamports) : 0n;
   let launchProblem: string | null = null;
-  if (!settings) launchProblem = 'Create the settings first.';
+  if (!c) launchProblem = 'The chain is still being read.';
+  else if (launchOnItsWay) launchProblem = 'A launch from this browser is still on its way. Wait until the chain shows it, or until it can no longer land.';
+  else if (!settings) launchProblem = 'Create the settings first.';
   else if (settings.problem) launchProblem = settings.problem;
-  else if (!name.trim() || bytes(name.trim()) > NAME_MAX) launchProblem = `The name must be 1 to ${NAME_MAX} characters.`;
+  else if (drifted) {
+    launchProblem = `SOL has moved since these settings were made: the coin would start at about ${fmtUsd(startUsdNow, { decimals: 0 })}, not $${START_CAP_USD.toLocaleString('en-US')}. Make new settings in step 1 first.`;
+  } else if (!name.trim() || bytes(name.trim()) > NAME_MAX) launchProblem = `The name must be 1 to ${NAME_MAX} characters.`;
   else if (!symbol.trim() || bytes(symbol.trim()) > SYMBOL_MAX) launchProblem = `The symbol must be 1 to ${SYMBOL_MAX} characters.`;
   else if (!/^https:\/\/\S+$/.test(uri.trim()) || bytes(uri.trim()) > URI_MAX) launchProblem = `The description link must be an https address of at most ${URI_MAX} characters.`;
   else if (coinBlock) launchProblem = coinBlock;
@@ -653,12 +762,17 @@ export function LaunchConsole({ address }: { address: string }) {
       );
       // The new token's own key signs once, to claim its address. After this transaction it has no power over the token.
       prepared.tx.sign([mintKey]);
-      const before = saved;
-      const next = { ...saved, config: configKey, mint: mintKey.publicKey.toBase58(), curve: curveKey.toBase58() };
+      // What was there before, without a launch that is known to be dead.
+      const before: Saved = { config: saved.config, configSig: saved.configSig };
+      const next: Saved = { ...before, config: configKey, mint: mintKey.publicKey.toBase58(), curve: curveKey.toBase58(), launchLastValid: prepared.lastValidBlockHeight };
       save(next);
       return {
         send: async () => ({ sig: await sendTransaction(prepared.tx, connection, { preflightCommitment: 'confirmed', maxRetries: 5 }), lastValid: prepared.lastValidBlockHeight }),
-        onSent: (sig) => save({ ...next, launchSig: sig }),
+        onSent: (sig) => {
+          save({ ...next, launchSig: sig });
+          // The tick was for that launch. Another one needs another look.
+          setChecked(false);
+        },
         forget: () => save(before),
       };
     });
@@ -670,7 +784,8 @@ export function LaunchConsole({ address }: { address: string }) {
       return;
     }
     setError(null);
-    save({ curve: v });
+    // The settings stay: if this address turns out to be wrong, they need not be paid for again.
+    save({ config: saved.config, configSig: saved.configSig, curve: v });
   };
 
   /* ---- after the launch ---- */
@@ -691,9 +806,8 @@ export function LaunchConsole({ address }: { address: string }) {
       };
     });
 
+  const graduateProblem = c && c.sol < GRADUATE_SPARE ? `Your wallet holds ${sol4(c.sol)} SOL. Graduating by hand needs about 0.04 SOL.` : null;
   const lines = curve && saved.curve ? `TOKEN_ADDRESS=${curve.mint}\nCURVE_ADDRESS=${saved.curve}\nCOLLECTOR_ADDRESS=${address}` : null;
-  // A curve this browser started, or was given, that the chain does not show (yet).
-  const unseen = !!saved.curve && !!c && !curve && busy !== 'launch';
   const wrongWallet = !!settings && settings.feeClaimer !== address;
 
   return (
@@ -748,7 +862,7 @@ export function LaunchConsole({ address }: { address: string }) {
                   See the transaction
                 </a>
               )}
-              {!curve && busy === null && (
+              {!curve && busy === null && !launchOnItsWay && (
                 <button type="button" className="text-chalk-500 hover:text-chalk-200" onClick={() => save({})}>
                   Make new settings
                 </button>
@@ -790,11 +904,13 @@ export function LaunchConsole({ address }: { address: string }) {
                 Settings were started from this browser and the chain does not show them. If you approved them a moment ago, wait a minute before trying again.
               </p>
             )}
-            {(error?.at === 'settings' || (priceProblem && priceText.trim() !== '')) && (
-              <p className="mt-4 text-sm leading-relaxed text-down">{error?.at === 'settings' ? error.text : priceProblem}</p>
+            {(error?.at === 'settings' || (priceProblem && priceText.trim() !== '') || (c && settingsProblem)) && (
+              <p className="mt-4 text-sm leading-relaxed text-down">
+                {error?.at === 'settings' ? error.text : priceProblem && priceText.trim() !== '' ? priceProblem : settingsProblem}
+              </p>
             )}
             <div className="mt-5 flex flex-wrap items-center gap-4">
-              <Button variant="primary" size="lg" loading={busy === 'settings'} disabled={!!priceProblem || busy !== null} onClick={() => void createSettings()}>
+              <Button variant="primary" size="lg" loading={busy === 'settings'} disabled={!!priceProblem || !!settingsProblem || busy !== null} onClick={() => void createSettings()}>
                 Create the settings
               </Button>
               {busy === 'settings' && note && <span className="text-sm text-chalk-400">{note}</span>}
@@ -845,14 +961,18 @@ export function LaunchConsole({ address }: { address: string }) {
             </ul>
             {complete && !curve.graduated && (
               <div className="mt-4 flex flex-wrap items-center gap-4">
-                <Button loading={busy === 'graduate'} disabled={busy !== null} onClick={() => void graduate()}>
+                <Button loading={busy === 'graduate'} disabled={busy !== null || !!graduateProblem} onClick={() => void graduate()}>
                   Graduate it now
                 </Button>
                 {busy === 'graduate' && note && <span className="text-sm text-chalk-400">{note}</span>}
                 <span className="text-xs text-chalk-500">Only needed if it has been waiting for more than a few minutes. Costs about 0.03 SOL in rent.</span>
               </div>
             )}
-            {error?.at === 'graduate' && <p className="mt-4 text-sm leading-relaxed text-down">{error.text}</p>}
+            {error?.at === 'graduate' ? (
+              <p className="mt-4 text-sm leading-relaxed text-down">{error.text}</p>
+            ) : complete && !curve.graduated && graduateProblem ? (
+              <p className="mt-4 text-sm leading-relaxed text-down">{graduateProblem}</p>
+            ) : null}
             <details className="mt-4">
               <summary className="cursor-pointer text-xs text-chalk-500 hover:text-chalk-200">Change the description, the website or the X link</summary>
               <CoinDetailsForm uri={OUR_LINK} disabled={busy !== null} />
@@ -916,12 +1036,19 @@ export function LaunchConsole({ address }: { address: string }) {
               <span>I have checked the name, the symbol, the description, the links and the first buy. A launch cannot be undone, and anybody can trade the moment it lands.</span>
             </label>
 
-            {unseen && (
+            {launchOnItsWay ? (
               <p className="mt-4 text-sm leading-relaxed text-warn">
-                A launch was started from this browser and the chain does not show it. If you approved it a moment ago, wait a minute before trying again, or you may launch two.
+                A launch was started from this browser and the chain does not show it yet. Launching is held until it lands or can no longer land, which takes two minutes at
+                most, so that two coins are never launched.
               </p>
-            )}
-            {(error?.at === 'launch' || (settings && launchProblem && (firstBuy.trim() !== '' || checked))) && (
+            ) : launchDead ? (
+              <p className="mt-4 text-sm leading-relaxed text-warn">
+                The launch started from this browser did not land, and it no longer can. No coin was launched. Launching again is safe.
+              </p>
+            ) : unseen ? (
+              <p className="mt-4 text-sm leading-relaxed text-warn">The chain shows no curve at that address. Check that it is the curve&rsquo;s address, not the token&rsquo;s.</p>
+            ) : null}
+            {(error?.at === 'launch' || (settings && launchProblem && !launchOnItsWay && (firstBuy.trim() !== '' || checked))) && (
               <p className="mt-4 text-sm leading-relaxed text-down">{error?.at === 'launch' ? error.text : launchProblem}</p>
             )}
             <div className="mt-5 flex flex-wrap items-center gap-4">

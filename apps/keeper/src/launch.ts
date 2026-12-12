@@ -46,11 +46,25 @@ export const LAUNCH_KV = {
   refused: 'launch_refused',
   /** 'yes' while the keeper would take a launch; otherwise one sentence saying why not. */
   listening: 'launch_listening',
+  /**
+   * The collector wallet this keeper trusts: a public address. The API reads it to turn away, at the
+   * door, anything that wallet did not sign. The keeper still checks every request itself.
+   */
+  signer: 'launch_signer',
 } as const;
+
+/** Tells the API whose signature to look for, or that there is nobody's. */
+export function announceSigner(db: Pick<Store, 'kvSet' | 'kvDel'>, cfg: KeeperConfig): void {
+  const collector = cfg.mode === 'demo' ? null : cfg.collector.collectorAddress;
+  if (collector) db.kvSet(LAUNCH_KV.signer, collector);
+  else db.kvDel(LAUNCH_KV.signer);
+}
 
 /** More requests than this waiting means somebody is flooding: the API takes no more until the keeper has read them. */
 export const MAX_WAITING = 20;
 const PER_TICK = 5;
+/** How many waiting requests one look reads. Far more than the API lets wait, so none is left unread behind others. */
+const READ_PER_TICK = 200;
 /** How long a request that cannot be checked yet is kept. A curve is on the chain for good well within this. */
 const TRY_TTL_MS = 120_000;
 
@@ -97,7 +111,8 @@ export function withLaunch(cfg: KeeperConfig, record: LaunchRecord | null): Keep
   return {
     ...cfg,
     tokenAddress: record.token,
-    curveAddress: cfg.curveAddress ?? record.curve,
+    // The token and its curve were checked on the chain as a pair, so they are taken as a pair.
+    curveAddress: record.curve,
     buyUrl: cfg.buyUrl ?? buyLinkFor(record.token),
     excludeAddresses: [...new Set([...cfg.excludeAddresses, record.token, record.curve])],
   };
@@ -153,6 +168,7 @@ export class LaunchWatcher {
   /** Says in the database whether this keeper is listening, for the API to pass on. */
   announce(): void {
     this.o.db.kvSet(LAUNCH_KV.listening, LaunchWatcher.notListening(this.o.cfg) ?? 'yes');
+    announceSigner(this.o.db, this.o.cfg);
   }
 
   private refuse(curve: string, reason: string): void {
@@ -166,7 +182,19 @@ export class LaunchWatcher {
     const { cfg, db, clock, log, check } = this.o;
     const collector = cfg.collector.collectorAddress;
     if (LaunchWatcher.notListening(cfg) !== null || !collector) return null;
-    const rows = db.all<{ key: string; value: string }>('SELECT key, value FROM meta_kv WHERE key LIKE ? ORDER BY key LIMIT ?', `${LAUNCH_KV.tryPrefix}%`, PER_TICK);
+    // The file is the truth. If the keeper before this one took the launch while this one was still
+    // waiting to start, this one was started without the token: it takes it from the file now.
+    const already = readLaunch(cfg);
+    if (already && withLaunch(cfg, already) !== cfg) {
+      db.run('DELETE FROM meta_kv WHERE key LIKE ?', `${LAUNCH_KV.tryPrefix}%`);
+      db.kvSet(LAUNCH_KV.listening, 'The keeper already has its token.');
+      log.info('a launch was already saved beside the database: taking it', { token: already.token, curve: already.curve });
+      return already;
+    }
+    // Every waiting request is read, and the signature is looked at first: it costs nothing. So requests
+    // nobody signed are gone at once and cannot stand in front of the real one. Only signed ones reach the chain.
+    const rows = db.all<{ key: string; value: string }>('SELECT key, value FROM meta_kv WHERE key LIKE ? ORDER BY key LIMIT ?', `${LAUNCH_KV.tryPrefix}%`, READ_PER_TICK);
+    let asked = 0;
     for (const row of rows) {
       const curve = row.key.slice(LAUNCH_KV.tryPrefix.length);
       let sent: { token?: unknown; signature?: unknown; at?: unknown } = {};
@@ -185,6 +213,8 @@ export class LaunchWatcher {
         this.refuse(curve, 'The request was not signed by the collector wallet.');
         continue;
       }
+      if (asked >= PER_TICK) continue;
+      asked++;
       let problem: string | null;
       try {
         problem = await check(token, curve);
@@ -205,7 +235,13 @@ export class LaunchWatcher {
         continue;
       }
       const record: LaunchRecord = { network: cfg.network, token, curve, savedAt: clock.now() };
-      writeLaunch(cfg, record);
+      try {
+        writeLaunch(cfg, record);
+      } catch (e) {
+        // A full disk or a volume that cannot be written. Said on the page, so it is not left waiting for nothing.
+        this.refuse(curve, `The keeper could not save the launch: ${errMsg(e)}`);
+        continue;
+      }
       db.run('DELETE FROM meta_kv WHERE key LIKE ?', `${LAUNCH_KV.tryPrefix}%`);
       db.kvDel(LAUNCH_KV.refused);
       db.kvSet(LAUNCH_KV.listening, 'The keeper already has its token.');

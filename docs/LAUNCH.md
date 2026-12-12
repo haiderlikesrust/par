@@ -125,4 +125,3 @@ Known limits that stay:
 - The withdrawal check reads at most 3,000 of the vault's transactions per look; beyond that it stops with an error rather than guess.
 - Jupiter's program runs inside one instruction the keeper cannot read beforehand. The swap is simulated and capped at `COLLECT_MAX_ORDER_USD`; a simulation is not the real run.
 - If the buy that completes the curve brings more SOL than the curve needs, the extra waits on the curve as a surplus. The keeper does not claim it; it would have to be withdrawn by hand.
-- The promo film in `promo/` is still Parry's.
