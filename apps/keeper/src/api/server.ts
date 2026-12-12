@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { alertRoutes, startAlerts } from '../alerts';
 import type { KeeperConfig } from '../config';
 import { HintWriter, LaunchNoteWriter, openReadOnly, type Store } from '../db';
 import { readLaunch, type LaunchRecord } from '../launch';
@@ -20,7 +21,7 @@ const RETRY_OPEN_MS = 2_000;
  * keeper has created the database (answering 503) and picks the file up as
  * soon as it exists.
  */
-export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
+export function startApi(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv = process.env): Promise<ApiHandle> {
   let store: Store | null = null;
   let hints: HintWriter | null = null;
   let lastTry = 0;
@@ -65,6 +66,10 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
   };
 
   const app = createApp({ cfg, db, hint, launch, launchTry, coinTry });
+  // Alerts on Telegram, when a bot token is set for this process. They read through the same read-only
+  // handle and write only to a database of their own; with no token this is two inert lines.
+  const alerts = startAlerts({ cfg, log: log.child('alerts'), db, env });
+  alertRoutes(app, { cfg, bot: alerts.bot });
   db();
 
   return new Promise<ApiHandle>((resolve, reject) => {
@@ -74,12 +79,16 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
         port: info.port,
         stop: () =>
           new Promise<void>((done) => {
+            // The bot first: it reads through `store`, which is closed below.
+            const quiet = alerts.stop().catch(() => undefined);
             server.close(() => {
-              store?.close();
-              hints?.close();
-              notes?.close();
-              coinNotes?.close();
-              done();
+              void quiet.then(() => {
+                store?.close();
+                hints?.close();
+                notes?.close();
+                coinNotes?.close();
+                done();
+              });
             });
             // Keep-alive connections would otherwise hold the port open.
             (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
@@ -88,6 +97,7 @@ export function startApi(cfg: KeeperConfig, log: Logger): Promise<ApiHandle> {
     });
     server.on('error', (e: Error) => {
       log.error('API failed to start', { error: e.message });
+      void alerts.stop().catch(() => undefined);
       reject(e);
     });
   });

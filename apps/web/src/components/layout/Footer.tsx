@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { BRAND } from '@app/shared';
 import { Logo } from '@/components/brand/Logo';
 import { XIcon } from '@/components/ui/icons';
+import { StatusLine } from './StatusLine';
 import { METEORA_URL, ORDERLY_URL, SOLANA_URL, X_HANDLE, X_URL } from '@/lib/env';
 
 const link = 'text-chalk-400 transition-colors hover:text-chalk-100';
@@ -26,6 +27,9 @@ export function Footer() {
           <Link href="/radar" className={link}>Radar</Link>
           <Link href="/rescue" className={link}>Rescue</Link>
           <Link href="/queue" className={link}>Refund queue</Link>
+          <Link href="/me" className={link}>My {BRAND.name}</Link>
+          <Link href="/proof" className={link}>Proof</Link>
+          <Link href="/leaders" className={link}>Leaderboard</Link>
           <Link href="/docs" className={link}>Docs</Link>
         </nav>
 
@@ -47,6 +51,13 @@ export function Footer() {
       </div>
 
       <div className="hairline mx-auto max-w-6xl" aria-hidden="true" />
+      {/* Whether the keeper is running, on every page: nobody should have to go looking for it. */}
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 pt-4">
+        <StatusLine className="!text-xs" />
+        <Link href="/proof" className="shrink-0 text-xs text-chalk-400 underline decoration-deep-500 underline-offset-4 hover:text-chalk-100 hover:decoration-signal">
+          See every payment
+        </Link>
+      </div>
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-1 px-5 py-4 text-xs text-chalk-500">
         <span>{BRAND.name} · {BRAND.cashtag}</span>
         <span>Not advice · Trade what you can lose</span>

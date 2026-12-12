@@ -6,11 +6,14 @@ import type {
   CoinRequest,
   CoinResponse,
   ConfigResponse,
+  DailyResponse,
   HealthResponse,
   LaunchRequest,
   LaunchResponse,
+  LeadersResponse,
   PoolResponse,
   PositionsResponse,
+  ProofResponse,
   QueueResponse,
   RescuesResponse,
   TokenResponse,
@@ -33,7 +36,7 @@ async function get<T>(path: string): Promise<T> {
  * hydrates late could find data already in the cache (fetched by the header
  * a moment earlier) and render something the server never sent.
  */
-function useKeeperQuery<T>(options: UseQueryOptions<T, Error, T, readonly unknown[]>): UseQueryResult<T, Error> {
+export function useKeeperQuery<T>(options: UseQueryOptions<T, Error, T, readonly unknown[]>): UseQueryResult<T, Error> {
   const mounted = useMounted();
   const query = useQuery(options);
   if (!mounted) {
@@ -136,6 +139,33 @@ export function useActivity(limit = 30) {
     queryKey: ['keeper', 'activity', limit],
     queryFn: () => get<ActivityResponse>(`/v1/activity?limit=${limit}`),
     refetchInterval: FAST,
+  });
+}
+
+/** Every payment out of the payout wallet, newest first, with the totals they add up to. */
+export function useProof(limit = 50) {
+  return useKeeperQuery({
+    queryKey: ['keeper', 'proof', limit],
+    queryFn: () => get<ProofResponse>(`/v1/proof?limit=${limit}`),
+    refetchInterval: FAST,
+  });
+}
+
+/** The pool's work by UTC day, newest first. */
+export function useDaily(days = 30) {
+  return useKeeperQuery({
+    queryKey: ['keeper', 'daily', days],
+    queryFn: () => get<DailyResponse>(`/v1/daily?days=${days}`),
+    refetchInterval: SLOW,
+  });
+}
+
+/** The boards. `days` is the window; null is everything since the start. */
+export function useLeaders(days: number | null) {
+  return useKeeperQuery({
+    queryKey: ['keeper', 'leaders', days],
+    queryFn: () => get<LeadersResponse>(days === null ? '/v1/leaders' : `/v1/leaders?days=${days}`),
+    refetchInterval: SLOW,
   });
 }
 

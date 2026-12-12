@@ -157,87 +157,128 @@ function Table({
   // Entry and size are the first to go on a narrow laptop, so the table still fits without scrolling there.
   const wide = 'hidden xl:table-cell';
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[840px] text-left text-[13px]">
-        <thead>
-          <tr className="eyebrow text-[10px]">
-            <th className={cx(th, 'pl-5')}>Wallet</th>
-            <th className={th}>Market</th>
-            <th className={cx(th, 'text-right')}>To liq.</th>
-            <th
-              className={cx(th, 'cursor-help text-right')}
-              title="Orderly’s own estimate. On cross margin the whole account backs the position, so it can be far from the entry price even at high leverage."
-            >
-              Liq. price
-            </th>
-            <th className={cx(th, 'text-right')}>Mark</th>
-            <th className={cx(th, wide, 'text-right')}>Entry</th>
-            <th className={cx(th, wide, 'text-right')}>Size</th>
-            <th className={cx(th, 'text-right')}>Value</th>
-            <th className={cx(th, 'text-right')}>PnL</th>
-            <th className={cx(th, 'pr-5')}>Pool</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((p) => {
-            const key = positionKey(p);
-            const long = p.side === 'long';
-            const own = !!mine && p.address === mine;
-            const pnl = pnlOf(p);
-            return (
-              <tr
-                key={key}
-                onMouseEnter={() => onActive(key)}
-                onMouseLeave={() => onActive(null)}
-                className={cx(
-                  'border-t border-deep-700/70 transition-colors',
-                  own ? 'bg-signal-900/50' : active === key ? 'bg-white/[0.035]' : 'hover:bg-white/[0.025]',
-                )}
-              >
-                <td className="py-3 pr-3 pl-5 whitespace-nowrap">
-                  <Link
-                    href={`/rescue?address=${encodeURIComponent(p.address)}`}
-                    className="num text-chalk-200 underline decoration-transparent underline-offset-4 hover:text-chalk-100 hover:decoration-deep-500"
-                    title="See this wallet’s cover"
-                  >
-                    {shortAddr(p.address, 4, 4)}
-                  </Link>
-                  {own && <span className="ml-2 rounded-xs bg-signal px-1.5 py-0.5 text-[10px] font-semibold text-signal-ink">You</span>}
-                  <TierPill tier={p.tier} className="ml-2 align-middle" />
-                </td>
-                <td className="px-3 py-3 whitespace-nowrap">
-                  <Link
-                    href={`/trade/${encodeURIComponent(p.coin)}`}
-                    className="font-medium text-chalk-100 hover:text-signal-400"
-                    title={`Open ${p.coin} in the terminal`}
-                  >
-                    {p.coin}
-                  </Link>{' '}
-                  <span className="text-[12px]">
+    <>
+      {/* A phone has no room for ten columns: there each position is two lines, the distance first. */}
+      <ol className="divide-y divide-deep-700/70 border-t border-deep-700/70 sm:hidden">
+        {items.map((p) => {
+          const own = !!mine && p.address === mine;
+          const pnl = pnlOf(p);
+          return (
+            <li key={positionKey(p)} className={cx('flex items-center gap-3.5 px-5 py-3', own && 'bg-signal-900/50')}>
+              <span className={cx('num w-[3.75rem] shrink-0 text-right text-base', distanceTone(p.distancePct, line))}>
+                {dist(p.distancePct)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2 text-[13px]">
+                  <span className="truncate">
+                    <Link href={`/trade/${encodeURIComponent(p.coin)}`} className="font-medium text-chalk-100">
+                      {p.coin}
+                    </Link>{' '}
                     <SideTag p={p} />
                     {p.margin === 'isolated' && <span className="text-chalk-500"> · isolated</span>}
                   </span>
-                </td>
-                <td className={cx('num px-3 py-3 text-right', distanceTone(p.distancePct, line))}>{dist(p.distancePct)}</td>
-                <td className="num px-3 py-3 text-right text-chalk-300">{p.liqPx != null ? fmtPx(p.liqPx) : '—'}</td>
-                <td className="num px-3 py-3 text-right text-chalk-200">{p.markPx != null ? fmtPx(p.markPx) : '—'}</td>
-                <td className={cx('num px-3 py-3 text-right text-chalk-300', wide)}>{p.entryPx != null ? fmtPx(p.entryPx) : '—'}</td>
-                <td className={cx('num px-3 py-3 text-right', wide, long ? 'text-up' : 'text-down')}>{fmtSize(p.size, 5)}</td>
-                <td className="num px-3 py-3 text-right text-chalk-100">{fmtUsd(p.valueUsd, { decimals: 0 })}</td>
-                <td className={cx('num px-3 py-3 text-right', pnl == null ? 'text-chalk-500' : toneOf(pnl, 2, 'text-chalk-300'))}>
-                  {pnl != null ? fmtUsd(pnl, { sign: true }) : '—'}
-                </td>
-                <td className="py-3 pr-5 pl-3">
-                  <Pill tone={REACH_TONE[p.reach]} dot>
+                  <span className="num shrink-0 text-chalk-100">{fmtUsd(p.valueUsd, { decimals: 0 })}</span>
+                </span>
+                <span className="mt-0.5 flex items-baseline justify-between gap-2 text-[11px] text-chalk-500">
+                  <span className="truncate">
+                    <Link href={`/rescue?address=${encodeURIComponent(p.address)}`} className="num text-chalk-400">
+                      {shortAddr(p.address, 4, 4)}
+                    </Link>
+                    {own && <span className="ml-1.5 rounded-xs bg-signal px-1 py-px text-[10px] font-semibold text-signal-ink">You</span>}
+                    {' · '}
                     {REACH_LABEL[p.reach]}
-                  </Pill>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                  </span>
+                  <span className={cx('num shrink-0', pnl == null ? 'text-chalk-500' : toneOf(pnl, 2, 'text-chalk-400'))}>
+                    {pnl != null ? fmtUsd(pnl, { sign: true }) : '—'}
+                  </span>
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="hidden overflow-x-auto sm:block">
+        <table className="w-full min-w-[840px] text-left text-[13px]">
+          <thead>
+            <tr className="eyebrow text-[10px]">
+              <th className={cx(th, 'pl-5')}>Wallet</th>
+              <th className={th}>Market</th>
+              <th className={cx(th, 'text-right')}>To liq.</th>
+              <th
+                className={cx(th, 'cursor-help text-right')}
+                title="Orderly’s own estimate. On cross margin the whole account backs the position, so it can be far from the entry price even at high leverage."
+              >
+                Liq. price
+              </th>
+              <th className={cx(th, 'text-right')}>Mark</th>
+              <th className={cx(th, wide, 'text-right')}>Entry</th>
+              <th className={cx(th, wide, 'text-right')}>Size</th>
+              <th className={cx(th, 'text-right')}>Value</th>
+              <th className={cx(th, 'text-right')}>PnL</th>
+              <th className={cx(th, 'pr-5')}>Pool</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((p) => {
+              const key = positionKey(p);
+              const long = p.side === 'long';
+              const own = !!mine && p.address === mine;
+              const pnl = pnlOf(p);
+              return (
+                <tr
+                  key={key}
+                  onMouseEnter={() => onActive(key)}
+                  onMouseLeave={() => onActive(null)}
+                  className={cx(
+                    'border-t border-deep-700/70 transition-colors',
+                    own ? 'bg-signal-900/50' : active === key ? 'bg-white/[0.035]' : 'hover:bg-white/[0.025]',
+                  )}
+                >
+                  <td className="py-3 pr-3 pl-5 whitespace-nowrap">
+                    <Link
+                      href={`/rescue?address=${encodeURIComponent(p.address)}`}
+                      className="num text-chalk-200 underline decoration-transparent underline-offset-4 hover:text-chalk-100 hover:decoration-deep-500"
+                      title="See this wallet’s cover"
+                    >
+                      {shortAddr(p.address, 4, 4)}
+                    </Link>
+                    {own && <span className="ml-2 rounded-xs bg-signal px-1.5 py-0.5 text-[10px] font-semibold text-signal-ink">You</span>}
+                    <TierPill tier={p.tier} className="ml-2 align-middle" />
+                  </td>
+                  <td className="px-3 py-3 whitespace-nowrap">
+                    <Link
+                      href={`/trade/${encodeURIComponent(p.coin)}`}
+                      className="font-medium text-chalk-100 hover:text-signal-400"
+                      title={`Open ${p.coin} in the terminal`}
+                    >
+                      {p.coin}
+                    </Link>{' '}
+                    <span className="text-[12px]">
+                      <SideTag p={p} />
+                      {p.margin === 'isolated' && <span className="text-chalk-500"> · isolated</span>}
+                    </span>
+                  </td>
+                  <td className={cx('num px-3 py-3 text-right', distanceTone(p.distancePct, line))}>{dist(p.distancePct)}</td>
+                  <td className="num px-3 py-3 text-right text-chalk-300">{p.liqPx != null ? fmtPx(p.liqPx) : '—'}</td>
+                  <td className="num px-3 py-3 text-right text-chalk-200">{p.markPx != null ? fmtPx(p.markPx) : '—'}</td>
+                  <td className={cx('num px-3 py-3 text-right text-chalk-300', wide)}>{p.entryPx != null ? fmtPx(p.entryPx) : '—'}</td>
+                  <td className={cx('num px-3 py-3 text-right', wide, long ? 'text-up' : 'text-down')}>{fmtSize(p.size, 5)}</td>
+                  <td className="num px-3 py-3 text-right text-chalk-100">{fmtUsd(p.valueUsd, { decimals: 0 })}</td>
+                  <td className={cx('num px-3 py-3 text-right', pnl == null ? 'text-chalk-500' : toneOf(pnl, 2, 'text-chalk-300'))}>
+                    {pnl != null ? fmtUsd(pnl, { sign: true }) : '—'}
+                  </td>
+                  <td className="py-3 pr-5 pl-3">
+                    <Pill tone={REACH_TONE[p.reach]} dot>
+                      {REACH_LABEL[p.reach]}
+                    </Pill>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

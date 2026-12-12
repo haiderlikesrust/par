@@ -269,8 +269,8 @@ function AccountMenu({ address }: { address: string }) {
           </div>
 
           <div className="p-1.5">
-            <Link href="/rescue" className={item} onClick={() => setOpen(false)} role="menuitem">
-              My cover
+            <Link href="/me" className={item} onClick={() => setOpen(false)} role="menuitem">
+              My {BRAND.name}
             </Link>
             <Link href="/queue" className={item} onClick={() => setOpen(false)} role="menuitem">
               Refund queue

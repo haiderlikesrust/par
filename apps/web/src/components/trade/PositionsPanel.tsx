@@ -14,8 +14,10 @@ import { cx, fmtDate, fmtPct, fmtPx, fmtSize, fmtUsd, toneOf } from '@/lib/forma
 import { pct, type Rules } from '@/lib/rules';
 import type { AccountStage } from '@/lib/venue/account';
 import { explainError } from '@/lib/venue/errors';
+import type { MarginAlarm } from '@/lib/venue/margin';
 import { useRulesOf } from '@/lib/venue/markets';
 import type { AccountRisk, LivePosition } from '@/lib/venue/risk';
+import { TpSlDialog } from './TpSlDialog';
 
 type Tab = 'positions' | 'orders' | 'history';
 
@@ -105,8 +107,28 @@ function cardOf(p: LivePosition): CardData {
   };
 }
 
-function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; covered: boolean }) {
+const keyOf = (p: LivePosition): string => `${p.symbol}:${p.margin}`;
+
+/** The small buttons at the end of a position's row. */
+const ROW_BUTTON = 'h-6 rounded-xs border px-2 text-xs font-medium whitespace-nowrap transition-colors';
+
+function Positions({
+  risk,
+  book,
+  covered,
+  alarm,
+  onAddMargin,
+}: {
+  risk: AccountRisk;
+  book: Rules;
+  covered: boolean;
+  alarm: MarginAlarm;
+  onAddMargin: () => void;
+}) {
   const [card, setCard] = useState<CardData | null>(null);
+  // Kept by name, not as a copy: the dialog shows the position as it is now, and closes if it is gone.
+  const [tpslKey, setTpslKey] = useState<string | null>(null);
+  const tpslOf = tpslKey ? (risk.positions.find((p) => keyOf(p) === tpslKey) ?? null) : null;
 
   return (
     <>
@@ -129,6 +151,15 @@ function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; co
                 </Hint>
               </span>
             </th>
+            <th className={cx(TH, 'text-right')}>
+              <span className="inline-flex items-center gap-1.5">
+                TP / SL
+                <Hint>
+                  A take-profit and a stop-loss for the whole position. They rest at Orderly and close the position at
+                  market when the mark price reaches them, with this page open or not.
+                </Hint>
+              </span>
+            </th>
             <th className={cx(TH, 'text-right')}>PnL</th>
             <th className={TH} />
           </tr>
@@ -138,8 +169,10 @@ function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; co
             const long = p.qty > 0;
             const dp = p.rules?.pxDecimals;
             const refundOnly = p.margin === 'isolated' || risk.canRescue === false;
+            const tp = p.raw.full_tp_sl?.tp_trigger_price;
+            const sl = p.raw.full_tp_sl?.sl_trigger_price;
             return (
-              <tr key={`${p.symbol}:${p.margin}`} className="border-b border-deep-800 hover:bg-deep-850">
+              <tr key={keyOf(p)} className="border-b border-deep-800 hover:bg-deep-850">
                 <td className={cx(TD, 'font-sans')}>
                   <Link href={`/trade/${encodeURIComponent(p.coin)}`} className="flex items-center gap-2 hover:text-chalk-100">
                     <CoinLogo coin={p.coin} size={18} />
@@ -158,12 +191,58 @@ function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; co
                 <td className={cx(TD, 'text-right', refundOnly ? 'text-chalk-500' : covered ? 'text-signal-400' : 'text-chalk-300')}>
                   {refundOnly ? 'Refund only' : fmtPx(p.linePx, dp)}
                 </td>
+                <td className={cx(TD, 'text-right')}>
+                  <button
+                    type="button"
+                    onClick={() => setTpslKey(keyOf(p))}
+                    aria-haspopup="dialog"
+                    aria-label={`Take profit and stop loss for ${p.coin}: ${tp ? `take profit ${fmtPx(tp, dp)}` : 'no take profit'}, ${sl ? `stop loss ${fmtPx(sl, dp)}` : 'no stop loss'}. Change`}
+                    title="Set or change the take profit and stop loss"
+                    className={cx(ROW_BUTTON, 'num border-deep-600 hover:border-deep-500', tp || sl ? '' : 'font-sans text-chalk-300 hover:text-chalk-100')}
+                  >
+                    {tp || sl ? (
+                      <>
+                        <span className={tp ? 'text-up' : 'text-chalk-500'}>{tp ? fmtPx(tp, dp) : '—'}</span>
+                        <span className="mx-1 text-chalk-500">/</span>
+                        <span className={sl ? 'text-down' : 'text-chalk-500'}>{sl ? fmtPx(sl, dp) : '—'}</span>
+                      </>
+                    ) : (
+                      'Set'
+                    )}
+                  </button>
+                </td>
                 <td className={cx(TD, 'text-right', toneOf(p.unrealizedPnl))}>
                   {fmtUsd(p.unrealizedPnl, { sign: true })}
                   <span className="ml-1.5 text-[11px] opacity-80">{fmtPct(p.roi * 100, 1, true)}</span>
                 </td>
                 <td className={cx(TD, 'text-right')}>
                   <span className="inline-flex items-center gap-2">
+                    {/* Cross only: a deposit stands behind every cross position, and reaches no isolated one. */}
+                    {p.margin === 'cross' && (
+                      <button
+                        type="button"
+                        onClick={onAddMargin}
+                        aria-haspopup="dialog"
+                        title={
+                          alarm === 'calm'
+                            ? 'Deposit USDC to put more margin behind your cross positions'
+                            : alarm === 'line'
+                              ? `The account is ${pct(book.cfg.triggerBufferPct)} from liquidation or closer. Deposit USDC to add margin yourself`
+                              : `The account has less than ${pct(book.cfg.targetBufferPct)} of room before liquidation. Deposit USDC to add margin`
+                        }
+                        className={cx(
+                          ROW_BUTTON,
+                          'font-sans',
+                          alarm === 'line'
+                            ? 'border-warn bg-warn font-semibold text-deep-950 hover:brightness-110'
+                            : alarm === 'near'
+                              ? 'border-warn/60 text-warn hover:border-warn'
+                              : 'border-deep-600 text-chalk-300 hover:border-deep-500 hover:text-chalk-100',
+                        )}
+                      >
+                        Add margin
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setCard(cardOf(p))}
@@ -182,6 +261,7 @@ function Positions({ risk, book, covered }: { risk: AccountRisk; book: Rules; co
         </tbody>
       </table>
       <PnlCardDialog data={card} onClose={() => setCard(null)} />
+      <TpSlDialog position={tpslOf} onClose={() => setTpslKey(null)} />
     </>
   );
 }
@@ -340,12 +420,18 @@ export function PositionsPanel({
   risk,
   book,
   covered,
+  alarm,
+  onAddMargin,
 }: {
   stage: AccountStage;
   risk: AccountRisk;
   book: Rules;
   /** Whether the keeper says this wallet is covered now. */
   covered: boolean;
+  /** How close the cross account is to the point where the pool would act: it colours "Add margin". */
+  alarm: MarginAlarm;
+  /** Opens the deposit, with the amount that restores the account's room typed in when it is short. */
+  onAddMargin: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('positions');
   const ready = stage === 'ready';
@@ -365,7 +451,7 @@ export function PositionsPanel({
       risk.positions.length === 0 ? (
         <Empty title={risk.loading ? 'Loading positions…' : 'No open positions'} className="py-8" />
       ) : (
-        <Positions risk={risk} book={book} covered={covered} />
+        <Positions risk={risk} book={book} covered={covered} alarm={alarm} onAddMargin={onAddMargin} />
       );
   } else if (tab === 'orders') {
     body = (

@@ -2,7 +2,7 @@
 
 import { useAccount, useChains, useDeposit, useWithdraw } from '@orderly.network/hooks';
 import type { API } from '@orderly.network/types';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { ArrowUpRight } from '@/components/ui/icons';
 import { Modal, Tabs } from '@/components/ui/primitives';
@@ -13,6 +13,17 @@ import { expectBalanceChange } from '@/lib/venue/balance';
 import { explainError } from '@/lib/venue/errors';
 
 export type FundsTab = 'deposit' | 'withdraw';
+
+/**
+ * A deposit the dialog opens with already typed, and one sentence on where the
+ * figure came from. It is a suggestion: the field stays editable and nothing is
+ * sent until the button is pressed and the wallet signs.
+ */
+export interface DepositSuggestion {
+  /** USDC, as it should appear in the field. */
+  amount: string;
+  why: string;
+}
 
 /** Orderly's own tap for play money on its test network. It pays straight into the trading account. */
 const TEST_FAUCET = 'https://testnet-operator-sol.orderly.org/v1/faucet/usdc';
@@ -136,7 +147,7 @@ function tapAnswer(message: string | undefined): string {
   return `Orderly’s test tap said: ${first.length > 120 ? `${first.slice(0, 117)}…` : first}`;
 }
 
-function Deposit({ address, usdc }: { address: string; usdc: UsdcOnSolana }) {
+function Deposit({ address, usdc, suggestion }: { address: string; usdc: UsdcOnSolana; suggestion?: DepositSuggestion }) {
   const { balance, quantity, setQuantity, depositFee, deposit } = useDeposit({
     address: usdc.mint,
     decimals: usdc.decimals,
@@ -149,6 +160,14 @@ function Deposit({ address, usdc }: { address: string; usdc: UsdcOnSolana }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ amount: string; sig?: string } | null>(null);
   const [tap, setTap] = useState<'idle' | 'busy' | 'ok' | string>('idle');
+
+  // The suggested amount is typed once, as the dialog opens. After that the field is the trader's.
+  const typed = useRef(false);
+  useEffect(() => {
+    if (typed.current || !suggestion) return;
+    typed.current = true;
+    setQuantity(suggestion.amount);
+  }, [suggestion, setQuantity]);
 
   const wallet = balance == null ? null : Number(balance);
   const amount = Number(quantity) || 0;
@@ -199,6 +218,10 @@ function Deposit({ address, usdc }: { address: string; usdc: UsdcOnSolana }) {
         <p className="text-[13px] leading-relaxed text-chalk-400">
           Moves USDC from your Solana wallet into your trading account on Orderly. You can withdraw it again at any time.
         </p>
+      )}
+
+      {suggestion && !done && (
+        <p className="mt-3 border-l-2 border-warn/60 py-0.5 pl-3 text-xs leading-relaxed text-chalk-300">{suggestion.why}</p>
       )}
 
       <div className="mt-4">
@@ -397,6 +420,7 @@ export function FundsDialog({
   onClose,
   address,
   book,
+  suggestion,
 }: {
   open: boolean;
   tab: FundsTab;
@@ -404,6 +428,8 @@ export function FundsDialog({
   onClose: () => void;
   address: string | undefined;
   book: Rules;
+  /** Set when the dialog is opened to add margin: the deposit tab starts with this amount typed. */
+  suggestion?: DepositSuggestion;
 }) {
   const usdc = useUsdcOnSolana();
   return (
@@ -420,7 +446,7 @@ export function FundsDialog({
       {/* Mounted only while open and connected: each opening starts clean, and the hooks have a wallet to ask. */}
       {open && address ? (
         tab === 'deposit' ? (
-          <Deposit key="deposit" address={address} usdc={usdc} />
+          <Deposit key="deposit" address={address} usdc={usdc} suggestion={suggestion} />
         ) : (
           <Withdraw key="withdraw" address={address} usdc={usdc} book={book} />
         )

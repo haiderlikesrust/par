@@ -10,7 +10,7 @@
  * band across the top and the figures stand on plain dark below it. Either
  * way the art is placed so that its subject is never behind a number.
  */
-import { BRAND } from '@app/shared';
+import { BRAND, type QueueEntryView, type RescueView } from '@app/shared';
 import { fmtPx, fmtUsd, leanOf } from '@/lib/format';
 
 export type CardAspect = '16:9' | '4:3';
@@ -20,7 +20,9 @@ export const CARD_SIZE: Record<CardAspect, { width: number; height: number }> = 
   '4:3': { width: 1600, height: 1200 },
 };
 
-export interface CardData {
+/** A trade and how it is going. */
+export interface TradeCard {
+  kind?: 'trade';
   /** The market as a trader names it, for example `BTC-PERP`. */
   market: string;
   side: 'long' | 'short';
@@ -39,10 +41,57 @@ export interface CardData {
   at: number;
 }
 
+/** A top-up the pool sent into a holder's trading account. */
+export interface RescueCard {
+  kind: 'rescue';
+  /** The largest covered market at the time, for example `BTC-PERP`. Null: the account as a whole. */
+  market: string | null;
+  amountUsd: number;
+  /** The room that was left before liquidation when it was sent, in percent. */
+  roomLeftPct: number;
+  /** The tier's name, as shown on the site. */
+  tier: string | null;
+  /** When it was sent, in milliseconds. */
+  at: number;
+}
+
+/** A liquidation the pool is paying back. */
+export interface RefundCard {
+  kind: 'refund';
+  market: string | null;
+  paidUsd: number;
+  owedUsd: number;
+  lossUsd: number;
+  /** When the liquidation joined the line, in milliseconds. */
+  at: number;
+}
+
+export type CardData = TradeCard | RescueCard | RefundCard;
+
+/**
+ * What a card says, whatever it is about: a title with a chip beside it, one
+ * large figure, a line under it, and a last row of small label-and-value pairs.
+ */
+export interface CardFace {
+  title: string;
+  chip: string;
+  chipTone: string;
+  hero: string;
+  heroTone: string;
+  /** Under the large figure: a number with a few words beside it. Null: the words alone. */
+  amount: string | null;
+  note: string;
+  /** The last row. Empty: no such row. */
+  cells: [string, string][];
+  /** Which way the card leans. It picks the weather, and where the dot sits on the radar. */
+  mood: -1 | 0 | 1;
+}
+
 export interface CardOptions {
   aspect: CardAspect;
-  /** The result in dollars. Off shows the return alone, which gives away no size. */
+  /** A trade's result in dollars. Off shows the return alone, which gives away no size. */
   showAmount: boolean;
+  /** The last row: a trade's prices, or the detail of a rescue or a refund. */
   showPrices: boolean;
 }
 
@@ -69,7 +118,7 @@ interface Stage extends Box {
   band: boolean;
 }
 
-type Painter = (ctx: CanvasRenderingContext2D, stage: Stage, data: CardData) => void;
+type Painter = (ctx: CanvasRenderingContext2D, stage: Stage, mood: -1 | 0 | 1) => void;
 
 export interface CardStyle {
   id: string;
@@ -127,7 +176,7 @@ function mark(ctx: CanvasRenderingContext2D, x: number, y: number, height: numbe
 }
 
 /** The radar from the site: rings by distance to liquidation, and the ring where the pool steps in. */
-const radar: Painter = (ctx, stage, data) => {
+const radar: Painter = (ctx, stage, mood) => {
   // Beside the figures it is a whole scope; above them it is a large one, seen in part.
   const cx = stage.x + stage.w * (stage.band ? 0.74 : 0.8);
   const cy = stage.y + stage.h * (stage.band ? 0.58 : 0.5);
@@ -192,7 +241,7 @@ const radar: Painter = (ctx, stage, data) => {
     ? [[-2.2, 3.6], [-0.5, 2.5], [-1.3, 4.3], [-2.9, 2.2], [-0.2, 4.1]]
     : [[2.3, 3.6], [3.7, 2.4], [0.9, 4.3], [5.4, 3.1], [1.7, 1.8]];
   for (const [angle, at] of others) dot(angle, at, small, rgba('#ffffff', 0.34));
-  const ahead = leanOf(data.roePct) >= 0;
+  const ahead = mood >= 0;
   const own = ahead ? INK.up : INK.down;
   const bearing = stage.band ? -0.42 : 0.62;
   const reach = ahead ? (stage.band ? 3.2 : 3.8) : 1.3;
@@ -262,6 +311,7 @@ export function drawBackdrop(
   image: HTMLImageElement | null,
 ): void {
   const stage = stageOf(w, h);
+  const mood = moodOf(data);
   const ground = style.image ? INK.deep : INK.page;
   ctx.save();
   ctx.fillStyle = ground;
@@ -272,7 +322,7 @@ export function drawBackdrop(
   ctx.rect(stage.x, stage.y, stage.w, stage.h);
   ctx.clip();
   if (style.paint) {
-    style.paint(ctx, stage, data);
+    style.paint(ctx, stage, mood);
   } else if (image && image.naturalWidth > 0 && style.image) {
     // A little larger than it needs to be, so there is room to slide the subject to where the card wants it.
     const scale = Math.max(stage.w / image.naturalWidth, stage.h / image.naturalHeight) * 1.12;
@@ -340,6 +390,95 @@ export function fmtCardDate(at: number): string {
   return `${date}, ${time} UTC`;
 }
 
+/** A trade leans the way its return does. A rescue or a refund is money that arrived. */
+export function moodOf(data: CardData): -1 | 0 | 1 {
+  return data.kind === 'rescue' || data.kind === 'refund' ? 1 : leanOf(data.roePct);
+}
+
+/** The words and figures on a card, before any of it is drawn. */
+export function faceOf(data: CardData, options: Pick<CardOptions, 'showAmount' | 'showPrices'>): CardFace {
+  if (data.kind === 'rescue') {
+    const cells: [string, string][] = [['Room that was left', `${data.roomLeftPct.toFixed(2)}%`]];
+    if (data.tier) cells.push(['Tier', data.tier]);
+    return {
+      title: data.market ?? 'Account',
+      chip: 'Rescue',
+      chipTone: INK.signal,
+      // Orange: this is the pool acting.
+      hero: fmtUsd(data.amountUsd, { sign: true }),
+      heroTone: INK.signal,
+      amount: null,
+      note: 'Margin added by the pool, close to liquidation',
+      cells: options.showPrices ? cells : [],
+      mood: 1,
+    };
+  }
+  if (data.kind === 'refund') {
+    const full = data.owedUsd > 0 && data.paidUsd >= data.owedUsd;
+    const share = data.owedUsd > 0 ? Math.floor((data.paidUsd / data.owedUsd) * 100) : 0;
+    return {
+      title: data.market ?? 'Liquidation',
+      chip: 'Refund',
+      chipTone: INK.up,
+      hero: fmtUsd(data.paidUsd, { sign: true }),
+      heroTone: INK.up,
+      amount: null,
+      note: full ? 'Refunded in full after a liquidation' : `Refunded so far, of ${fmtUsd(data.owedUsd)} owed`,
+      cells: options.showPrices
+        ? [
+            ['Liquidation loss', fmtUsd(data.lossUsd)],
+            ['Refund', full ? 'Paid in full' : `${share}% paid`],
+          ]
+        : [],
+      mood: 1,
+    };
+  }
+  const lean = leanOf(data.roePct);
+  const state = data.closed ? 'realised' : 'unrealised';
+  return {
+    title: data.market,
+    chip: `${data.side === 'long' ? 'Long' : 'Short'}${data.leverage ? ` · ${data.leverage}×` : ''}`,
+    chipTone: data.side === 'long' ? INK.up : INK.down,
+    hero: fmtReturn(data.roePct),
+    heroTone: lean > 0 ? INK.up : lean < 0 ? INK.down : INK.white,
+    amount: options.showAmount ? fmtUsd(data.pnlUsd, { sign: true }) : null,
+    note: options.showAmount ? `${state} PnL` : `Return on margin, ${state}`,
+    cells: options.showPrices
+      ? [
+          ['Entry price', fmtPx(data.entryPx, data.pxDecimals)],
+          [data.closed ? 'Exit price' : 'Mark price', fmtPx(data.lastPx, data.pxDecimals)],
+        ]
+      : [],
+    mood: lean,
+  };
+}
+
+const marketOf = (coin: string | null): string | null => (coin ? `${coin}-PERP` : null);
+
+/** A rescue as the site lists it, as a card. */
+export function rescueCard(r: RescueView): RescueCard {
+  return {
+    kind: 'rescue',
+    market: marketOf(r.coin),
+    amountUsd: r.amountUsd,
+    roomLeftPct: r.bufferBeforePct,
+    tier: r.tier ? r.tier.charAt(0).toUpperCase() + r.tier.slice(1) : null,
+    at: r.ts,
+  };
+}
+
+/** A refund-queue entry as the site lists it, as a card. */
+export function refundCard(q: QueueEntryView): RefundCard {
+  return { kind: 'refund', market: marketOf(q.coin), paidUsd: q.paidUsd, owedUsd: q.owedUsd, lossUsd: q.lossUsd, at: q.ts };
+}
+
+/** The card in a sentence, for a screen reader. */
+export function cardLabel(data: CardData): string {
+  if (data.kind === 'rescue') return `Rescue card: ${fmtUsd(data.amountUsd)} added to ${data.market ?? 'the account'}`;
+  if (data.kind === 'refund') return `Refund card: ${fmtUsd(data.paidUsd)} refunded`;
+  return `Result card: ${data.market} ${data.side}, ${fmtReturn(data.roePct)}`;
+}
+
 /** The whole card. The canvas must already be the size `CARD_SIZE` gives for the aspect. */
 export function drawCard(
   ctx: CanvasRenderingContext2D,
@@ -354,8 +493,9 @@ export function drawCard(
   // One unit is a pixel on the wide card. The squarer card is narrower but taller, so its type gives up less.
   const u = (W / 1920) * (stage.band ? 1.14 : 1);
   const pad = Math.round(W * 0.05);
-  const lean = leanOf(data.roePct);
-  const tone = lean > 0 ? INK.up : lean < 0 ? INK.down : INK.white;
+  const face = faceOf(data, options);
+  const tone = face.heroTone;
+  const lastRow = face.cells.length > 0;
 
   ctx.save();
   ctx.clearRect(0, 0, W, H);
@@ -412,7 +552,7 @@ export function drawCard(
   const marketSize = 48 * u;
   const chipSize = 28 * u;
   const chipHeight = 52 * u;
-  const heroText = fmtReturn(data.roePct);
+  const heroText = face.hero;
   let heroSize = 244 * u;
   ctx.font = font(CARD_WEIGHT.hero, heroSize, fonts.display);
   spaced(-heroSize * 0.02);
@@ -435,13 +575,13 @@ export function drawCard(
   const rows = {
     market: chipHeight,
     hero: heroCap,
-    amount: (options.showAmount ? amountSize : noteSize) * 0.74,
-    prices: options.showPrices && !stage.band ? labelSize * 0.74 + 16 * u + valueSize * 0.74 : 0,
+    amount: (face.amount != null ? amountSize : noteSize) * 0.74,
+    prices: lastRow && !stage.band ? labelSize * 0.74 + 16 * u + valueSize * 0.74 : 0,
   };
   const gaps = {
     hero: 40 * u,
     amount: Math.max(36 * u, heroDrop + 20 * u),
-    prices: options.showPrices && !stage.band ? 56 * u : 0,
+    prices: lastRow && !stage.band ? 56 * u : 0,
   };
   const block = rows.market + gaps.hero + rows.hero + gaps.amount + rows.amount + gaps.prices + rows.prices;
   // Beside the art: centred between the header and the footer. Below it: centred in what the band leaves.
@@ -453,11 +593,11 @@ export function drawCard(
   ctx.font = font(600, marketSize, fonts.sans);
   ctx.fillStyle = INK.white;
   const marketCap = capOf() || marketSize * 0.72;
-  ctx.fillText(data.market, pad, y + (chipHeight + marketCap) / 2);
-  const marketWidth = ctx.measureText(data.market).width;
+  ctx.fillText(face.title, pad, y + (chipHeight + marketCap) / 2);
+  const marketWidth = ctx.measureText(face.title).width;
 
-  const sideTone = data.side === 'long' ? INK.up : INK.down;
-  const chip = `${data.side === 'long' ? 'Long' : 'Short'}${data.leverage ? ` · ${data.leverage}×` : ''}`;
+  const sideTone = face.chipTone;
+  const chip = face.chip;
   ctx.font = font(600, chipSize, fonts.sans);
   const chipWidth = ctx.measureText(chip).width + 44 * u;
   const chipX = pad + marketWidth + 26 * u;
@@ -480,31 +620,27 @@ export function drawCard(
   spaced(0);
   y += rows.hero + gaps.amount;
 
-  // The same result in dollars, or a word on what the percentage is of.
-  const state = data.closed ? 'realised' : 'unrealised';
-  if (options.showAmount) {
+  // The same result in dollars, or a word on what the large figure is.
+  if (face.amount != null) {
     ctx.font = font(500, amountSize, fonts.mono);
     ctx.fillStyle = INK.white;
-    const amount = fmtUsd(data.pnlUsd, { sign: true });
+    const amount = face.amount;
     const base = y + rows.amount;
     ctx.fillText(amount, pad, base);
     const amountWidth = ctx.measureText(amount).width;
     ctx.font = font(400, noteSize, fonts.sans);
     ctx.fillStyle = INK.mute;
-    ctx.fillText(`${state} PnL`, pad + amountWidth + 22 * u, base);
+    ctx.fillText(face.note, pad + amountWidth + 22 * u, base);
   } else {
     ctx.font = font(400, noteSize, fonts.sans);
     ctx.fillStyle = INK.mute;
-    ctx.fillText(`Return on margin, ${state}`, pad, y + rows.amount);
+    ctx.fillText(face.note, pad, y + rows.amount);
   }
   const amountBase = y + rows.amount;
   y += rows.amount + gaps.prices;
 
-  if (options.showPrices) {
-    const cells: [string, string][] = [
-      ['Entry price', fmtPx(data.entryPx, data.pxDecimals)],
-      [data.closed ? 'Exit price' : 'Mark price', fmtPx(data.lastPx, data.pxDecimals)],
-    ];
+  if (lastRow) {
+    const cells = face.cells;
     const widths = cells.map(([label, value]) => {
       ctx.font = font(400, labelSize, fonts.sans);
       const labelWidth = ctx.measureText(label).width;
@@ -529,9 +665,13 @@ export function drawCard(
   ctx.restore();
 }
 
-/** A name for the saved file: mayday-btc-perp-long-20261207.png. */
+/** A name for the saved file: mayday-btc-perp-long-20261207.png, or mayday-rescue-btc-perp-20261207.png. */
 export function cardFileName(data: CardData): string {
   const day = new Date(data.at).toISOString().slice(0, 10).replace(/-/g, '');
-  const market = data.market.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  return `${BRAND.name.toLowerCase()}-${market}-${data.side}-${day}.png`;
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const brand = BRAND.name.toLowerCase();
+  if (data.kind === 'rescue' || data.kind === 'refund') {
+    return `${brand}-${data.kind}${data.market ? `-${slug(data.market)}` : ''}-${day}.png`;
+  }
+  return `${brand}-${slug(data.market)}-${data.side}-${day}.png`;
 }

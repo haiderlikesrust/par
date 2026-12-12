@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import type {
   ActivityResponse,
   ConfigResponse,
+  DailyResponse,
   HealthResponse,
+  LeadersResponse,
   PoolResponse,
   PositionsResponse,
+  ProofResponse,
   QueueResponse,
   RescuesResponse,
   TokenResponse,
@@ -90,6 +93,24 @@ const queueEntry = z.strictObject({
   ts: z.number().int(),
 });
 const series = z.array(z.strictObject({ ts: z.number().int(), usd: num }));
+const positionItem = z.strictObject({
+  address: z.string(),
+  tier: tier.nullable(),
+  coin: z.string(),
+  side: z.enum(['long', 'short']),
+  size: num,
+  valueUsd: num,
+  entryPx: num.nullable(),
+  markPx: num.nullable(),
+  liqPx: num.nullable(),
+  distancePct: num.nullable(),
+  leverage: num.nullable(),
+  margin: z.enum(['cross', 'isolated']),
+  reach,
+  openedAt: z.number().int(),
+  checkedAt: z.number().int(),
+});
+const leaderRow = z.strictObject({ address: z.string().regex(ADDRESS), tier: tier.nullable(), amountUsd: num, count: z.number().int() });
 
 const schemas = {
   health: z.strictObject({
@@ -100,6 +121,8 @@ const schemas = {
     lastScanAt: z.number().nullable(),
     weightPerMin: z.number().nullable(),
     paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+    rescuesHeld: z.boolean(),
   }),
   config: z.strictObject({
     ...envelope,
@@ -181,6 +204,8 @@ const schemas = {
       .nullable(),
     rescues: z.array(rescueView),
     queue: z.array(queueEntry),
+    positions: z.array(positionItem),
+    totals: z.strictObject({ rescues: z.number().int(), rescuedUsd: num, refundedUsd: num, owedUsd: num }),
   }),
   rescues: z.strictObject({ ...envelope, items: z.array(rescueView), nextCursor: z.number().int().nullable() }),
   queue: z.strictObject({
@@ -212,26 +237,57 @@ const schemas = {
   }),
   positions: z.strictObject({
     ...envelope,
-    items: z.array(
+    items: z.array(positionItem),
+    summary: z.strictObject({ positions: z.number().int(), wallets: z.number().int(), longUsd: num, shortUsd: num, covered: z.number().int() }),
+  }),
+  proof: z.strictObject({
+    ...envelope,
+    totals: z.strictObject({
+      feesInUsd: num,
+      rescuedUsd: num,
+      refundedUsd: num,
+      owedUsd: num,
+      waiting: z.number().int(),
+      poolUsd: num,
+      payments: z.number().int(),
+    }),
+    payoutAddress: z.string().nullable(),
+    payments: z.array(
       z.strictObject({
-        address: z.string(),
-        tier: tier.nullable(),
-        coin: z.string(),
-        side: z.enum(['long', 'short']),
-        size: num,
-        valueUsd: num,
-        entryPx: num.nullable(),
-        markPx: num.nullable(),
-        liqPx: num.nullable(),
-        distancePct: num.nullable(),
-        leverage: num.nullable(),
-        margin: z.enum(['cross', 'isolated']),
-        reach,
-        openedAt: z.number().int(),
-        checkedAt: z.number().int(),
+        id: z.number().int(),
+        ts: z.number().int(),
+        kind: z.enum(['rescue', 'refund']),
+        address: z.string().regex(ADDRESS),
+        amountUsd: num,
+        coin: z.string().nullable(),
+        status: z.enum(['sent', 'pending', 'rehearsal']),
+        txHash: z.string().nullable(),
       }),
     ),
-    summary: z.strictObject({ positions: z.number().int(), wallets: z.number().int(), longUsd: num, shortUsd: num, covered: z.number().int() }),
+    nextCursor: z.number().int().nullable(),
+    feesIn: z.array(z.strictObject({ ts: z.number().int(), amountUsd: num, txHash: z.string().nullable() })),
+  }),
+  daily: z.strictObject({
+    ...envelope,
+    days: z.array(
+      z.strictObject({
+        ts: z.number().int(),
+        feesInUsd: num,
+        rescuesTried: z.number().int(),
+        rescuesSent: z.number().int(),
+        rescuedUsd: num,
+        liquidations: z.number().int(),
+        refundsPaid: z.number().int(),
+        refundedUsd: num,
+      }),
+    ),
+  }),
+  leaders: z.strictObject({
+    ...envelope,
+    since: z.number().int().nullable(),
+    biggestRescues: z.array(rescueView),
+    mostRescued: z.array(leaderRow),
+    mostRefunded: z.array(leaderRow),
   }),
   token: z.strictObject({
     ...envelope,
@@ -263,7 +319,10 @@ const typed: [
   Same<z.infer<typeof schemas.activity>, ActivityResponse>,
   Same<z.infer<typeof schemas.token>, TokenResponse>,
   Same<z.infer<typeof schemas.positions>, PositionsResponse>,
-] = [true, true, true, true, true, true, true, true, true];
+  Same<z.infer<typeof schemas.proof>, ProofResponse>,
+  Same<z.infer<typeof schemas.daily>, DailyResponse>,
+  Same<z.infer<typeof schemas.leaders>, LeadersResponse>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true];
 void typed;
 
 describe('read API in demo mode', () => {
@@ -551,6 +610,160 @@ describe('read API in demo mode', () => {
     const lower = await app.request(`/v1/wallet/${address.toLowerCase()}`);
     if (lower.status === 200) expect(await lower.json()).toMatchObject({ status: 'not-holder', tier: null, rescues: [] });
     else expect(lower.status).toBe(400);
+  });
+
+  it('GET /v1/wallet/:address lists the wallet\'s own positions and what the pool has done for it', async () => {
+    const all = await get('/v1/positions?limit=200&look=own', schemas.positions);
+    const address = holderWith("SELECT address FROM rescues WHERE status = 'sent' AND address IN (SELECT address FROM positions) ORDER BY address LIMIT 1");
+    const v = await get(`/v1/wallet/${address}?look=own`, schemas.wallet);
+    // The same rows the radar shows for this wallet, largest first.
+    expect(v.positions.length).toBeGreaterThan(0);
+    expect(v.positions).toEqual(all.items.filter((p) => p.address === address));
+    const sent = w.db.get<{ n: number; s: number }>("SELECT COUNT(*) AS n, SUM(granted) AS s FROM rescues WHERE address = ? AND status = 'sent'", address);
+    expect(v.totals.rescues).toBe(sent?.n);
+    expect(v.totals.rescuedUsd).toBeCloseTo((sent?.s ?? 0) / 1e6, 2);
+
+    // A wallet in the refund line: what it has been paid and what it is still owed, over all its entries.
+    const queued = holderWith("SELECT address FROM refund_queue WHERE status = 'open' AND paid > 0 ORDER BY address LIMIT 1");
+    const q = await get(`/v1/wallet/${queued}?look=own`, schemas.wallet);
+    const sums = w.db.get<{ paid: number; owed: number }>(
+      "SELECT SUM(paid) AS paid, SUM(CASE WHEN status IN ('open', 'paused') THEN owed - paid ELSE 0 END) AS owed FROM refund_queue WHERE address = ?",
+      queued,
+    );
+    expect(q.totals.refundedUsd).toBeCloseTo((sums?.paid ?? 0) / 1e6, 2);
+    expect(q.totals.owedUsd).toBeCloseTo((sums?.owed ?? 0) / 1e6, 2);
+    expect(q.totals.owedUsd).toBeGreaterThan(0);
+
+    // A stranger has neither.
+    const nobody = await get(`/v1/wallet/${addr(987_001)}`, schemas.wallet);
+    expect(nobody).toMatchObject({ positions: [], totals: { rescues: 0, rescuedUsd: 0, refundedUsd: 0, owedUsd: 0 } });
+  });
+
+  it('GET /v1/proof: every payment out with its transaction, and totals that are the sum of them', async () => {
+    const first = await get('/v1/proof?limit=25', schemas.proof);
+    expect(first.payments).toHaveLength(25);
+    const ids = first.payments.map((p) => p.id);
+    expect([...ids].sort((a, b) => b - a)).toEqual(ids);
+    expect(new Set(first.payments.map((p) => p.kind))).toEqual(new Set(['rescue', 'refund']));
+
+    // Walk the whole list: nothing twice, and the sums are the totals.
+    const seen = new Map(first.payments.map((p) => [p.id, p]));
+    let cursor = first.nextCursor;
+    let pages = 0;
+    while (cursor !== null && pages++ < 50) {
+      const page = await get(`/v1/proof?limit=25&cursor=${cursor}`, schemas.proof);
+      for (const p of page.payments) {
+        expect(seen.has(p.id)).toBe(false);
+        seen.set(p.id, p);
+      }
+      cursor = page.nextCursor;
+    }
+    const all = [...seen.values()];
+    // In the sample world every payment landed, so each names a transaction.
+    expect(all.every((p) => p.status === 'sent' && p.amountUsd > 0 && SIGNATURE.test(p.txHash ?? ''))).toBe(true);
+    const sum = (kind: 'rescue' | 'refund') => all.filter((p) => p.kind === kind).reduce((s, p) => s + p.amountUsd, 0);
+    expect(first.totals.payments).toBe(all.length);
+    expect(sum('rescue')).toBeCloseTo(first.totals.rescuedUsd, 1);
+    expect(sum('refund')).toBeCloseTo(first.totals.refundedUsd, 1);
+
+    // The same books the pool page keeps: in, less out, is what the pools hold.
+    const pool = await get('/v1/pool?look=proof', schemas.pool);
+    expect(first.totals.feesInUsd).toBe(pool.totals.inflowUsd);
+    expect(first.totals.rescuedUsd).toBeCloseTo(pool.totals.rescuedUsd, 1);
+    expect(first.totals.refundedUsd).toBeCloseTo(pool.totals.refundedUsd, 1);
+    expect(first.totals.poolUsd).toBeCloseTo(pool.protection.balanceUsd + pool.refund.balanceUsd, 1);
+    expect(first.totals.poolUsd).toBeCloseTo(first.totals.feesInUsd - first.totals.rescuedUsd - first.totals.refundedUsd, 1);
+    expect(first.totals.owedUsd).toBe(pool.refund.owedUsd);
+    expect(first.totals.waiting).toBe(pool.refund.waiting);
+
+    // Fee arrivals, newest first. The demo's payout wallet is not a real account, so it is not named.
+    expect(first.feesIn.length).toBeGreaterThan(0);
+    expect(first.feesIn.length).toBeLessThanOrEqual(20);
+    const when = first.feesIn.map((f) => f.ts);
+    expect([...when].sort((a, b) => b - a)).toEqual(when);
+    expect(first.feesIn.every((f) => f.amountUsd > 0)).toBe(true);
+    expect(first.payoutAddress).toBeNull();
+  });
+
+  it('GET /v1/proof leaves out a payment that never left, and marks one still on its way', async () => {
+    const before = await get('/v1/proof?limit=1&look=before', schemas.proof);
+    const top = w.db.get<{ id: number }>('SELECT MAX(id) AS id FROM sends')?.id ?? 0;
+    const [a, b, c] = [addr(987_002), addr(987_003), addr(987_004)];
+    const now = w.clock.now();
+    w.db.run("INSERT INTO sends (id, kind, ref_id, destination, amount, status, ts_created) VALUES (?, 'refund', 0, ?, 5000000, 'intent', ?)", top + 1, a, now);
+    w.db.run("INSERT INTO sends (id, kind, ref_id, destination, amount, status, ts_created) VALUES (?, 'refund', 0, ?, 6000000, 'rejected', ?)", top + 2, b, now);
+    w.db.run("INSERT INTO sends (id, kind, ref_id, destination, amount, status, ts_created, sig) VALUES (?, 'refund', 0, ?, 7000000, 'submitted', ?, ?)", top + 3, c, now, 'S'.repeat(88));
+    try {
+      const after = await get('/v1/proof?limit=3&look=after', schemas.proof);
+      expect(after.payments[0]).toMatchObject({ id: top + 3, address: c, amountUsd: 7, status: 'pending', kind: 'refund' });
+      expect(after.payments.some((p) => p.address === a || p.address === b)).toBe(false);
+      // Nothing is counted as paid until it has landed.
+      expect(after.totals).toEqual(before.totals);
+    } finally {
+      w.db.run('DELETE FROM sends WHERE id > ?', top);
+    }
+  });
+
+  it('GET /v1/daily: one row a day, newest first, adding up to the totals', async () => {
+    const d = await get('/v1/daily', schemas.daily);
+    expect(d.days).toHaveLength(30);
+    const today = Math.floor(w.clock.now() / 86_400_000) * 86_400_000;
+    expect(d.days.map((x) => x.ts)).toEqual(Array.from({ length: 30 }, (_, i) => today - i * 86_400_000));
+    for (const x of d.days) {
+      expect(x.rescuesSent).toBeLessThanOrEqual(x.rescuesTried);
+      expect(x.rescuedUsd > 0).toBe(x.rescuesSent > 0);
+      expect(x.refundedUsd > 0).toBe(x.refundsPaid > 0);
+    }
+    // The sample world is thirty days old, so the days add up to everything there is.
+    const pool = await get('/v1/pool?look=daily', schemas.pool);
+    const total = (f: (x: (typeof d.days)[number]) => number) => d.days.reduce((s, x) => s + f(x), 0);
+    expect(total((x) => x.feesInUsd)).toBeCloseTo(pool.inflowDaily.reduce((s, p) => s + p.usd, 0), 0);
+    expect(total((x) => x.rescuesSent)).toBe(pool.totals.rescues);
+    expect(total((x) => x.rescuedUsd)).toBeCloseTo(pool.totals.rescuedUsd, 0);
+    expect(total((x) => x.refundedUsd)).toBeCloseTo(pool.totals.refundedUsd, 0);
+    expect(total((x) => x.liquidations)).toBe(w.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM liquidations WHERE queue_id IS NOT NULL')?.n);
+    expect(total((x) => x.liquidations)).toBeGreaterThan(0);
+
+    const week = await get('/v1/daily?days=7', schemas.daily);
+    expect(week.days).toEqual(d.days.slice(0, 7));
+    for (const bad of ['0', '91', '1.5', 'x']) {
+      const res = await app.request(`/v1/daily?days=${bad}`);
+      expect(res.status, bad).toBe(400);
+    }
+  });
+
+  it('GET /v1/leaders: the largest rescues and the wallets the pool did most for, since the start or in a window', async () => {
+    const l = await get('/v1/leaders', schemas.leaders);
+    expect(l.since).toBeNull();
+    expect(l.biggestRescues).toHaveLength(10);
+    const sizes = l.biggestRescues.map((r) => r.amountUsd);
+    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
+    expect(sizes[0]).toBeCloseTo((w.db.get<{ m: number }>("SELECT MAX(granted) AS m FROM rescues WHERE status = 'sent'")?.m ?? 0) / 1e6, 2);
+
+    for (const board of [l.mostRescued, l.mostRefunded]) {
+      expect(board.length).toBeGreaterThan(0);
+      expect(board.length).toBeLessThanOrEqual(10);
+      const sums = board.map((r) => r.amountUsd);
+      expect(sums).toEqual([...sums].sort((a, b) => b - a));
+      expect(new Set(board.map((r) => r.address)).size).toBe(board.length);
+      expect(board.every((r) => r.count > 0 && r.amountUsd > 0)).toBe(true);
+    }
+    // A wallet's place is the sum of its rescues, so the top of that board is at least the largest single one.
+    expect(l.mostRescued[0]?.amountUsd).toBeGreaterThanOrEqual(sizes[0] ?? 0);
+    const top = l.mostRescued[0];
+    const own = w.db.get<{ n: number; s: number }>("SELECT COUNT(*) AS n, SUM(granted) AS s FROM rescues WHERE address = ? AND status = 'sent'", top?.address ?? '');
+    expect(top?.count).toBe(own?.n);
+    expect(top?.amountUsd).toBeCloseTo((own?.s ?? 0) / 1e6, 2);
+    const paid = w.db.get<{ s: number }>('SELECT SUM(paid) AS s FROM refund_queue WHERE address = ?', l.mostRefunded[0]?.address ?? '');
+    expect(l.mostRefunded[0]?.amountUsd).toBeCloseTo((paid?.s ?? 0) / 1e6, 2);
+
+    // A window only ever holds less.
+    const week = await get('/v1/leaders?days=7', schemas.leaders);
+    expect(week.since).toBe(w.clock.now() - 7 * 86_400_000);
+    expect(week.biggestRescues.every((r) => r.ts >= (week.since ?? 0))).toBe(true);
+    expect(week.biggestRescues[0]?.amountUsd ?? 0).toBeLessThanOrEqual(sizes[0] ?? 0);
+    expect(week.mostRescued[0]?.amountUsd ?? 0).toBeLessThanOrEqual(l.mostRescued[0]?.amountUsd ?? 0);
+    expect((await app.request('/v1/leaders?days=366')).status).toBe(400);
   });
 
   it('GET /v1/wallet/:address shows rescues used against the tier allowance', async () => {

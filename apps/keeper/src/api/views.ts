@@ -9,12 +9,19 @@ import {
   type CoinResponse,
   type ConfigResponse,
   type CoverStatus,
+  type DailyResponse,
+  type DayView,
   type Envelope,
+  type FeeInView,
   type HealthResponse,
   type LaunchResponse,
+  type LeaderRow,
+  type LeadersResponse,
+  type PaymentView,
   type PoolResponse,
   type PositionView,
   type PositionsResponse,
+  type ProofResponse,
   type QueueEntryView,
   type QueueItem,
   type QueueResponse,
@@ -126,6 +133,7 @@ export function tierViews(env: ViewEnv): TierView[] {
 export function healthView(env: ViewEnv, now: number): HealthResponse {
   const { db } = env;
   const heartbeat = db.kvNum('keeper_heartbeat');
+  const pause = pauseInfo(db);
   return {
     ...envelope(env, now),
     ok: heartbeat !== null && now - heartbeat < HEARTBEAT_FRESH_MS,
@@ -133,7 +141,9 @@ export function healthView(env: ViewEnv, now: number): HealthResponse {
     indexerSlot: db.kvNum('indexer_slot'),
     lastScanAt: db.kvNum('last_scan_at'),
     weightPerMin: db.kvNum('weight_per_min'),
-    paused: pauseInfo(db).paused,
+    paused: pause.paused,
+    pauseReason: pause.paused ? pause.reason : null,
+    rescuesHeld: rescueHold(db).held,
   };
 }
 
@@ -590,7 +600,19 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
   // open, an active tier means a position opened at an ordinary leverage setting would be rescued.
   const tierActive = c.tier !== null && suspendedUntil === null;
   let reach: Reach = positions.length === 0 && tierActive ? 'rescue' : 'none';
-  for (const r of reachBySymbol(env, positions, tierActive).values()) if (BEST[r] > BEST[reach]) reach = r;
+  const reaches = reachBySymbol(env, positions, tierActive);
+  for (const r of reaches.values()) if (BEST[r] > BEST[reach]) reach = r;
+
+  const sent = db.get<{ n: number; s: number }>(
+    "SELECT COUNT(*) AS n, COALESCE(SUM(granted), 0) AS s FROM rescues WHERE address = ? AND status IN ('sent', 'would-send')",
+    address,
+  );
+  const refunds = db.get<{ paid: number; owed: number }>(
+    `SELECT COALESCE(SUM(paid), 0) AS paid,
+            COALESCE(SUM(CASE WHEN ${WAITING_WHERE} THEN owed - paid ELSE 0 END), 0) AS owed
+     FROM refund_queue WHERE address = ?`,
+    address,
+  );
 
   // A wallet seen holding a position on the terminal has an account, whether or not the keeper has read it.
   const hasAccount = wallet?.has_account != null ? wallet.has_account === 1 : positions.length > 0 ? true : null;
@@ -633,5 +655,201 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
         : null,
     rescues,
     queue,
+    positions: [...positions]
+      .sort((a, b) => b.notional - a.notional)
+      .map((p) => positionView(p, (c.tier?.id ?? null) as TierId | null, reaches.get(p.symbol) ?? 'none')),
+    totals: {
+      rescues: sent?.n ?? 0,
+      rescuedUsd: usd(sent?.s),
+      refundedUsd: usd(refunds?.paid),
+      owedUsd: usd(refunds?.owed),
+    },
+  };
+}
+
+/* ---------------------------------- proof --------------------------------- */
+
+/** A Solana transaction signature: base58, 64 bytes. A ledger reference that is not one names no transaction. */
+const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
+
+/** Payments that left the wallet or are on their way. One never signed, and one that expired, moved nothing and is not listed. */
+const PAYMENT_VISIBLE = "s.status IN ('confirmed', 'submitted', 'unknown', 'dry')";
+/** A payment that counts as made: landed on chain, or in a rehearsal the one that would have been sent. */
+const PAYMENT_MADE = "status IN ('confirmed', 'dry')";
+
+type PaymentRow = {
+  id: number;
+  kind: 'rescue' | 'refund';
+  destination: string;
+  amount: number;
+  status: string;
+  ts_created: number;
+  ts_confirmed: number | null;
+  sig: string | null;
+  coin: string | null;
+};
+
+function paymentView(s: PaymentRow): PaymentView {
+  return {
+    id: s.id,
+    ts: s.ts_confirmed ?? s.ts_created,
+    kind: s.kind,
+    address: s.destination,
+    amountUsd: usd(s.amount),
+    coin: s.coin,
+    status: s.status === 'confirmed' ? 'sent' : s.status === 'dry' ? 'rehearsal' : 'pending',
+    txHash: s.status === 'dry' ? null : s.sig,
+  };
+}
+
+const FEES_IN_SHOWN = 20;
+
+/**
+ * The money, end to end. Fees in are the deposits the treasury booked, each under the transaction
+ * that brought it; payments out are the keeper's own transfers, each with its signature. Nothing
+ * here is a figure of its own: every total is a sum over those rows.
+ */
+export function proofView(env: ViewEnv, now: number, cursor: number | null, limit: number): ProofResponse {
+  const { db, cfg } = env;
+  const rows = db.all<PaymentRow>(
+    `SELECT s.id, s.kind, s.destination, s.amount, s.status, s.ts_created, s.ts_confirmed, s.sig,
+            CASE s.kind WHEN 'rescue' THEN r.coin ELSE q.coin END AS coin
+     FROM sends s
+     LEFT JOIN rescues r ON s.kind = 'rescue' AND r.id = s.ref_id
+     LEFT JOIN refund_queue q ON s.kind = 'refund' AND q.id = s.ref_id
+     WHERE ${PAYMENT_VISIBLE} AND s.id < ? ORDER BY s.id DESC LIMIT ?`,
+    cursor ?? Number.MAX_SAFE_INTEGER,
+    limit + 1,
+  );
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+
+  const inflow = db.get<{ s: number }>("SELECT COALESCE(SUM(delta), 0) AS s FROM bucket_ledger WHERE reason = 'deposit'");
+  const made = db.get<{ n: number; rescued: number; refunded: number }>(
+    `SELECT COUNT(*) AS n,
+            COALESCE(SUM(CASE WHEN kind = 'rescue' THEN amount ELSE 0 END), 0) AS rescued,
+            COALESCE(SUM(CASE WHEN kind = 'refund' THEN amount ELSE 0 END), 0) AS refunded
+     FROM sends WHERE ${PAYMENT_MADE}`,
+  );
+  const line = db.get<{ owed: number; waiting: number }>(
+    `SELECT COALESCE(SUM(owed - paid), 0) AS owed, COUNT(*) AS waiting FROM refund_queue WHERE ${WAITING_WHERE}`,
+  );
+  // A deposit is split over the two pools: two ledger rows under one reference.
+  const arrivals = db.all<{ ref: string; ts: number; s: number }>(
+    `SELECT ref, MIN(ts) AS ts, SUM(delta) AS s FROM bucket_ledger WHERE reason = 'deposit'
+     GROUP BY ref ORDER BY ts DESC, ref LIMIT ?`,
+    FEES_IN_SHOWN,
+  );
+  const feesIn: FeeInView[] = arrivals.map((a) => ({ ts: a.ts, amountUsd: usd(a.s), txHash: SIGNATURE.test(a.ref) ? a.ref : null }));
+
+  return {
+    ...envelope(env, now),
+    totals: {
+      feesInUsd: usd(inflow?.s),
+      rescuedUsd: usd(made?.rescued),
+      refundedUsd: usd(made?.refunded),
+      owedUsd: usd(line?.owed),
+      waiting: line?.waiting ?? 0,
+      poolUsd: usd(poolBalance(db, 'protection') + poolBalance(db, 'refund')),
+      payments: made?.n ?? 0,
+    },
+    payoutAddress: cfg.mode === 'demo' ? null : cfg.payoutAddress,
+    payments: page.map(paymentView),
+    nextCursor: rows.length > limit && last ? last.id : null,
+    feesIn,
+  };
+}
+
+/** One figure per UTC day, as a map from the day's start to it. */
+function byDay(db: Store, sql: string, since: number): Map<number, { n: number; s: number }> {
+  const out = new Map<number, { n: number; s: number }>();
+  for (const r of db.all<{ day: number; n: number; s: number | null }>(sql, since)) {
+    out.set(Math.floor(r.day) * DAY, { n: r.n, s: r.s ?? 0 });
+  }
+  return out;
+}
+
+/** The pool's work, one row per UTC day, newest first. A day on which nothing happened is a row of zeros. */
+export function dailyView(env: ViewEnv, now: number, days: number): DailyResponse {
+  const { db } = env;
+  const today = startOfUtcDay(now);
+  const first = today - (days - 1) * DAY;
+
+  const fees = byDay(db, `SELECT (ts / ${DAY}) AS day, COUNT(DISTINCT ref) AS n, SUM(delta) AS s FROM bucket_ledger WHERE ts >= ? AND reason = 'deposit' GROUP BY day`, first);
+  // A top-up the keeper judged it should not send is not a try: only the ones it set out to send are.
+  const tried = byDay(db, `SELECT (ts / ${DAY}) AS day, COUNT(*) AS n, 0 AS s FROM rescues WHERE ts >= ? AND status IN ('sent', 'pending', 'would-send', 'failed') GROUP BY day`, first);
+  const sent = byDay(db, `SELECT (ts / ${DAY}) AS day, COUNT(*) AS n, SUM(granted) AS s FROM rescues WHERE ts >= ? AND status IN ('sent', 'would-send') GROUP BY day`, first);
+  const liquidated = byDay(db, `SELECT (ts / ${DAY}) AS day, COUNT(*) AS n, 0 AS s FROM liquidations WHERE ts >= ? AND queue_id IS NOT NULL GROUP BY day`, first);
+  const refunded = byDay(
+    db,
+    `SELECT (COALESCE(ts_confirmed, ts_created) / ${DAY}) AS day, COUNT(*) AS n, SUM(amount) AS s FROM sends
+     WHERE COALESCE(ts_confirmed, ts_created) >= ? AND kind = 'refund' AND ${PAYMENT_MADE} GROUP BY day`,
+    first,
+  );
+
+  const out: DayView[] = [];
+  for (let ts = today; ts >= first; ts -= DAY) {
+    out.push({
+      ts,
+      feesInUsd: usd(Math.max(0, fees.get(ts)?.s ?? 0)),
+      rescuesTried: tried.get(ts)?.n ?? 0,
+      rescuesSent: sent.get(ts)?.n ?? 0,
+      rescuedUsd: usd(sent.get(ts)?.s),
+      liquidations: liquidated.get(ts)?.n ?? 0,
+      refundsPaid: refunded.get(ts)?.n ?? 0,
+      refundedUsd: usd(refunded.get(ts)?.s),
+    });
+  }
+  return { ...envelope(env, now), days: out };
+}
+
+const BOARD_ROWS = 10;
+
+/**
+ * The boards: the largest rescues, and the wallets the pool has done most for. `days` is the window,
+ * null for everything since the start. All of it is already public, payment by payment, on the chain.
+ */
+export function leadersView(env: ViewEnv, now: number, days: number | null): LeadersResponse {
+  const { db } = env;
+  const since = days === null ? null : now - days * DAY;
+  const from = since ?? 0;
+
+  const biggest = db.all<RescueJoin>(
+    `${RESCUE_JOIN} WHERE r.status IN ('sent', 'would-send') AND r.ts >= ? ORDER BY r.granted DESC, r.id DESC LIMIT ?`,
+    from,
+    BOARD_ROWS,
+  );
+  const rescued = db.all<{ address: string; n: number; s: number }>(
+    `SELECT address, COUNT(*) AS n, SUM(granted) AS s FROM rescues
+     WHERE status IN ('sent', 'would-send') AND ts >= ? GROUP BY address ORDER BY s DESC, address LIMIT ?`,
+    from,
+    BOARD_ROWS,
+  );
+  const refunded = db.all<{ address: string; n: number; s: number }>(
+    `SELECT destination AS address, COUNT(*) AS n, SUM(amount) AS s FROM sends
+     WHERE kind = 'refund' AND ${PAYMENT_MADE} AND COALESCE(ts_confirmed, ts_created) >= ?
+     GROUP BY destination ORDER BY s DESC, destination LIMIT ?`,
+    from,
+    BOARD_ROWS,
+  );
+
+  const tiers = new Map<string, TierId | null>();
+  const tierOf = (address: string): TierId | null => {
+    let t = tiers.get(address);
+    if (t === undefined) {
+      t = (walletCoverage(env, address, now).coverage.tier?.id ?? null) as TierId | null;
+      tiers.set(address, t);
+    }
+    return t;
+  };
+  const board = (rows: { address: string; n: number; s: number }[]): LeaderRow[] =>
+    rows.map((r) => ({ address: r.address, tier: tierOf(r.address), amountUsd: usd(r.s), count: r.n }));
+
+  return {
+    ...envelope(env, now),
+    since,
+    biggestRescues: biggest.map(rescueView),
+    mostRescued: board(rescued),
+    mostRefunded: board(refunded),
   };
 }

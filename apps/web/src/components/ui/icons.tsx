@@ -117,6 +117,47 @@ export function ShareIcon(p: IconProps) {
   );
 }
 
+/** A ledger page with a tick: figures that have been checked. */
+export function ProofIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M3.5 2h9v12l-2.25-1.4L8 14l-2.25-1.4L3.5 14Z" />
+      <path d="m5.9 7.4 1.6 1.6 2.8-3.2" />
+    </Base>
+  );
+}
+
+/** A winners' stand: three steps, the middle one highest. */
+export function LeadersIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M1.75 13.5V9.5h4V5h4.5v3h4v5.5Z" />
+      <path d="M5.75 9.5v4M10.25 8v5.5" />
+    </Base>
+  );
+}
+
+/** A person: your own page. */
+export function MeIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="8" cy="5.4" r="2.6" />
+      <path d="M2.8 13.8c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4" />
+    </Base>
+  );
+}
+
+/** Three dots: the rest of the pages. */
+export function MoreIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="3" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="13" cy="8" r="1.15" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
 export function ChevronDown(p: IconProps) {
   return (
     <Base {...p}>

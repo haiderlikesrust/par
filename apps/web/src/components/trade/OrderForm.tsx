@@ -3,31 +3,45 @@
 import { useAccountInfo, useLeverageBySymbol, useMarginModeBySymbol, useOrderEntry } from '@orderly.network/hooks';
 import { MarginMode, OrderSide, OrderType } from '@orderly.network/types';
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { BRAND, imrFor, rescueLeverageCap, type WalletResponse } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { ChevronDown } from '@/components/ui/icons';
 import { Segmented } from '@/components/ui/primitives';
 import { ConnectModal } from '@/components/wallet/ConnectButton';
-import { cx, fmtPct, fmtPx, fmtSize, fmtUsd } from '@/lib/format';
+import { cx, fmtPct, fmtPx, fmtSize, fmtUsd, toneOf } from '@/lib/format';
 import { hintKeeper } from '@/lib/keeper';
 import { pct, type Rules } from '@/lib/rules';
 import type { TradingAccount } from '@/lib/venue/account';
 import { explainError, firstValidationError } from '@/lib/venue/errors';
 import type { MarketRules } from '@/lib/venue/markets';
 import type { LivePosition } from '@/lib/venue/risk';
+import { cleanAmount, pnlAt, stopPastLiquidation, triggerProblem } from '@/lib/venue/tpsl';
 import { LeverageDialog } from './LeverageDialog';
 
 type Unit = 'coin' | 'usd';
 
-/** Keeps a typed amount to digits and one point, with no more decimals than the market takes. */
-function cleanAmount(raw: string, decimals: number): string {
-  const s = raw.replace(/,/g, '.').replace(/[^\d.]/g, '');
-  const [whole = '', ...rest] = s.split('.');
-  if (rest.length === 0) return whole;
-  const frac = rest.join('').slice(0, Math.max(0, decimals));
-  return decimals > 0 ? `${whole}.${frac}` : whole;
-}
+/**
+ * Everything the SDK keeps about a take-profit and a stop-loss on the order being written, emptied.
+ * A trigger price left on the order is what makes Orderly treat it as a bracket order, so taking the
+ * two off has to leave nothing behind.
+ */
+const NO_TPSL = {
+  tp_trigger_price: '',
+  tp_pnl: '',
+  tp_offset: '',
+  tp_offset_percentage: '',
+  tp_offset_from_mark: '',
+  tp_offset_percentage_from_mark: '',
+  tp_ROI: undefined,
+  sl_trigger_price: '',
+  sl_pnl: '',
+  sl_offset: '',
+  sl_offset_percentage: '',
+  sl_offset_from_mark: '',
+  sl_offset_percentage_from_mark: '',
+  sl_ROI: undefined,
+} as const;
 
 /** Rounds a size down to the market's step, so "Max" never asks for more than there is. */
 function floorToStep(value: number, step: number, decimals: number): string {
@@ -116,6 +130,12 @@ export function OrderForm({
   const [leverageOpen, setLeverageOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
 
+  // The take-profit and stop-loss as typed. They belong to one market: on another, the SDK starts a new
+  // order, and these start again with it.
+  const [exits, setExits] = useState({ symbol, open: false, tp: '', sl: '' });
+  if (exits.symbol !== symbol) setExits({ symbol, open: false, tp: '', sl: '' });
+  const exitsId = useId();
+
   // The order carries its margin mode; keep it in step with the account's setting for this market.
   useEffect(() => {
     setValue('margin_mode', marginMode);
@@ -162,6 +182,31 @@ export function OrderForm({
     setValue('order_quantity', floorToStep(entry.maxQty * share, rules.sizeTick, rules.sizeDecimals));
   };
 
+  const setExit = (leg: 'tp' | 'sl', raw: string) => {
+    const v = cleanAmount(raw, rules.pxDecimals);
+    setError(null);
+    setExits((x) => ({ ...x, [leg]: v }));
+    setValue(`${leg}_trigger_price`, v);
+  };
+
+  /** Takes both off the order, and off the screen. */
+  const dropExits = (open = false) => {
+    setExits({ symbol, open, tp: '', sl: '' });
+    entry.setValuesRaw(NO_TPSL);
+  };
+
+  // An order that only reduces opens nothing for a take-profit or a stop-loss to close.
+  const exitsOn = exits.open && !order.reduce_only;
+  const tpPx = exitsOn ? Number(exits.tp) || 0 : 0;
+  const slPx = exitsOn ? Number(exits.sl) || 0 : 0;
+  const tpPnl = tpPx > 0 ? pnlAt(side === 'buy', price, tpPx, qty) : null;
+  const slPnl = slPx > 0 ? pnlAt(side === 'buy', price, slPx, qty) : null;
+  const stopTooFar = slPx > 0 && stopPastLiquidation(side === 'buy', slPx, entry.estLiqPrice);
+  // Said while it is typed, in our words. Orderly's own check still decides when the order is placed.
+  const exitHint =
+    (tpPx > 0 ? triggerProblem('tp', side === 'buy', price, tpPx) : null) ??
+    (slPx > 0 ? triggerProblem('sl', side === 'buy', price, slPx) : null);
+
   const place = async () => {
     setError(null);
     setSent(null);
@@ -175,8 +220,12 @@ export function OrderForm({
       }
       const res = await entry.submit({ resetOnSuccess: false });
       if (res?.success) {
+        const withExits = tpPx > 0 || slPx > 0;
         setValues({ order_quantity: '', total: '' });
-        setSent(isLimit ? 'Limit order placed.' : 'Market order sent.');
+        if (exits.tp || exits.sl) dropExits(exits.open);
+        setSent(
+          `${isLimit ? 'Limit order placed' : 'Market order sent'}${withExits ? `, with its ${tpPx > 0 && slPx > 0 ? 'take profit and stop loss' : tpPx > 0 ? 'take profit' : 'stop loss'}` : ''}.`,
+        );
         // The keeper watches holders on a timer; a nudge gets a new position seen sooner.
         if (account.address) hintKeeper(account.address);
       } else {
@@ -372,15 +421,92 @@ export function OrderForm({
           ))}
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-chalk-400 select-none">
-          <input
-            type="checkbox"
-            checked={!!order.reduce_only}
-            onChange={(e) => setValue('reduce_only', e.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--color-signal)]"
-          />
-          Reduce only
-        </label>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-chalk-400 select-none">
+            <input
+              type="checkbox"
+              checked={!!order.reduce_only}
+              onChange={(e) => {
+                // The two cannot go together, so ticking this takes a take-profit and a stop-loss off.
+                if (e.target.checked && (exits.open || exits.tp || exits.sl)) dropExits();
+                setValue('reduce_only', e.target.checked);
+              }}
+              className="h-3.5 w-3.5 accent-[var(--color-signal)]"
+            />
+            Reduce only
+          </label>
+          <label
+            className={cx(
+              'flex items-center gap-2 text-xs select-none',
+              order.reduce_only ? 'cursor-not-allowed text-chalk-500' : 'cursor-pointer text-chalk-400',
+            )}
+            title={order.reduce_only ? 'A reduce-only order opens nothing to protect.' : undefined}
+          >
+            <input
+              type="checkbox"
+              checked={exitsOn}
+              disabled={!!order.reduce_only}
+              aria-expanded={exitsOn}
+              aria-controls={exitsId}
+              onChange={(e) => {
+                setError(null);
+                if (e.target.checked) setExits((x) => ({ ...x, open: true }));
+                else dropExits();
+              }}
+              className="h-3.5 w-3.5 accent-[var(--color-signal)]"
+            />
+            Take profit / Stop loss
+          </label>
+        </div>
+
+        {exitsOn && (
+          <div id={exitsId}>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { leg: 'tp', label: 'Take profit', value: exits.tp, pnl: tpPnl },
+                  { leg: 'sl', label: 'Stop loss', value: exits.sl, pnl: slPnl },
+                ] as const
+              ).map((f) => (
+                <div key={f.leg}>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="eyebrow !text-[9.5px]">{f.label}</span>
+                    {f.pnl != null && (
+                      <span className={cx('num truncate text-[11px]', toneOf(f.pnl, 2, 'text-chalk-400'))}>
+                        ≈ {fmtUsd(f.pnl, { sign: true })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex h-10 items-center rounded-sm border border-deep-600 bg-deep-900 px-3 transition-colors focus-within:border-signal">
+                    <input
+                      inputMode="decimal"
+                      autoComplete="off"
+                      aria-label={`${f.label} price in USDC`}
+                      placeholder="Price"
+                      value={f.value}
+                      onChange={(e) => setExit(f.leg, e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-chalk-500">
+              {exitHint ? (
+                <span className="text-warn">{exitHint}</span>
+              ) : stopTooFar ? (
+                <span className="text-warn">
+                  This stop is past the estimated liquidation price: the position would be liquidated first.
+                </span>
+              ) : (
+                <>
+                  Either can be left empty. When the mark price reaches one, Orderly closes the whole {rules.coin} position
+                  at market. The figures are before fees.
+                </>
+              )}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="mt-4 space-y-2 border-t border-deep-700 pt-3.5">

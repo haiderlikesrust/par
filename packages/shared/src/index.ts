@@ -7,3 +7,4 @@ export * from './queue';
 export * from './types';
 export * from './launch';
 export * from './coin';
+export * from './alerts';

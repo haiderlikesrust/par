@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { BrowserAlerts } from '@/components/alerts/BrowserAlerts';
 import { WalletProviders } from '@/components/venue/WalletProviders';
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -20,7 +21,11 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <WalletProviders>{children}</WalletProviders>
+      <WalletProviders>
+        {/* Draws nothing: browser notifications for the connected wallet, when the visitor switched them on. */}
+        <BrowserAlerts />
+        {children}
+      </WalletProviders>
     </QueryClientProvider>
   );
 }

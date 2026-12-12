@@ -188,6 +188,13 @@ export interface WalletResponse extends Envelope {
   } | null;
   rescues: RescueView[];
   queue: QueueEntryView[];
+  /** The wallet's own open positions as the keeper last saw them, largest first. Public at the exchange. */
+  positions: PositionView[];
+  /**
+   * Everything the pool has done for this wallet so far: rescues sent and their sum, refunds paid, and what
+   * is still owed to it in the line. In a rehearsal the "sent" and "paid" figures are what would have moved.
+   */
+  totals: { rescues: number; rescuedUsd: number; refundedUsd: number; owedUsd: number };
 }
 
 export interface RescuesResponse extends Envelope {
@@ -288,4 +295,99 @@ export interface HealthResponse extends Envelope {
   lastScanAt: number | null;
   weightPerMin: number | null;
   paused: boolean;
+  /** Why payouts are paused, in the keeper's own words. Null when they are not. */
+  pauseReason: string | null;
+  /** True while rescues alone are on hold: refunds still go out. */
+  rescuesHeld: boolean;
+}
+
+/** One payment out of the payout wallet. */
+export interface PaymentView {
+  id: number;
+  /** When it landed, or when it was signed if it has not yet, ms. */
+  ts: number;
+  kind: 'rescue' | 'refund';
+  address: string;
+  amountUsd: number;
+  coin: string | null;
+  /** `sent`: confirmed on Solana. `pending`: signed and on its way. `rehearsal`: a dry run, no money moved. */
+  status: 'sent' | 'pending' | 'rehearsal';
+  /** The Solana transaction, for anyone to look up. Null for a rehearsal. */
+  txHash: string | null;
+}
+
+/** Fees that reached the payout wallet in one transaction. */
+export interface FeeInView {
+  ts: number;
+  amountUsd: number;
+  /** The Solana transaction that brought them. Null where there is none (a rehearsal's stand-in pool). */
+  txHash: string | null;
+}
+
+/**
+ * The money, end to end: what came in, what went out and to whom, what is
+ * still owed. Every figure is a sum over rows that carry a transaction.
+ */
+export interface ProofResponse extends Envelope {
+  totals: {
+    feesInUsd: number;
+    rescuedUsd: number;
+    refundedUsd: number;
+    /** Still owed to wallets in the refund line, and how many of them. */
+    owedUsd: number;
+    waiting: number;
+    /** What the two pools hold now. */
+    poolUsd: number;
+    /** Payments that left the wallet (or, in a rehearsal, would have). */
+    payments: number;
+  };
+  payoutAddress: string | null;
+  /** Newest first. */
+  payments: PaymentView[];
+  nextCursor: number | null;
+  /** The latest fee arrivals, newest first. */
+  feesIn: FeeInView[];
+}
+
+/** One UTC day of the pool's work. */
+export interface DayView {
+  /** Start of the day, ms. */
+  ts: number;
+  feesInUsd: number;
+  /** Top-ups the keeper decided to send, whether or not they landed. */
+  rescuesTried: number;
+  /** Top-ups that landed (in a rehearsal: would have been sent). */
+  rescuesSent: number;
+  rescuedUsd: number;
+  /** Liquidations that joined the refund line. */
+  liquidations: number;
+  /** Refund payments that landed, and their sum. */
+  refundsPaid: number;
+  refundedUsd: number;
+}
+
+export interface DailyResponse extends Envelope {
+  /** Newest day first, today included. */
+  days: DayView[];
+}
+
+/** One wallet's place on a board. */
+export interface LeaderRow {
+  address: string;
+  /** Tier whose cover applies to the wallet now. */
+  tier: TierId | null;
+  amountUsd: number;
+  /** How many rescues or refund payments make up the amount. */
+  count: number;
+}
+
+export interface LeadersResponse extends Envelope {
+  /** The start of the window the boards cover, ms. Null: since the beginning. */
+  since: number | null;
+  /** The largest single top-ups, largest first. */
+  biggestRescues: RescueView[];
+  /** Wallets by everything they were sent in rescues. */
+  mostRescued: LeaderRow[];
+  /** Wallets by everything they were refunded. */
+  mostRefunded: LeaderRow[];
 }

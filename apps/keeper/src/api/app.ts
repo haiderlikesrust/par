@@ -11,10 +11,13 @@ import {
   activityView,
   coinView,
   configView,
+  dailyView,
   healthView,
   launchView,
+  leadersView,
   poolView,
   positionsView,
+  proofView,
   queueView,
   rescuesView,
   tokenView,
@@ -64,6 +67,14 @@ function parseCursor(raw: string | undefined): number | null {
   if (raw === undefined || raw === '') return null;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 0) throw new HttpError(400, 'bad_request', 'cursor must be a non-negative integer');
+  return n;
+}
+
+/** A whole number of days from 1 to `max`, or the fallback when none is given. */
+function parseDays<T extends number | null>(raw: string | undefined, max: number, fallback: T): number | T {
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > max) throw new HttpError(400, 'bad_request', `days must be a whole number from 1 to ${max}`);
   return n;
 }
 
@@ -177,6 +188,24 @@ export function createApp(deps: ApiDeps): Hono {
   app.get('/v1/activity', (c) => {
     const limit = parseLimit(c.req.query('limit'));
     return cached(c, 2_000, (now) => activityView(env(), now, limit));
+  });
+
+  /* The books: what came in, every payment out with its transaction, and the same by day and by wallet. */
+  app.get('/v1/proof', (c) => {
+    const limit = parseLimit(c.req.query('limit'));
+    const cursor = parseCursor(c.req.query('cursor'));
+    return cached(c, 3_000, (now) => proofView(env(), now, cursor, limit));
+  });
+
+  app.get('/v1/daily', (c) => {
+    const days = parseDays(c.req.query('days'), 90, 30);
+    return cached(c, 5_000, (now) => dailyView(env(), now, days));
+  });
+
+  app.get('/v1/leaders', (c) => {
+    // No `days`: since the beginning.
+    const days = parseDays(c.req.query('days'), 365, null);
+    return cached(c, 5_000, (now) => leadersView(env(), now, days));
   });
 
   app.post('/v1/hint', async (c) => {

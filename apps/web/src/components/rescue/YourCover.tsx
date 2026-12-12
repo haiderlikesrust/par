@@ -1,10 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BRAND, type QueueEntryView, type RescueView, type WalletResponse } from '@app/shared';
+import { refundCard, rescueCard, type CardData } from '@/components/share/card';
+import { PnlCardDialog } from '@/components/share/PnlCardDialog';
 import { buttonClass } from '@/components/ui/Button';
-import { ArrowUpRight, RescueIcon } from '@/components/ui/icons';
+import { ArrowUpRight, RescueIcon, ShareIcon } from '@/components/ui/icons';
 import { Empty, Pill, Skeleton, TierPill } from '@/components/ui/primitives';
 import {
   REACH_LABEL,
@@ -56,6 +58,7 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
   const token = useToken();
   const { cfg } = useRules();
   const now = useNow(1000);
+  const [card, setCard] = useState<CardData | null>(null);
   const w = cover.data;
   const a = w?.account ?? null;
 
@@ -273,18 +276,34 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
           <div className="grid divide-deep-700 max-md:divide-y md:grid-cols-2 md:divide-x">
             <HistoryList title="Rescues received" empty="No rescues yet.">
               {w.rescues.map((r) => (
-                <RescueRow key={r.id} r={r} now={now ?? w.asOf} />
+                <RescueRow key={r.id} r={r} now={now ?? w.asOf} onShare={setCard} />
               ))}
             </HistoryList>
             <HistoryList title="Refunds" empty="No liquidations queued.">
               {w.queue.map((q) => (
-                <QueueRow key={q.id} q={q} />
+                <QueueRow key={q.id} q={q} onShare={setCard} />
               ))}
             </HistoryList>
           </div>
         </section>
       )}
+      <PnlCardDialog data={card} onClose={() => setCard(null)} />
     </div>
+  );
+}
+
+/** Makes a picture of one rescue or refund to post. Only offered for money that really moved. */
+function ShareButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title="Share as a picture"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-xs border border-deep-600 text-chalk-400 transition-colors hover:border-deep-500 hover:text-chalk-100"
+    >
+      <ShareIcon size={12} />
+    </button>
   );
 }
 
@@ -301,7 +320,7 @@ function HistoryList({ title, empty, children }: { title: string; empty: string;
   );
 }
 
-function RescueRow({ r, now }: { r: RescueView; now: number }) {
+function RescueRow({ r, now, onShare }: { r: RescueView; now: number; onShare: (card: CardData) => void }) {
   const took = arrival(r, now);
   const when = `${fmtPct(r.bufferBeforePct, 2)} left · ${timeAgo(r.ts, now)}`;
   return (
@@ -318,20 +337,24 @@ function RescueRow({ r, now }: { r: RescueView; now: number }) {
           </span>
         )}
       </span>
-      {r.txHash ? (
-        <a
-          href={explorerTx(r.txHash)}
-          target="_blank"
-          rel="noreferrer"
-          className="num inline-flex items-center gap-1 text-xs whitespace-nowrap text-chalk-500 hover:text-chalk-200"
-          title="Open the transaction on a Solana explorer"
-        >
-          {when}
-          <ArrowUpRight size={11} />
-        </a>
-      ) : (
-        <span className="num text-xs whitespace-nowrap text-chalk-500">{when}</span>
-      )}
+      <span className="inline-flex items-center gap-2.5">
+        {r.txHash ? (
+          <a
+            href={explorerTx(r.txHash)}
+            target="_blank"
+            rel="noreferrer"
+            className="num inline-flex items-center gap-1 text-xs whitespace-nowrap text-chalk-500 hover:text-chalk-200"
+            title="Open the transaction on a Solana explorer"
+          >
+            {when}
+            <ArrowUpRight size={11} />
+          </a>
+        ) : (
+          <span className="num text-xs whitespace-nowrap text-chalk-500">{when}</span>
+        )}
+        {/* A rehearsal moved nothing, so there is nothing to show off. */}
+        {r.status === 'sent' && <ShareButton label="Share this rescue as a picture" onClick={() => onShare(rescueCard(r))} />}
+      </span>
     </li>
   );
 }
@@ -344,7 +367,7 @@ const QUEUE_STATUS: Record<QueueEntryView['status'], string> = {
   void: 'Void',
 };
 
-function QueueRow({ q }: { q: QueueEntryView }) {
+function QueueRow({ q, onShare }: { q: QueueEntryView; onShare: (card: CardData) => void }) {
   const paid = q.owedUsd > 0 ? Math.min(100, (q.paidUsd / q.owedUsd) * 100) : 0;
   return (
     <li className="px-5 py-3 text-[13px]">
@@ -354,7 +377,7 @@ function QueueRow({ q }: { q: QueueEntryView }) {
           <span className="num text-chalk-500"> / {fmtUsd(q.owedUsd)}</span>
           <span className="ml-2 text-chalk-400">{q.coin ?? ''}</span>
         </span>
-        <span className="shrink-0 text-xs text-chalk-500">
+        <span className="inline-flex shrink-0 items-center gap-2.5 text-xs text-chalk-500">
           {q.position != null ? (
             <Link href="/queue" className="text-chalk-200 underline decoration-deep-500 underline-offset-4 hover:decoration-signal">
               #{q.position} in line
@@ -362,6 +385,7 @@ function QueueRow({ q }: { q: QueueEntryView }) {
           ) : (
             QUEUE_STATUS[q.status]
           )}
+          {q.paidUsd > 0 && <ShareButton label="Share this refund as a picture" onClick={() => onShare(refundCard(q))} />}
         </span>
       </div>
       <div className="mt-2 h-1 overflow-hidden rounded-xs bg-deep-700">

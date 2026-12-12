@@ -25,7 +25,7 @@ import { noDollarCap, pct, plural, shareWords, type Rules } from '../rules';
 const ENDPOINTS: { path: string; returns: string }[] = [
   {
     path: '/v1/health',
-    returns: 'Whether the keeper is up, its last heartbeat, when it last read every open position, and whether payouts are paused.',
+    returns: 'Whether the keeper is up, its last heartbeat, when it last read every open position, whether payouts are paused and why, and whether rescues are on hold.',
   },
   {
     path: '/v1/config',
@@ -41,7 +41,7 @@ const ENDPOINTS: { path: string; returns: string }[] = [
   },
   {
     path: '/v1/wallet/{address}',
-    returns: 'One wallet: tier, bag, status and reason, whether it has a trading account here, rescues used on its largest position, the account’s room and what a rescue could restore, its latest rescues and queue entries.',
+    returns: 'One wallet: tier, bag, status and reason, whether it has a trading account here, rescues used on its largest position, the account’s room and what a rescue could restore, its open positions, its latest rescues and queue entries, and totals of what it has been paid and is still owed.',
   },
   {
     path: '/v1/positions',
@@ -58,6 +58,22 @@ const ENDPOINTS: { path: string; returns: string }[] = [
   {
     path: '/v1/activity',
     returns: 'A mixed feed of rescues, refunds, liquidations, arrivals in the pool, pauses and resumes.',
+  },
+  {
+    path: '/v1/proof',
+    returns: 'Totals of fees in, rescues and refunds out and what is still owed, then every payment, newest first, with its Solana transaction, and the latest fee arrivals. Paged.',
+  },
+  {
+    path: '/v1/daily',
+    returns: 'One row for each UTC day, newest first: fees in, rescues tried and sent, liquidations queued, refunds paid. Up to 90 days with ?days=.',
+  },
+  {
+    path: '/v1/leaders',
+    returns: 'The largest rescues and the wallets rescued and refunded the most, for all time or the last ?days=.',
+  },
+  {
+    path: '/v1/alerts',
+    returns: 'Whether alerts on Telegram are set up, and the bot to message.',
   },
 ];
 

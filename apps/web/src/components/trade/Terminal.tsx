@@ -7,16 +7,18 @@ import { buttonClass } from '@/components/ui/Button';
 import { Empty, Skeleton } from '@/components/ui/primitives';
 import { OrderlyProviders } from '@/components/venue/OrderlyProviders';
 import { DEFAULT_COIN } from '@/lib/env';
+import { fmtUsd } from '@/lib/format';
 import { useMediaQuery, useMounted } from '@/lib/hooks';
 import { useWalletCover } from '@/lib/keeper';
-import { useRules } from '@/lib/rules';
+import { pct, useRules } from '@/lib/rules';
 import { useTradingAccount } from '@/lib/venue/account';
 import { useBalanceRefresh } from '@/lib/venue/balance';
+import { marginAlarm, suggestedMargin } from '@/lib/venue/margin';
 import { symbolOf, useMarketRules, type MarketRules } from '@/lib/venue/markets';
 import { useAccountRisk, type LivePosition } from '@/lib/venue/risk';
 import { AccountCard } from './AccountCard';
 import { Chart, type ChartLine } from './Chart';
-import { FundsDialog, type FundsTab } from './FundsDialog';
+import { FundsDialog, type DepositSuggestion, type FundsTab } from './FundsDialog';
 import { MarketBar } from './MarketBar';
 import { BookAndTrades } from './OrderBook';
 import { OrderForm } from './OrderForm';
@@ -105,16 +107,41 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
   useBalanceRefresh();
   const cover = account.address ? coverQuery.data : undefined;
   const covered = cover?.status === 'covered';
+  const ready = account.stage === 'ready';
 
   const [prefill, setPrefill] = useState<{ price: number; n: number } | null>(null);
   const pickPrice = useCallback((price: number) => setPrefill((p) => ({ price, n: (p?.n ?? 0) + 1 })), []);
-  const [funds, setFunds] = useState<{ open: boolean; tab: FundsTab }>({ open: false, tab: 'deposit' });
+  const [funds, setFunds] = useState<{ open: boolean; tab: FundsTab; suggestion?: DepositSuggestion }>({
+    open: false,
+    tab: 'deposit',
+  });
   const openFunds = useCallback((tab: FundsTab) => setFunds({ open: true, tab }), []);
+
+  // How close the cross account is to the point where the pool would act, and what would bring it back.
+  const alarm = ready ? marginAlarm(risk.snapshot, book.cfg) : 'calm';
+  const short = ready ? suggestedMargin(risk.snapshot, book.cfg) : 0;
+  /**
+   * "Add margin" is a deposit: on cross margin every dollar in the account stands behind every cross
+   * position. Where the account is short of room the amount that restores it is typed in, as it stands
+   * at this click; it is the trader's own money and their own signature either way.
+   */
+  const addMargin = useCallback(() => {
+    setFunds({
+      open: true,
+      tab: 'deposit',
+      suggestion:
+        short > 0
+          ? {
+              amount: String(short),
+              why: `About ${fmtUsd(short, { decimals: 0 })} would bring the account back to ${pct(book.cfg.targetBufferPct)} of room before liquidation at current prices. Any amount helps, and less room is left if price keeps moving.`,
+            }
+          : undefined,
+    });
+  }, [short, book.cfg.targetBufferPct]);
 
   // The book and the tape are stacked where there is a column for them, and share one box where there is not.
   const wide = useMediaQuery('(min-width: 1024px)');
 
-  const ready = account.stage === 'ready';
   const lines = useMemo<ChartLine[]>(() => {
     if (!ready) return [];
     const out: ChartLine[] = [];
@@ -172,7 +199,7 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
 
       {/* Before the book on purpose: on a phone the pieces stack in this order, and your own position matters more than the book. */}
       <div className="min-h-[260px] border-t border-deep-700 lg:col-start-2 lg:row-start-3 lg:min-h-0">
-        <PositionsPanel stage={account.stage} risk={risk} book={book} covered={covered} />
+        <PositionsPanel stage={account.stage} risk={risk} book={book} covered={covered} alarm={alarm} onAddMargin={addMargin} />
       </div>
 
       <aside className="h-[460px] border-deep-700 max-lg:border-t lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:h-auto lg:min-h-0 lg:border-l">
@@ -182,10 +209,11 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
       <FundsDialog
         open={funds.open}
         tab={funds.tab}
-        onTab={(tab) => setFunds({ open: true, tab })}
+        onTab={(tab) => setFunds((f) => ({ ...f, open: true, tab }))}
         onClose={() => setFunds((f) => ({ ...f, open: false }))}
         address={account.address}
         book={book}
+        suggestion={funds.suggestion}
       />
     </div>
   );
