@@ -233,7 +233,7 @@ export function StraightTalk() {
   const limits: { title: string; body: string }[] = [
     r.hasRefundOnly
       ? {
-          title: `Above ${r.rescueCap}×, refund only`,
+          title: 'High leverage is refund only',
           body: `A rescue can add margin only up to what the position itself must hold. Above ${r.rescueCap}× on ${listCoins(r.sameAs)} that leaves too little room, so those positions are never topped up. If one is liquidated, the loss joins the refund queue.`,
         }
       : {

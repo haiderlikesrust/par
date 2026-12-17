@@ -46,7 +46,7 @@ export interface ProtectionConfig {
   /** Smallest transfer worth sending, in USD. */
   minTopUpUsd: number;
 
-  /** Markets a rescue will cover. Thin books can be self-dealt, so majors only. */
+  /** Markets the pool covers, by coin. `*` covers every market the terminal lists. */
   coveredCoins: string[];
   /** Share of cross notional that must sit in covered coins for a rescue. */
   minCoveredNotionalShare: number;
@@ -129,9 +129,11 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   targetRatio: 0.6,
   minTopUpUsd: 5,
 
-  // The exchange's three deep markets. On a thin one a trader can move the
-  // price against his own position and be paid for it, so those are left out.
-  coveredCoins: ['BTC', 'ETH', 'SOL'],
+  // Every market the terminal lists, the thin ones too. With no dollar limit
+  // per wallet, what bounds a loss there is the size of the pools, and the most
+  // one rescue may take. On a thin book two wallets of one person can trade
+  // with each other away from the mark price, which is worth watching for.
+  coveredCoins: ['*'],
   minCoveredNotionalShare: 0.8,
   seasoningPolls: 2,
   seasoningMinutes: 5,

@@ -249,7 +249,7 @@ export function QuickStart({ r }: { r: Rules }) {
             body: (
               <>
                 Cross margin, on {coveredWords(m)}
-                {m.hasRefundOnly ? `, at a leverage setting of ${m.rescueCap}× or less` : ''}. On isolated margin
+                {m.hasRefundOnly ? `, at a leverage setting a rescue can reach (${m.rescueCap}× or less on ${m.ratesFor})` : ''}. On isolated margin
                 {m.hasRefundOnly ? ', or at a higher setting,' : ''} the position is refund only:{' '}
                 <Jump to="leverage">Leverage and cover</Jump>.
               </>

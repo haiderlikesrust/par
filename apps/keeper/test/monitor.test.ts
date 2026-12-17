@@ -97,14 +97,10 @@ describe('the scan', () => {
     expect(scans.map((r) => r.at)).toEqual(Array.from({ length: 12 }, (_, i) => 250 + i * SCAN_EVERY_MS));
     expect(scans.every((r) => r.lane === 'critical')).toBe(true);
     expect(w.jobs.monitor.lastScan()).toBe(T0 + 55_250);
-    // With nobody to watch, the only other reads are the liquidations of the three covered markets, every ten seconds.
-    const history = seen().filter((r) => r.method === 'liquidations');
-    expect(history).toHaveLength(18);
-    expect(history.every((r) => r.lane === 'ledger')).toBe(true);
-    expect(seen()).toHaveLength(12 + 18);
-    // 240 a minute for the scan and 36 for the liquidations.
-    expect(w.venue.weightPerMin()).toBe(12 * VENUE_WEIGHT.scan + 18 * VENUE_WEIGHT.liquidations);
-    expect(w.venue.weightPerMin()).toBe(276);
+    // With nobody to watch there is nothing else to read: liquidations are read only in markets our wallets are in.
+    expect(seen()).toHaveLength(12);
+    expect(w.venue.weightPerMin()).toBe(12 * VENUE_WEIGHT.scan);
+    expect(w.venue.weightPerMin()).toBe(240);
   });
 
   it('backs off while the venue cannot be read, says once that it is behind, and is back to five seconds after the first answer', async () => {
@@ -528,7 +524,7 @@ describe('what a quiet minute costs of the 1200 the venue allows', () => {
     return { seen: seen(), peak, perMinute: weightOf(seen()) / 10 };
   }
 
-  it('with 50 covered holders, each with a position far from the trigger: about 300', async () => {
+  it('with 50 covered holders, each with a position far from the trigger: about 280', async () => {
     const w = await crowd(50, (world, address) => scripted(world, address));
     const { seen, peak, perMinute } = await measure(w);
 
@@ -538,15 +534,15 @@ describe('what a quiet minute costs of the 1200 the venue allows', () => {
     expect(reads).toHaveLength(50);
     expect(new Set(reads.map((r) => r.owner)).size).toBe(50);
     expect(reads.every((r) => r.lane === 'state')).toBe(true);
-    expect(seen.filter((r) => r.method === 'liquidations')).toHaveLength(180);
-    // 240 for the scan, 25 for the accounts, 36 for the liquidations (and one read of the market rules in ten minutes).
-    expect(perMinute).toBeCloseTo(301, 0);
+    expect(seen.filter((r) => r.method === 'liquidations')).toHaveLength(60);
+    // 240 for the scan, 25 for the accounts, 12 for the liquidations of the one market they are in (and one read of the market rules in ten minutes).
+    expect(perMinute).toBeCloseTo(277, 0);
     // The accounts' reads fall in the same fifty seconds of every ten minutes, so the busiest minute is higher.
-    expect(peak).toBeLessThanOrEqual(240 + 50 * 5 + 36 + 1);
+    expect(peak).toBeLessThanOrEqual(240 + 50 * 5 + 12 + 1);
     expect(w.jobs.monitor.bandCounts()).toMatchObject({ far: 50, warm: 0, urgent: 0 });
   });
 
-  it('with 500 covered holders, each with a position far from the trigger: about 530, and under 580 in the busiest minute', async () => {
+  it('with 500 covered holders, each with a position far from the trigger: about 500, and under 560 in the busiest minute', async () => {
     const w = await crowd(500, (world, address) => scripted(world, address));
     const { seen, peak, perMinute } = await measure(w);
 
@@ -557,14 +553,14 @@ describe('what a quiet minute costs of the 1200 the venue allows', () => {
     expect(reads).toHaveLength(500);
     expect(new Set(reads.map((r) => r.owner)).size).toBe(500);
     expect(reads.every((r) => r.lane === 'state')).toBe(true);
-    // 240 for the scan, 250 for the accounts, 36 for the liquidations.
-    expect(perMinute).toBeCloseTo(526, 0);
+    // 240 for the scan, 250 for the accounts, 12 for the liquidations of the one market they are in.
+    expect(perMinute).toBeCloseTo(502, 0);
     // One read a second at most: 300 a minute for accounts in the busiest minute.
-    expect(peak).toBeLessThanOrEqual(240 + 300 + 36 + 1);
+    expect(peak).toBeLessThanOrEqual(240 + 300 + 12 + 1);
     expect(w.jobs.monitor.bandCounts()).toMatchObject({ far: 500, warm: 0, urgent: 0 });
   }, 120_000);
 
-  it('with 500 covered holders who have nothing open: about 360', async () => {
+  it('with 500 covered holders who have nothing open: about 320', async () => {
     const w = await crowd(500, (world, address) => openAccount(world, address, 400));
     // Thirty minutes is one round of reads here; the first is spread over the first five hundred seconds.
     await run(w, 30 * MINUTE, 5_000);
@@ -575,8 +571,8 @@ describe('what a quiet minute costs of the 1200 the venue allows', () => {
     expect(new Set(reads.map((r) => r.owner)).size).toBe(500);
     expect(scansOf(seen())).toHaveLength(360);
     expect(reads.every((r) => r.lane === 'state')).toBe(true);
-    // 240 for the scan, 83 for the accounts (each once in half an hour), 36 for the liquidations.
-    expect(weightOf(seen()) / 30).toBeCloseTo(240 + (500 * VENUE_WEIGHT.account) / 30 + 36, 0);
+    // 240 for the scan, 83 for the accounts (each once in half an hour), and no liquidations to read.
+    expect(weightOf(seen()) / 30).toBeCloseTo(240 + (500 * VENUE_WEIGHT.account) / 30, 0);
     expect(w.jobs.monitor.bandCounts()).toMatchObject({ idle: 500 });
   }, 120_000);
 });

@@ -537,7 +537,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   stops.push(
     // The monitor's own clock decides what is due: the scan every five seconds, and the reads of single accounts.
     every(log, 'monitor', 250, () => jobs.monitor.tick()),
-    // Each covered market's liquidations every ten seconds, and at once for a market the scan asked about.
+    // Liquidations of the markets our wallets are in, every ten seconds, and at once for one the scan asked about.
     every(log, 'liquidations', 1_000, () => jobs.liquidations.run(), true),
     every(log, 'resolve sends', 5_000, () => jobs.sender.resolveOpen(), true),
     every(log, 'treasury', demo ? 5_000 : 20_000, () => jobs.treasury.runOnce(), true),

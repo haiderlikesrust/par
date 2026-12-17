@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { BRAND, type ReasonCode } from '@app/shared';
+import { BRAND, rescueLeverageCap, type ReasonCode } from '@app/shared';
 import { Pill, TierPill } from '@/components/ui/primitives';
 import { REACH_LABEL, REACH_TONE, REASON_TEXT, noDailyCap } from '@/lib/cover';
 import { fmtCompact, fmtUsd, fmtUsdCompact } from '@/lib/format';
@@ -194,7 +194,7 @@ export function Leverage({ r }: { r: Rules }) {
     .map((lev) => roomAt(m, cfg, lev));
   const insideFrom = opensInsideFrom(m, cfg);
   // Where each covered market's margin rates start to rise with size.
-  const steps = (m.coins.length > 0 ? m.coins : [m.coin]).flatMap((coin) => {
+  const steps = (m.coins.length > 0 ? m.coins : m.sameAs).flatMap((coin) => {
     const spec = rulesOf(coin) ?? (coin === m.coin ? m.spec : undefined);
     const from = spec ? ratesRiseFrom(spec) : Number.POSITIVE_INFINITY;
     return Number.isFinite(from) ? [`${sizeWords(from)} on ${coin}`] : [];
@@ -460,6 +460,15 @@ export function Coverage({ r }: { r: Rules }) {
   const m = useDocMarket(r);
   const lowest = r.tiers[0]?.name ?? 'lowest';
   const markets = coveredWords(m);
+  const { all } = usePublicRules();
+  // Markets outside the named ones where a rescue stops below the top leverage setting, by the setting it stops at.
+  const stops = new Map<number, string[]>();
+  for (const x of all) {
+    const cap = rescueLeverageCap(x, cfg.minRestoredBufferPct / 100);
+    if (m.sameAs.includes(x.coin) || cap >= x.maxLeverage) continue;
+    stops.set(cap, [...(stops.get(cap) ?? []), x.coin]);
+  }
+  const otherStops = [...stops].sort((a, b) => a[0] - b[0]).map(([cap, coins]) => `${cap}× on ${listCoins(coins.sort())}`);
 
   return (
     <DocSection
@@ -480,7 +489,9 @@ export function Coverage({ r }: { r: Rules }) {
                 `The trading account it opened on ${BRAND.name}`,
                 'Cross margin',
                 m.everyMarket ? 'Any market on the terminal' : `A covered market: ${markets}`,
-                m.hasRefundOnly ? `A leverage setting of ${m.rescueCap}× or less` : 'Any leverage setting',
+                m.hasRefundOnly
+                  ? `A leverage setting a rescue can reach: ${m.rescueCap}× or less on ${m.ratesFor}`
+                  : 'Any leverage setting',
               ]}
             />
           </div>
@@ -492,7 +503,7 @@ export function Coverage({ r }: { r: Rules }) {
             <Bullets
               items={[
                 ...(cfg.refundIsolated ? ['Isolated margin'] : []),
-                ...(m.hasRefundOnly ? [`A leverage setting above ${m.rescueCap}×`] : []),
+                ...(m.hasRefundOnly ? [`A higher leverage setting: above ${m.rescueCap}× on ${m.ratesFor}`] : []),
                 'A position that has used its tier’s rescues',
                 'A position too large for the pool to rescue',
               ]}
@@ -546,6 +557,28 @@ export function Coverage({ r }: { r: Rules }) {
             Positions in other markets are fine to hold, as long as at least {share(cfg.minCoveredNotionalShare)} of
             the account’s cross exposure is in covered ones. Below that share the account is not rescued. A loss in a
             market that is not covered is not refunded.
+          </P>
+        </>
+      )}
+
+      {m.everyMarket && (
+        <>
+          <H3>Every market, with one warning</H3>
+          <P>
+            Every market on the terminal is covered: coins, stocks, indexes, metals, oil and currencies.
+            {m.hasRefundOnly && (
+              <>
+                {' '}
+                A rescue reaches positions up to {m.rescueCap}× on {m.ratesFor}
+                {otherStops.length > 0 ? `, and up to ${listCoins(otherStops)}` : ''}
+                {all.length > 0 ? '. On the other markets it reaches every setting they offer, at ordinary sizes' : ''}.
+              </>
+            )}
+          </P>
+          <P>
+            A rescue is less likely to arrive in time on a small market. Its price can jump past the{' '}
+            {pct(cfg.triggerBufferPct)} the pool works with. Stocks and indexes can do the same when their exchange
+            opens after a night, a weekend or a holiday. The loss then goes to the refund queue.
           </P>
         </>
       )}

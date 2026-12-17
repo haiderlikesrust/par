@@ -74,7 +74,7 @@ export function Queue({ r }: { r: Rules }) {
         {cfg.refundIsolated
           ? 'Cross and isolated liquidations both qualify. An isolated position cannot be rescued, but it can be refunded.'
           : 'Only cross-margin liquidations qualify.'}{' '}
-        {m.hasRefundOnly ? `So does a position at a leverage setting above ${m.rescueCap}×, where no rescue is sent. ` : ''}
+        {m.hasRefundOnly ? `So does a position at a leverage setting above ${m.rescueCap}× on ${m.ratesFor}, where no rescue is sent. ` : ''}
         Nothing has to be claimed: Orderly publishes every liquidation, and the keeper matches them to holders.
       </P>
 

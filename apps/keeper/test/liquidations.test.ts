@@ -299,9 +299,10 @@ describe('liquidation detector', () => {
     w.venue.liquidate(HOLDER, HYPE);
     w.venue.liquidate(HOLDER, SOL);
     w.clock.advance(5_000);
-    // One turn of the timer: the three covered markets and never the fourth.
+    // One turn of the timer: of the two markets the wallet is in, the covered one.
+    expect(w.jobs.liquidations.heldSymbols()).toEqual([SOL]);
     expect(await w.jobs.liquidations.run()).toBe(1);
-    expect(asked()).toBe(3);
+    expect(asked()).toBe(1);
     expect(liqs()).toHaveLength(1);
     expect(liqs()[0]).toMatchObject({ symbol: SOL, eligible: 1, reason_code: 'OK' });
     // Only the covered market's loss is in the queue.
@@ -312,7 +313,7 @@ describe('liquidation detector', () => {
     expect(liqs()[1]).toMatchObject({ symbol: HYPE, coin: 'HYPE', margin_mode: 'cross', eligible: 0, reason_code: 'UNCOVERED_MARKETS', loss: toMicro(652.8), queue_id: null });
     expect(queue()).toHaveLength(1);
 
-    // Under rules that cover every market, every market is read and its loss is owed.
+    // Under rules that cover every market, both of them are read and the loss is owed.
     const all = makeWorld({ rules: { coveredCoins: ['*'] } });
     addHolder(all, HOLDER, 600_000);
     expect(all.jobs.liquidations.coveredSymbols()).toEqual([BTC, ETH, SOL, HYPE]);
@@ -323,8 +324,56 @@ describe('liquidation detector', () => {
     all.venue.liquidate(HOLDER, HYPE);
     all.clock.advance(5_000);
     expect(await all.jobs.liquidations.run()).toBe(1);
-    expect(asked(all)).toBe(4);
+    expect(asked(all)).toBe(2);
     expect(queue(all).map((q) => [q.coin, q.owed])).toEqual([['HYPE', toMicro(652.8)]]);
+  });
+
+  it('the timer reads only the markets our wallets are in or have just left; the slow pass reads them all, theirs first', async () => {
+    const world = makeWorld({ rules: { coveredCoins: ['*'] } });
+    const read: string[] = [];
+    const ask = world.venue.liquidations.bind(world.venue);
+    world.venue.liquidations = (symbol, since, opts) => {
+      read.push(symbol);
+      return ask(symbol, since, opts);
+    };
+    addHolder(world, HOLDER, 600_000);
+    // Somebody who holds no tokens trades ETH on the same terminal: nothing is owed for that, so nothing is read.
+    openAccount(world, addr(0x4009), 1_000, [cross('ETH', 1, 2_000)]);
+    openAccount(world, HOLDER, 1_000, [cross('HYPE', 10, 50, 10)]);
+    await look(world);
+    expect(world.jobs.liquidations.heldSymbols()).toEqual([HYPE]);
+    await world.jobs.liquidations.run();
+    expect(read).toEqual([HYPE]);
+
+    // Closed: read for ten minutes more, in case the venue is late to list a liquidation.
+    openAccount(world, HOLDER, 1_000, []);
+    for (let i = 0; i < 4; i++) {
+      world.clock.advance(5_000);
+      await world.jobs.monitor.scan();
+    }
+    world.clock.advance(5 * MINUTE);
+    expect(world.jobs.liquidations.heldSymbols()).toEqual([HYPE]);
+    world.clock.advance(6 * MINUTE);
+    expect(world.jobs.liquidations.heldSymbols()).toEqual([]);
+
+    openAccount(world, HOLDER, 1_000, [cross('SOL', 1, 100)]);
+    await world.jobs.monitor.scan();
+    read.length = 0;
+    await world.jobs.liquidations.sweep();
+    expect(read).toEqual([SOL, BTC, ETH, HYPE]);
+  });
+
+  it('the first read of a market goes back to the first look at a position there', async () => {
+    openAccount(w, HOLDER, 400, solLong());
+    await look(w);
+    // Liquidated, and the venue could not be read for half an hour after it.
+    w.clock.advance(MINUTE);
+    setMarks(w, { SOL: 92.5 });
+    w.venue.liquidate(HOLDER, SOL);
+    w.clock.advance(30 * MINUTE);
+    expect(w.db.kvNum(`liq_cursor:${SOL}`)).toBeNull();
+    expect(await w.jobs.liquidations.run()).toBe(1);
+    expect(queue()[0]).toMatchObject({ address: HOLDER, owed: toMicro(WHOLE_LOSS) });
   });
 
   it('isolated liquidations enter the queue only if the rules say so', async () => {
@@ -810,12 +859,12 @@ describe('liquidation detector', () => {
   it('the slow pass finds what the venue listed late, and the timer does not read a market it has just read', async () => {
     openAccount(w, HOLDER, 400, solLong());
     await look(w);
-    // The first turn reads each covered market once; asked again before ten seconds are up, it reads nothing.
+    // The first turn reads the wallet's market once; asked again before ten seconds are up, it reads nothing.
     expect(await w.jobs.liquidations.run()).toBe(0);
-    expect(asked()).toBe(3);
+    expect(asked()).toBe(1);
     w.clock.advance(5_000);
     expect(await w.jobs.liquidations.run()).toBe(0);
-    expect(asked()).toBe(3);
+    expect(asked()).toBe(1);
 
     // A liquidation that the venue only lists twenty minutes after it happened: well outside the
     // two minutes that each read looks back from the one before.
@@ -823,16 +872,16 @@ describe('liquidation detector', () => {
     const at = w.clock.now();
     w.clock.advance(20 * MINUTE);
     expect(await w.jobs.liquidations.run()).toBe(0);
-    expect(asked()).toBe(6);
+    expect(asked()).toBe(2);
     w.venue.pushLiquidation({ owner: HOLDER, symbol: SOL, qty: 50, markPx: 92.5, side: 'long', time: at });
     w.clock.advance(10_000);
     expect(await w.jobs.liquidations.run()).toBe(0);
-    expect(asked()).toBe(9);
+    expect(asked()).toBe(3);
     expect(liqs()).toHaveLength(0);
 
-    // The slow pass reads six hours back and finds it, at the time it happened.
+    // The slow pass reads every covered market six hours back and finds it, at the time it happened.
     expect(await w.jobs.liquidations.sweep()).toBe(1);
-    expect(asked()).toBe(12);
+    expect(asked()).toBe(6);
     expect(liqs()[0]).toMatchObject({ address: HOLDER, ts: at, eligible: 1, loss: toMicro(WHOLE_LOSS) });
     expect(queue()[0]).toMatchObject({ address: HOLDER, ts: at, owed: toMicro(WHOLE_LOSS) });
     expect(await w.jobs.liquidations.sweep()).toBe(0);

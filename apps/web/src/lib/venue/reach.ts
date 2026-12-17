@@ -64,12 +64,14 @@ export function reachFigures(
   rulesOf: (coinOrSymbol: string) => MarketRules | undefined,
 ): ReachFigures {
   const coins = cfg.coveredCoins.filter((c) => c !== '*');
+  const everyMarket = cfg.coveredCoins.includes('*');
   const coin = coins[0] ?? DEFAULT_COIN;
   const found = rulesOf(coin);
   const spec: MarketSpec = found ?? { ...STAND_IN_SPEC, symbol: symbolOf(coin) };
   const maxLeverage = maxLeverageOf(spec);
   const rescueCap = rescueLeverageCap(spec, cfg.minRestoredBufferPct / 100);
-  const sameAs = coins.filter((c) => {
+  // With every market covered there is no list to go through: the three majors are the ones to name.
+  const sameAs = (everyMarket ? [...STAND_IN_COINS] : coins).filter((c) => {
     if (c === coin) return true;
     const other = rulesOf(c);
     // Before the list has loaded only the three majors are known to match the stand-in.
@@ -80,7 +82,7 @@ export function reachFigures(
     coin,
     coins,
     sameAs: sameAs.length > 0 ? sameAs : [coin],
-    everyMarket: cfg.coveredCoins.includes('*'),
+    everyMarket,
     spec,
     market: found,
     live: !!found,

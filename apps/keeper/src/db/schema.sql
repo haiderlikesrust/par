@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS position_looks (
 );
 
 CREATE INDEX IF NOT EXISTS position_looks_by_position ON position_looks (address, symbol, ts);
+CREATE INDEX IF NOT EXISTS position_looks_by_time ON position_looks (ts);
 
 CREATE TABLE IF NOT EXISTS rescues (
   id          INTEGER PRIMARY KEY,

@@ -27,7 +27,7 @@ export function Terminal({ r }: { r: Rules }) {
   const m = useDocMarket(r);
   const { markets } = usePublicMarkets();
   // The markets `ratesFor` names, and the top leverage of every other market the terminal lists, read from Orderly.
-  const named = m.ratesFor === m.coin ? [m.coin] : m.coins;
+  const named = m.sameAs;
   const others = (markets ?? [])
     .filter((x) => x.maxLeverage > 0 && !named.includes(x.coin))
     .map((x) => x.maxLeverage);

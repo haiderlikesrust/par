@@ -9,13 +9,23 @@ import { isCoveredCoin, isCoveredSymbol } from './rescue';
 
 /** History is re-read from this far before the cursor: the venue can list a liquidation a little after it happened. */
 const CURSOR_OVERLAP_MS = 2 * MINUTE;
-/** Each covered market's liquidations are read this often. One read costs 2 of the 1200 a minute the venue allows. */
+/**
+ * The liquidations of a market our wallets trade are read this often. One read
+ * costs 2 of the 1200 a minute the venue allows, and all reads of this kind
+ * share 100 of them: up to eight such markets keep this pace, and beyond that
+ * they take turns, the one read longest ago first.
+ */
 export const LIQUIDATIONS_EVERY_MS = 10_000;
 /** A market that has just been read is not read again sooner than this, however often it is asked for. */
 export const PROMPT_GAP_MS = 2_000;
+/** A market one of our wallets has just left is still read this often for this long: the venue can list a liquidation late. */
+const JUST_LEFT_MS = 10 * MINUTE;
 /** The slow pass re-reads this far back, in case the venue listed something later than the overlap allows for. */
 const SWEEP_LOOKBACK_MS = 6 * HOUR;
-const SWEEP_MAX_WAIT_MS = 5 * MINUTE;
+/** The slow pass goes over every market. It leaves this much of the budget to the markets our wallets are in... */
+const SWEEP_LEAVES_WEIGHT = 40;
+/** ...but waits no longer than this for any one of them, so that it always gets round. */
+const SWEEP_MAX_WAIT_MS = 30_000;
 /**
  * A look counts as "before the liquidation" when it is at least this much
  * older. The venue's clock and ours are not the same clock, and a look taken
@@ -117,13 +127,39 @@ export class LiquidationDetector {
     this.ctx = ctx;
   }
 
-  /** The markets whose liquidations are read: those of the covered coins. */
+  /** Every covered market. The slow pass reads them all. */
   coveredSymbols(): string[] {
     const { markets, rules } = this.ctx;
     return markets
       .all()
       .map((m) => m.symbol)
       .filter((symbol) => isCoveredSymbol(rules, symbol));
+  }
+
+  /**
+   * The covered markets in which a wallet of ours has a position, or had one a
+   * moment ago. Only these can hold a liquidation the pool owes anything for:
+   * without a look at the position there is nothing to price a loss from.
+   */
+  heldSymbols(): string[] {
+    const { db, clock } = this.ctx;
+    const held = new Set(
+      db
+        .all<{ symbol: string }>(
+          `SELECT symbol FROM positions WHERE address IN (SELECT address FROM wallets)
+           UNION
+           SELECT symbol FROM position_looks WHERE ts > ?`,
+          clock.now() - JUST_LEFT_MS,
+        )
+        .map((r) => r.symbol),
+    );
+    return this.coveredSymbols().filter((symbol) => held.has(symbol));
+  }
+
+  /** When the keeper first saw one of our wallets in this market, within the reach of the slow pass; `now` if it has not. */
+  private firstLookAt(symbol: string, now: number): number {
+    const first = this.ctx.db.get<{ ts: number | null }>('SELECT MIN(ts) AS ts FROM position_looks WHERE symbol = ? AND ts > ?', symbol, now - SWEEP_LOOKBACK_MS);
+    return first?.ts ?? now;
   }
 
   private remember(key: string): void {
@@ -319,8 +355,8 @@ export class LiquidationDetector {
    *
    * The cursor is the time of the last read that worked, by our clock, and
    * each read starts a little before it. On the very first read there is no
-   * cursor and nothing older than the overlap is asked for: the keeper has no
-   * looks from before it started, so it could not price anything older.
+   * cursor, and it starts from the keeper's first look at a position in that
+   * market: a liquidation from before that could not be priced.
    */
   async check(symbol: string, opts: { sinceMs?: number } = {}): Promise<number> {
     const { db, clock, venue, log } = this.ctx;
@@ -332,7 +368,7 @@ export class LiquidationDetector {
     const cursorKey = `liq_cursor:${symbol}`;
     try {
       const cursor = db.kvNum(cursorKey);
-      const since = opts.sinceMs ?? Math.max(0, (cursor ?? startedAt) - CURSOR_OVERLAP_MS);
+      const since = opts.sinceMs ?? Math.max(0, (cursor ?? this.firstLookAt(symbol, startedAt)) - CURSOR_OVERLAP_MS);
       const list = await venue.liquidations(symbol, since, { lane: 'ledger' });
       // Oldest first: what an earlier liquidation took is counted before a later one is priced.
       list.sort((a, b) => a.time - b.time || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -362,8 +398,8 @@ export class LiquidationDetector {
   }
 
   /**
-   * One turn of the timer: reads every covered market that is due, the ones
-   * the scan asked for first, for as long as the venue's budget for history
+   * One turn of the timer: reads every market our wallets are in that is due,
+   * the ones the scan asked for first, for as long as the venue's budget for history
    * has room. Returns how many new liquidations it recorded.
    */
   async run(): Promise<number> {
@@ -373,7 +409,8 @@ export class LiquidationDetector {
       const { clock, venue } = this.ctx;
       const now = clock.now();
       const lastOf = (s: string): number => this.lastCheck.get(s) ?? Number.NEGATIVE_INFINITY;
-      const due = this.coveredSymbols().filter((s) => now - lastOf(s) >= (this.prompted.has(s) ? PROMPT_GAP_MS : LIQUIDATIONS_EVERY_MS));
+      const wanted = new Set([...this.prompted, ...this.heldSymbols()]);
+      const due = [...wanted].filter((s) => now - lastOf(s) >= (this.prompted.has(s) ? PROMPT_GAP_MS : LIQUIDATIONS_EVERY_MS));
       due.sort((a, b) => Number(this.prompted.has(b)) - Number(this.prompted.has(a)) || lastOf(a) - lastOf(b));
       let fresh = 0;
       for (const symbol of due) {
@@ -387,7 +424,8 @@ export class LiquidationDetector {
   }
 
   /**
-   * The slow pass: every covered market again, from well before its cursor.
+   * The slow pass: every covered market again, from well before its cursor,
+   * the ones our wallets are in first.
    * It finds what the venue listed late, and what happened while the keeper
    * was not running (the looks it took before it stopped are still on file).
    * A market that has never been read has nothing before it to catch up on,
@@ -396,9 +434,9 @@ export class LiquidationDetector {
   async sweep(): Promise<number> {
     const { db, clock, venue } = this.ctx;
     let fresh = 0;
-    for (const symbol of this.coveredSymbols()) {
+    for (const symbol of new Set([...this.heldSymbols(), ...this.coveredSymbols()])) {
       // The sweep is the least urgent thing the keeper does: it takes budget only when there is some.
-      for (let waited = 0; waited < SWEEP_MAX_WAIT_MS && !venue.hasBudget('ledger', VENUE_WEIGHT.liquidations); waited += 1_000) await sleep(1_000);
+      for (let waited = 0; waited < SWEEP_MAX_WAIT_MS && !venue.hasBudget('ledger', SWEEP_LEAVES_WEIGHT); waited += 1_000) await sleep(1_000);
       const everRead = db.kvNum(`liq_cursor:${symbol}`) !== null;
       fresh += await this.check(symbol, everRead ? { sinceMs: Math.max(0, clock.now() - SWEEP_LOOKBACK_MS) } : {});
     }

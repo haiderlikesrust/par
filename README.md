@@ -54,10 +54,10 @@ All numbers live in one place, [`packages/shared/src/config.ts`](packages/shared
 | Tiers | Bronze ≥ 0.1% of supply · Silver ≥ 1% · Gold ≥ 2% |
 | Rescues per position | Bronze 2 · Silver 5 · Gold unlimited. A position that has used its rescues is left to the refund queue |
 | Dollar limit per wallet | None. The pool is the only budget (`weeklyCapUsd` per tier and `bagValueCapPct` can add one) |
-| Who is covered | The wallet that holds `$MAYDAY`, on its account opened through the Mayday terminal, cross margin, in BTC, ETH and SOL |
+| Who is covered | The wallet that holds `$MAYDAY`, on its account opened through the Mayday terminal, cross margin, in every market the terminal lists |
 | Rescue fires | When the account is about 1.2% from liquidation. Earlier than you might expect, because a top-up takes about half a minute to land |
 | Rescue size | Restores up to 3% of room, never more than the trader's own required margin, so it cannot be withdrawn at that moment |
-| When no rescue is sent | When it could not restore at least 2.4% of room. In practice that is a leverage setting above roughly 30×. Those positions are **refund only** |
+| When no rescue is sent | When it could not restore at least 2.4% of room. In practice that is a leverage setting above 33× on BTC, ETH and SOL, and above 29× on the 50× markets. Those positions are **refund only** |
 | Pacing | One rescue takes at most 5% of the protection pool. No daily limit |
 | After a rescue | Raising leverage or withdrawing within 72 hours suspends cover for 30 days |
 | Isolated positions | Not rescued; refunded |

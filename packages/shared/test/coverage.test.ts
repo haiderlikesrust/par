@@ -261,9 +261,9 @@ describe('rescue sizing', () => {
     // The rules as shipped, for a market liquidated at 0.6%: fire 1.2% out, restore 3%, send nothing under 2.4% of room.
     const rules = { ...cfg, triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 };
 
-    it('ships with those rules, on the three deep markets', () => {
+    it('ships with those rules, on every market', () => {
       expect(DEFAULT_CONFIG).toMatchObject({ triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 });
-      expect(DEFAULT_CONFIG.coveredCoins).toEqual(['BTC', 'ETH', 'SOL']);
+      expect(DEFAULT_CONFIG.coveredCoins).toEqual(['*']);
       expect(sizeRescue(at(20), DEFAULT_CONFIG)).toEqual(sizeRescue(at(20), rules));
       expect(sizeRescue(at(100), DEFAULT_CONFIG).skip).toBe('NO_ROOM');
     });
