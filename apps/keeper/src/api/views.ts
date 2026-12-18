@@ -14,7 +14,6 @@ import {
   type Envelope,
   type FeeInView,
   type HealthResponse,
-  type LaunchResponse,
   type LeaderRow,
   type LeadersResponse,
   type PaymentView,
@@ -37,7 +36,6 @@ import {
 } from '@app/shared';
 import type { KeeperConfig } from '../config';
 import { COIN_KV, readCoin } from '../coin';
-import { LAUNCH_KV } from '../launch';
 import { KV, getSupply, rescuesUsedNow, tierMinimums, walletCoverage, wholeTokens } from '../core/coverage';
 import {
   pauseInfo,
@@ -68,8 +66,12 @@ export interface ViewEnv {
 }
 
 const HEARTBEAT_FRESH_MS = 30_000;
-/** The trading fee the token's pool launches with, shown until the pool itself reports one. */
-const PLANNED_FEE_PCT = 3;
+/**
+ * pump.fun's creator fee on the bonding curve, the share of every trade that
+ * funds the pools until the coin graduates. Shown until the keeper has read
+ * the coin's own rate from the chain.
+ */
+const PLANNED_FEE_PCT = 0.3;
 const SERIES_DAYS = 30;
 
 const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
@@ -97,10 +99,10 @@ const REASONS: ReadonlySet<string> = new Set<ReasonCode>([
 
 const asReason = (s: string | null | undefined): ReasonCode | null => (s && REASONS.has(s) ? (s as ReasonCode) : null);
 
-const envelope = (env: ViewEnv, now: number): Envelope => ({ mode: env.cfg.mode, asOf: now });
+export const envelope = (env: ViewEnv, now: number): Envelope => ({ mode: env.cfg.mode, asOf: now });
 
 /** Two-decimal USD from micro-units, so floats never leak rounding noise. */
-const usd = (micro: number | null | undefined): number => Math.round(fromMicro(micro ?? 0) * 100) / 100;
+export const usd = (micro: number | null | undefined): number => Math.round(fromMicro(micro ?? 0) * 100) / 100;
 
 /** Finite dollars rounded to cents; null for "no limit". Infinity must never reach JSON. */
 const moneyOrNull = (v: number): number | null => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
@@ -492,24 +494,6 @@ export function activityView(env: ViewEnv, now: number, limit: number): Activity
   return { ...envelope(env, now), items };
 }
 
-/** Whether the keeper knows its token, and whether the launch page could hand it one. */
-export function launchView({ db, cfg }: ViewEnv, now: number, fromSettings: boolean): LaunchResponse {
-  const configured = cfg.tokenAddress !== null;
-  const said = db.kvGet(LAUNCH_KV.listening);
-  const demo = cfg.mode === 'demo';
-  return {
-    mode: cfg.mode,
-    asOf: now,
-    configured,
-    tokenAddress: cfg.tokenAddress,
-    curveAddress: cfg.curveAddress,
-    source: fromSettings ? 'settings' : configured ? 'saved' : null,
-    listening: !configured && !demo && said === 'yes',
-    notListening: configured || (!demo && said === 'yes') ? null : demo ? 'The keeper is running the demo. Set KEEPER_MODE to dry-run or live first.' : (said ?? 'The keeper has not said it is ready. Is it running?'),
-    refused: configured ? null : db.kvJson<{ curve: string; reason: string; at: number }>(LAUNCH_KV.refused),
-  };
-}
-
 /** The coin's description and links as the keeper keeps them, and whether it would take new ones. */
 export function coinView({ db, cfg }: ViewEnv, now: number): CoinResponse {
   const saved = readCoin(db);
@@ -673,11 +657,11 @@ export function walletView(env: ViewEnv, now: number, address: string): WalletRe
 const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 
 /** Payments that left the wallet or are on their way. One never signed, and one that expired, moved nothing and is not listed. */
-const PAYMENT_VISIBLE = "s.status IN ('confirmed', 'submitted', 'unknown', 'dry')";
+export const PAYMENT_VISIBLE = "s.status IN ('confirmed', 'submitted', 'unknown', 'dry')";
 /** A payment that counts as made: landed on chain, or in a rehearsal the one that would have been sent. */
-const PAYMENT_MADE = "status IN ('confirmed', 'dry')";
+export const PAYMENT_MADE = "status IN ('confirmed', 'dry')";
 
-type PaymentRow = {
+export type PaymentRow = {
   id: number;
   kind: 'rescue' | 'refund';
   destination: string;
@@ -689,7 +673,7 @@ type PaymentRow = {
   coin: string | null;
 };
 
-function paymentView(s: PaymentRow): PaymentView {
+export function paymentView(s: PaymentRow): PaymentView {
   return {
     id: s.id,
     ts: s.ts_confirmed ?? s.ts_created,

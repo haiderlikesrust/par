@@ -4,17 +4,20 @@
  * here, so a rename is one edit.
  */
 export const BRAND = {
-  name: 'Mayday',
+  name: 'Liftd',
   /** The token's symbol, without the dollar sign. */
-  ticker: 'MAYDAY',
+  ticker: 'LIFTD',
   /** The token as it is written in copy. */
-  cashtag: '$MAYDAY',
-  tagline: 'Trade at 100×. Call Mayday.',
+  cashtag: '$LIFTD',
+  tagline: 'Perps with a safety net.',
   /** The site's home. `NEXT_PUBLIC_SITE_URL` overrides it per deployment. */
-  domain: 'mayday.fast',
-  siteUrl: 'https://mayday.fast',
-  apiUrl: 'https://api.mayday.fast',
-  /** The X account, with the @. Empty until there is one: nothing links to a handle that does not exist. */
+  domain: 'liftd.trade',
+  siteUrl: 'https://liftd.trade',
+  apiUrl: 'https://api.liftd.trade',
+  /**
+   * The X account, with the @. Empty until there is one: nothing links to a handle that does not exist.
+   * Still the account opened before the rename; change it here once the handle on X is changed.
+   */
   xHandle: '@maydayperps',
 } as const;
 

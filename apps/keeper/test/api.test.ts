@@ -451,7 +451,7 @@ describe('read API in demo mode', () => {
 
   it('GET /v1/token', async () => {
     const t = await get('/v1/token', schemas.token);
-    expect(t).toMatchObject({ configured: false, address: null, symbol: BRAND.ticker, name: BRAND.name, feePct: 3, buyUrl: null });
+    expect(t).toMatchObject({ configured: false, address: null, symbol: BRAND.ticker, name: BRAND.name, feePct: 0.3, buyUrl: null });
     expect(t.priceUsd).toBeGreaterThan(0);
     expect(t.tiers).toHaveLength(3);
     expect(t.tiers.map((x) => x.rescuesPerPosition)).toEqual(w.ctx.rules.tiers.map((x) => x.rescuesPerPosition));
@@ -1007,7 +1007,7 @@ describe('read API before the token launches', () => {
       change24hPct: null,
       holders: null,
       // The fee the token launches with, so the site never says "0%".
-      feePct: 3,
+      feePct: 0.3,
     });
     expect(t.tiers.map((x) => [x.minTokens, x.minUsd, x.holders])).toEqual([[null, null, 0], [null, null, 0], [null, null, 0]]);
 
@@ -1074,7 +1074,7 @@ describe('read API before the token launches', () => {
     // Facts saved by an earlier run with a token must not come back as this token's price.
     w.db.kvSetJson(KV.tokenFacts, { symbol: 'OLD', name: 'Old', priceUsd: 9, marketCapUsd: 9, liquidityUsd: 9, volume24hUsd: 9, change24hPct: 9, holders: 9, feeBps: 100 });
     w.clock.advance(60_000);
-    expect(await get('/v1/token', schemas.token)).toMatchObject({ symbol: BRAND.ticker, name: BRAND.name, priceUsd: null, holders: null, feePct: 3 });
+    expect(await get('/v1/token', schemas.token)).toMatchObject({ symbol: BRAND.ticker, name: BRAND.name, priceUsd: null, holders: null, feePct: 0.3 });
     w.db.close();
   });
 });

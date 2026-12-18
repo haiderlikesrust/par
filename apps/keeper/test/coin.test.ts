@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/api/app';
 import { COIN_KV, COIN_MAX_AGE_MS, CoinWatcher, MAX_COIN_WAITING, readCoin } from '../src/coin';
 import { loadConfig, type KeeperConfig } from '../src/config';
-import { LaunchNoteWriter, openDb, openReadOnly, type Store } from '../src/db';
+import { NoteWriter, openDb, openReadOnly, type Store } from '../src/db';
 import { createLogger } from '../src/log';
 
 /** A wallet with a real key, so its signatures are real ones. */
@@ -186,7 +186,7 @@ describe('the API passing the coin’s description on', () => {
     const cfg = config(over);
     const writer = keep(openDb(cfg.dbPath, cfg.mode));
     const db = keep(openReadOnly(cfg.dbPath, cfg.mode)!);
-    const notes = keep(new LaunchNoteWriter(cfg.dbPath, 'cointry:'));
+    const notes = keep(new NoteWriter(cfg.dbPath, 'cointry:'));
     let now = T0;
     const app = createApp({ cfg, db: () => db, hint: () => undefined, coinTry: (id, value) => notes.write(id, value), clock: { now: () => now } });
     const post = (body: unknown, ip = '10.0.0.1') =>

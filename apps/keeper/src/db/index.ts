@@ -438,17 +438,17 @@ export class HintWriter {
 }
 
 /**
- * The API's other write: a request from the launch page, left for the keeper
- * to check. Like a hint it is one statement on a handle of its own, and it
- * decides nothing: the keeper takes a launch only on a signature and on what
- * the chain says, and the coin's description only on a signature. Each handle
- * writes under one fixed prefix and nowhere else.
+ * The API's other write: a signed request from the site (the coin's
+ * description, a profile), left for the keeper to check. Like a hint it is one
+ * statement on a handle of its own, and it decides nothing: the keeper keeps
+ * what it says only on a signature. Each handle writes under one fixed prefix
+ * and nowhere else.
  */
-export class LaunchNoteWriter {
+export class NoteWriter {
   private readonly raw: DatabaseSync;
   private readonly stmt: StatementSync;
 
-  constructor(path: string, prefix: 'launchtry:' | 'cointry:' = 'launchtry:') {
+  constructor(path: string, prefix: 'cointry:' | 'profiletry:') {
     this.raw = new DatabaseSync(path);
     this.raw.exec('PRAGMA busy_timeout = 1000');
     this.stmt = this.raw.prepare(
@@ -456,7 +456,7 @@ export class LaunchNoteWriter {
     );
   }
 
-  /** `name` is what follows the prefix in the key: the curve of a launch, or an id of a description save. */
+  /** `name` is what follows the prefix in the key: the curve of a launch, an id of a description save, or the wallet of a profile. */
   write(name: string, value: string): void {
     this.stmt.run(name, value);
   }

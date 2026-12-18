@@ -16,7 +16,7 @@ import { LiveTokenFeed } from './adapters/live/tokenfeed';
 import type { FetchLike } from './adapters/live/transport';
 import type { KeeperConfig } from './config';
 import { buildCollector, buildFeeSource, type Collector } from './collector';
-import { CURVE_NOT_FOUND, CurveFees } from './collector/live/curve';
+import { creatorFeeRateBps } from './collector/live/pump';
 import { sol } from './collector/amounts';
 import { killFileCheck, type Ctx } from './core/context';
 import { Markets } from './core/markets';
@@ -33,7 +33,7 @@ import { RescueEngine } from './jobs/rescue';
 import { Sender } from './jobs/sender';
 import { Treasury } from './jobs/treasury';
 import { CoinWatcher } from './coin';
-import { LAUNCH_KV, LaunchWatcher, type LaunchRecord } from './launch';
+import { ProfileWatcher } from './profile';
 import { createLogger, type Logger } from './log';
 import { systemClock, type HolderSource, type Settlement, type Signer, type TokenFeed, type Venue } from './ports';
 import { HOUR, MINUTE, SYSTEM_PROGRAM, errMsg, sleep } from './util';
@@ -56,12 +56,6 @@ export interface KeeperHandle {
   collector: Collector | null;
   /** Resolves when the keeper has stopped on its own (lost its lease). */
   stopped: Promise<void>;
-  /**
-   * Resolves when a launch sent from the launch page has been proven and
-   * saved. This keeper goes on as it was, with no token: whoever started it
-   * stops it and starts another with the token filled in.
-   */
-  launched: Promise<LaunchRecord>;
   stop(): Promise<void>;
 }
 
@@ -103,7 +97,7 @@ interface Adapters {
  * test never reaches anything.
  */
 export interface KeeperDeps {
-  /** For Orderly's REST API and its chain's RPC, and for Jupiter's and Meteora's public APIs. */
+  /** For Orderly's REST API and its chain's RPC, and for Jupiter's public API. */
   fetch?: FetchLike;
   /** For the Solana RPCs. */
   rpcFetch?: RpcFetch;
@@ -196,8 +190,9 @@ function buildAdapters(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv, d
   const jupiterKey = (env['JUPITER_API_KEY'] ?? '').trim();
   delete env['JUPITER_API_KEY'];
   const jupiter = new JupiterApi({ apiKey: jupiterKey || null, clock: systemClock, log: log.child('jupiter'), ...(deps.fetch ? { fetch: deps.fetch } : {}) });
-  const tokenFeed = cfg.tokenAddress
-    ? new LiveTokenFeed({ mint: cfg.tokenAddress, pool: cfg.poolAddress, jupiter, clock: systemClock, log: log.child('token'), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+  const mint = cfg.tokenAddress;
+  const tokenFeed = mint
+    ? new LiveTokenFeed({ mint, jupiter, feeRate: () => creatorFeeRateBps(settlement.connection(), mint), clock: systemClock, log: log.child('token') })
     : null;
   return { venue, settlement, holders, tokenFeed, signer, demo: null, live: { venue, settlement, holders, builder, jupiter } };
 }
@@ -344,7 +339,7 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   }
   // Then the outside world, and only then the collector: with the venue or the chain unread nothing is started at all.
   let collector: Collector | null = null;
-  // The reader of the fees waiting in the pool. The site shows them whether or not the collector is on.
+  // The reader of the creator fees waiting on pump.fun. The site shows them whether or not the collector is on.
   let poolFees: ReturnType<typeof buildFeeSource> = null;
   try {
     await firstReads(ctx, adapters.live, deps.firstReadRetryMs ?? 2_000);
@@ -398,46 +393,21 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   const prelaunch = cfg.mode !== 'demo' && !cfg.tokenAddress;
   if (prelaunch) {
     log.warn('token not launched yet: no TOKEN_ADDRESS, so there are no holders to watch and nothing will be sent', {
-      next: 'launch it from the launch page and press "Save to the keeper" there, or set TOKEN_ADDRESS and CURVE_ADDRESS in the keeper and the API and redeploy both',
+      next: 'launch the coin on pump.fun from the dev wallet, then set TOKEN_ADDRESS to its address in the keeper and the API and redeploy both',
     });
-    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once the token and its curve are known');
+    if (cfg.collector.enabled) log.info('fee collector waiting: it starts once TOKEN_ADDRESS is set');
   }
-  // The launch page can hand the token over. Whether this keeper would take it is said in the database, for the API to pass on.
-  let resolveLaunched: (r: LaunchRecord) => void = () => undefined;
-  const launched = new Promise<LaunchRecord>((r) => {
-    resolveLaunched = r;
-  });
-  const liveConn = adapters.live?.settlement.connection() ?? null;
-  const collectorWallet = cfg.collector.collectorAddress;
-  const watcher = new LaunchWatcher({
-    cfg,
-    db,
-    clock: systemClock,
-    log: log.child('launch'),
-    check: async (token, curve) => {
-      if (!liveConn || !collectorWallet) throw new Error('no chain to ask');
-      const reader = new CurveFees({ conn: liveConn, mint: token, curve, collector: collectorWallet, priorityFeeCap: cfg.priorityFeeCap, reserveLamports: 0n, clock: systemClock, log: log.child('launch') });
-      // Finalized: a launch is taken once and for good, so it is not taken from a block that may still be dropped.
-      const r = await reader.read('finalized');
-      if ('problem' in r) {
-        if (r.problem === CURVE_NOT_FOUND) throw new Error('the curve is not on the chain yet');
-        // The reader's sentences are written for the log, after a colon. Here one stands alone on the page.
-        return `${r.problem.charAt(0).toUpperCase()}${r.problem.slice(1)}.`;
-      }
-      return r.mayNot ? `This curve pays its fees to another wallet (${r.claimer}), not to the collector wallet.` : null;
-    },
-  });
-  watcher.announce();
-  // The coin's description and links are kept the same way, before the launch and after it.
+  // The coin's description and links, signed by the collector wallet.
   const coinWatcher = new CoinWatcher({ cfg, db, clock: systemClock, log: log.child('coin') });
   coinWatcher.announce();
-  const listening = db.kvGet(LAUNCH_KV.listening) === 'yes' && liveConn !== null;
-  if (prelaunch) log.info(listening ? 'waiting for the launch: the launch page can hand the token over' : 'the launch page cannot hand the token over to this keeper', { why: LaunchWatcher.notListening(cfg) ?? 'ready' });
+  // Profiles: a name a wallet signed for. Kept in every mode; nothing about them touches money.
+  const profileWatcher = new ProfileWatcher({ cfg, db, clock: systemClock, log: log.child('profiles') });
+  profileWatcher.announce();
   if (collector) {
     log.info('fee collector on', {
       mode:
         cfg.mode === 'live'
-          ? "LIVE: claims the pool's fees, swaps the SOL for USDC through Jupiter, and the USDC lands in the payout wallet"
+          ? "LIVE: claims the coin's creator fees on pump.fun, swaps the SOL for USDC through Jupiter, and the USDC lands in the payout wallet"
           : 'rehearsal: reads, asks for a swap, checks it and reports; signs nothing',
       collector: cfg.collector.collectorAddress,
       payout: cfg.payoutAddress,
@@ -509,10 +479,10 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     });
   }
   await step(log, 'replay payout ledger', () => jobs.treasury.runOnce());
-  // The fees waiting in the pool, for the site. A read that fails leaves the last figure and its time as they are.
+  // The creator fees waiting on pump.fun, for the site. A read that fails leaves the last figure and its time as they are.
   const fees = poolFees;
   const readPoolFees = fees ? async (): Promise<void> => jobs.housekeeping.recordUnclaimedFees(sol(await fees.claimableLamports())) : null;
-  if (readPoolFees) await step(log, 'fees waiting in the pool', readPoolFees);
+  if (readPoolFees) await step(log, 'creator fees waiting', readPoolFees);
   await step(log, 'token snapshot', () => jobs.housekeeping.snapshotToken());
   await step(log, 'holder index', async () => {
     const r = await jobs.indexer.runOnce();
@@ -549,17 +519,10 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
     every(log, 'post-rescue watch', 5 * MINUTE, () => jobs.rescue.postRescueWatch(), true),
     every(log, 'liquidation sweep', HOUR, () => jobs.liquidations.sweep(), true),
     every(log, 'token snapshot', demo ? MINUTE : 5 * MINUTE, () => jobs.housekeeping.snapshotToken(), true),
-    ...(readPoolFees ? [every(log, 'fees waiting in the pool', 2 * MINUTE, readPoolFees, true)] : []),
+    ...(readPoolFees ? [every(log, 'creator fees waiting', 2 * MINUTE, readPoolFees, true)] : []),
     ...(collector ? [every(log, 'collector', 30_000, () => collector.tick(), true)] : []),
     ...(CoinWatcher.notListening(cfg) === null ? [every(log, 'coin description', 2_000, () => coinWatcher.tick())] : []),
-    ...(listening
-      ? [
-          every(log, 'launch', 5_000, async () => {
-            const taken = await watcher.tick();
-            if (taken) resolveLaunched(taken);
-          }),
-        ]
-      : []),
+    every(log, 'profiles', 2_000, () => profileWatcher.tick()),
     every(log, 'status', MINUTE, () => {
       const p = pauseInfo(db);
       log.info('status', {
@@ -581,5 +544,5 @@ export async function startKeeper(cfg: KeeperConfig, logger?: Logger, env: NodeJ
   }
   jobs.housekeeping.heartbeat();
   log.info('keeper running');
-  return { ctx, jobs, collector, stopped, launched, stop };
+  return { ctx, jobs, collector, stopped, stop };
 }

@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import type { Ctx } from '../core/context';
 import { KV } from '../core/coverage';
 import type { TokenFacts } from '../ports';
-import { errMsg } from '../util';
+import { HOUR, errMsg } from '../util';
 
 /** A lease not refreshed for this long is considered abandoned. */
 export const LEASE_TTL_MS = 30_000;
@@ -41,6 +41,8 @@ export interface UnclaimedFees {
 
 /** Where the venue quotes SOL, for putting a dollar figure on fees that are held in SOL. */
 const SOL_MARKET = 'PERP_SOL_USDC';
+/** An hour of samples, one every five minutes: fewer is not yet an average. */
+const MIN_PRICE_SAMPLES = 12;
 
 /**
  * The single-instance lease, the heartbeat the API reports, and the
@@ -112,8 +114,8 @@ export class Housekeeping {
   }
 
   /**
-   * Records the trading fees waiting in the token's pool, in SOL, for the API
-   * to show. The runtime calls this each time it has read them from the pool;
+   * Records the creator fees waiting on pump.fun, in SOL, for the API
+   * to show. The runtime calls this each time it has read them;
    * until a first read the API answers that it does not know.
    */
   recordUnclaimedFees(sol: number): void {
@@ -123,6 +125,19 @@ export class Housekeeping {
     const solUsd = typeof px === 'number' && px > 0 ? px : null;
     const fees: UnclaimedFees = { ts: clock.now(), sol, usd: solUsd !== null ? sol * solUsd : null };
     db.kvSetJson('unclaimed_fees', fees);
+  }
+
+  /**
+   * The mean of the token's price as sampled here over the last day, one sample
+   * every few minutes. Null until there is an hour of samples: before that the
+   * spot price is used.
+   */
+  sampledAverage(now: number): number | null {
+    const row = this.ctx.db.get<{ avg: number | null; n: number }>(
+      'SELECT AVG(token_usd) AS avg, COUNT(*) AS n FROM fee_snapshots WHERE ts >= ? AND token_usd > 0',
+      now - 24 * HOUR,
+    );
+    return row && row.n >= MIN_PRICE_SAMPLES && typeof row.avg === 'number' && row.avg > 0 ? row.avg : null;
   }
 
   /** Caches the token's market facts and its averaged price for the API, and samples them. */
@@ -145,7 +160,8 @@ export class Housekeeping {
         log.warn("the token's market data is unavailable", { error: errMsg(e) });
       }
       try {
-        const avg = await tokenFeed.avgPrice24h();
+        // A feed with no candles of its own (pump.fun has no public ones) is averaged from the samples kept here.
+        const avg = (await tokenFeed.avgPrice24h()) ?? this.sampledAverage(now);
         if (avg !== null && avg > 0) db.kvSet(KV.avgPrice, avg);
         else db.kvDel(KV.avgPrice);
       } catch (e) {

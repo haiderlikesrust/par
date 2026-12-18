@@ -72,6 +72,23 @@ function secretBytes(text: string): Uint8Array | null {
 }
 
 /**
+ * The address a secret key belongs to, or null when the text is not a key.
+ * Only the public half is kept; the bytes read are wiped before this returns.
+ * It lets the settings name the collector wallet by its key alone.
+ */
+export function addressOfKey(text: string): string | null {
+  const secret = secretBytes(text.trim());
+  if (!secret) return null;
+  try {
+    return Keypair.fromSecretKey(Uint8Array.from(secret)).publicKey.toBase58();
+  } catch {
+    return null;
+  } finally {
+    secret.fill(0);
+  }
+}
+
+/**
  * Reads a wallet's secret key from the environment and hands back the little
  * that may be done with it: the wallet's address, and a function that signs.
  *

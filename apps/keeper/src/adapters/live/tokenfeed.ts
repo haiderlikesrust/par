@@ -2,23 +2,17 @@ import type { Logger } from '../../log';
 import type { Clock, TokenFacts, TokenFeed } from '../../ports';
 import { HOUR, MINUTE, errMsg } from '../../util';
 import { JupiterBusy, type JupiterApi } from './jupiter-api';
-import { systemFetch, type FetchLike } from './transport';
 
-/** Meteora's public data API for DAMM v2 pools. No key. */
-export const METEORA_DATA_API = 'https://damm-v2.datapi.meteora.ag';
-const TIMEOUT_MS = 15_000;
-/** A SOL price read with the pool this recently is good enough to turn the day's candles into dollars. */
-const SOL_PRICE_FRESH_MS = 15 * MINUTE;
+/** pump.fun's creator fee rate changes with the coin's market value, slowly: it is read again this often. */
+const FEE_RATE_FRESH_MS = 15 * MINUTE;
 
 export interface LiveTokenFeedOptions {
   /** The token's mint. */
   mint: string;
-  /** The token's pool. Null when none is configured: liquidity, pool volume, the fee and the day's average are then unknown. */
-  pool: string | null;
   /** Shared with the fee collector's swapper, so both stay inside one rate limit. */
   jupiter: JupiterApi;
-  fetch?: FetchLike;
-  meteoraUrl?: string;
+  /** The share of every trade pump.fun pays the coin's creator right now, in basis points. Read from the chain. */
+  feeRate?: () => Promise<number>;
   clock: Clock;
   log: Logger;
 }
@@ -47,111 +41,78 @@ interface JupiterToken {
   holders: number | null;
 }
 
-/** What Meteora says about the pool. */
-interface MeteoraPool {
-  name: string | null;
-  symbol: string | null;
-  priceUsd: number | null;
-  marketCapUsd: number | null;
-  holders: number | null;
-  liquidityUsd: number | null;
-  volume24hUsd: number | null;
-  feeBps: number | null;
-  solUsd: number | null;
-}
-
 /**
- * The token's market facts for the site, from two public sources that need
- * no key: Jupiter's token search (name, price, market value, holders, the
- * day's change) and Meteora's data API for our own pool (what sits in it, its
- * volume, its fee, hourly candles).
+ * The token's market facts for the site: Jupiter's token search (name, price,
+ * market value, liquidity, volume, holders, the day's change), which lists a
+ * pump.fun coin on its curve and after it graduates, and pump.fun's creator
+ * fee rate, read from the chain.
  *
- * Nothing here decides anything about money. The collector reads the pool
- * from the chain itself; this is only what a visitor sees. So a source that
- * is down costs a few figures, never an error: the other source fills what it
- * can, and only when neither answers is there nothing to show.
+ * Nothing here decides anything about money. The collector reads the fees
+ * from the chain itself; this is only what a visitor sees. So the fee rate
+ * failing costs one figure, never an error. pump.fun publishes no price
+ * candles, so the day's average is worked out by the keeper from its own
+ * samples (`avgPrice24h` here answers that it has none).
  */
 export class LiveTokenFeed implements TokenFeed {
   private readonly mint: string;
-  private readonly pool: string | null;
   private readonly jupiter: JupiterApi;
-  private readonly fetchImpl: FetchLike;
-  private readonly meteora: string;
+  private readonly feeRate: (() => Promise<number>) | null;
   private readonly clock: Clock;
   private readonly log: Logger;
-  private sol: { usd: number; at: number } | null = null;
+  private rate: { bps: number; at: number } | null = null;
   private lastWarn: Record<string, number> = {};
 
   constructor(opts: LiveTokenFeedOptions) {
     this.mint = opts.mint;
-    this.pool = opts.pool;
     this.jupiter = opts.jupiter;
-    this.fetchImpl = opts.fetch ?? systemFetch;
-    this.meteora = (opts.meteoraUrl ?? METEORA_DATA_API).replace(/\/$/, '');
+    this.feeRate = opts.feeRate ?? null;
     this.clock = opts.clock;
     this.log = opts.log;
   }
 
   async facts(): Promise<TokenFacts> {
-    let fromJupiter: JupiterToken | null = null;
-    let fromMeteora: MeteoraPool | null = null;
-    const failed: string[] = [];
+    let token: JupiterToken | null;
     try {
-      fromJupiter = await this.jupiterToken();
+      token = await this.jupiterToken();
     } catch (e) {
-      failed.push(`Jupiter: ${errMsg(e)}`);
       // Being asked to slow down is not worth a line: the next read is minutes away anyway.
       if (!(e instanceof JupiterBusy)) this.warn('jupiter', "Jupiter's token data could not be read", e);
+      throw new Error(`Jupiter: ${errMsg(e)}`);
     }
-    if (this.pool) {
-      try {
-        fromMeteora = await this.meteoraPool();
-      } catch (e) {
-        failed.push(`Meteora: ${errMsg(e)}`);
-        this.warn('meteora', "Meteora's pool data could not be read", e);
-      }
-    }
-    if (!fromJupiter && !fromMeteora) {
-      throw new Error(failed.length > 0 ? failed.join('; ') : 'neither Jupiter nor Meteora lists the token yet');
-    }
+    if (!token) throw new Error('Jupiter does not list the token yet');
     return {
       address: this.mint,
-      name: fromJupiter?.name ?? fromMeteora?.name ?? '',
-      symbol: fromJupiter?.symbol ?? fromMeteora?.symbol ?? '',
-      priceUsd: fromJupiter?.priceUsd ?? fromMeteora?.priceUsd ?? null,
-      marketCapUsd: fromJupiter?.marketCapUsd ?? fromMeteora?.marketCapUsd ?? null,
-      // Our own pool's figures first: they are what the fees are earned on. Jupiter's cover every pool of the token.
-      liquidityUsd: fromMeteora?.liquidityUsd ?? fromJupiter?.liquidityUsd ?? null,
-      volume24hUsd: fromMeteora?.volume24hUsd ?? fromJupiter?.volume24hUsd ?? null,
-      change24hPct: fromJupiter?.change24hPct ?? null,
-      holders: fromJupiter?.holders ?? fromMeteora?.holders ?? null,
-      feeBps: fromMeteora?.feeBps ?? null,
+      name: token.name ?? '',
+      symbol: token.symbol ?? '',
+      priceUsd: token.priceUsd,
+      marketCapUsd: token.marketCapUsd,
+      liquidityUsd: token.liquidityUsd,
+      volume24hUsd: token.volume24hUsd,
+      change24hPct: token.change24hPct,
+      holders: token.holders,
+      feeBps: await this.creatorFeeBps(),
     };
   }
 
-  /**
-   * The mean of the last day's hourly closes, in USD. Meteora's candles are
-   * priced in SOL per token, so they are turned into dollars with the SOL
-   * price it gave with the pool.
-   */
+  /** pump.fun publishes no candles. The keeper averages its own samples instead. */
   async avgPrice24h(): Promise<number | null> {
-    if (!this.pool) return null;
+    return null;
+  }
+
+  /** The creator fee rate, read at most every quarter of an hour. Null when it cannot be read. */
+  private async creatorFeeBps(): Promise<number | null> {
+    if (!this.feeRate) return null;
     const now = this.clock.now();
-    if (!this.sol || now - this.sol.at > SOL_PRICE_FRESH_MS) await this.meteoraPool();
-    const sol = this.sol;
-    if (!sol) return null;
-    const end = Math.floor(now / 1000);
-    const start = end - (24 * HOUR) / 1000;
-    const body = record(await this.meteoraGet(`/pools/${this.pool}/ohlcv`, { timeframe: '1h', start_time: String(start), end_time: String(end) }));
-    const data = body && Array.isArray(body['data']) ? (body['data'] as unknown[]) : null;
-    if (!data) throw new Error('Meteora candles: the answer has no list of candles');
-    const closes: number[] = [];
-    for (const row of data) {
-      const close = positive(record(row)?.['close']);
-      if (close !== null) closes.push(close);
+    if (this.rate && now - this.rate.at < FEE_RATE_FRESH_MS) return this.rate.bps;
+    try {
+      const bps = await this.feeRate();
+      if (!Number.isFinite(bps) || bps < 0) return this.rate?.bps ?? null;
+      this.rate = { bps, at: now };
+      return bps;
+    } catch (e) {
+      this.warn('fee', "pump.fun's creator fee rate could not be read", e);
+      return this.rate?.bps ?? null;
     }
-    if (closes.length === 0) return null;
-    return (closes.reduce((a, b) => a + b, 0) / closes.length) * sol.usd;
   }
 
   private async jupiterToken(): Promise<JupiterToken | null> {
@@ -173,49 +134,6 @@ export class LiveTokenFeed implements TokenFeed {
       change24hPct: finite(day?.['priceChange']),
       holders: count(row['holderCount']),
     };
-  }
-
-  private async meteoraPool(): Promise<MeteoraPool> {
-    const body = record(await this.meteoraGet(`/pools/${this.pool}`, {}));
-    const x = record(body?.['token_x']);
-    const y = record(body?.['token_y']);
-    if (!body || !x || !y) throw new Error('Meteora pool: the answer is not a pool');
-    // The collector proves the pool against the chain. Here a wrong POOL_ADDRESS would only show another token's figures, so say so and show none.
-    if (x['address'] !== this.mint) throw new Error("Meteora pool: its first token is not TOKEN_ADDRESS, so its figures are not this token's");
-    const solUsd = positive(y['price']);
-    if (solUsd !== null) this.sol = { usd: solUsd, at: this.clock.now() };
-    const feePct = finite(record(body['pool_config'])?.['base_fee_pct']);
-    return {
-      name: text(x['name']),
-      symbol: text(x['symbol']),
-      priceUsd: positive(x['price']),
-      marketCapUsd: positive(x['market_cap']),
-      holders: count(x['holders']),
-      liquidityUsd: finite(body['tvl']),
-      volume24hUsd: finite(record(body['volume'])?.['24h']),
-      feeBps: feePct !== null && feePct >= 0 ? Math.round(feePct * 100) : null,
-      solUsd,
-    };
-  }
-
-  private async meteoraGet(path: string, query: Record<string, string>): Promise<unknown> {
-    const qs = new URLSearchParams(query).toString();
-    const url = `${this.meteora}${path}${qs ? `?${qs}` : ''}`;
-    let status: number;
-    let body: string;
-    try {
-      const res = await this.fetchImpl(url, { method: 'GET', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-      status = res.status;
-      body = await res.text();
-    } catch (e) {
-      throw new Error(`Meteora ${path.split('/').slice(0, 2).join('/')}: ${errMsg(e)}`);
-    }
-    if (status !== 200) throw new Error(`Meteora answered HTTP ${status}${status === 404 ? ' (it does not know this pool)' : ''}`);
-    try {
-      return JSON.parse(body) as unknown;
-    } catch {
-      throw new Error('Meteora answered something that is not JSON');
-    }
   }
 
   /** The same source failing every five minutes is said once an hour. */

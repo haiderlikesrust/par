@@ -2,14 +2,12 @@ import { BRAND } from './brand';
 import type { Envelope } from './types';
 
 /**
- * The coin's description and links: what wallets and explorers show next to
- * the token.
+ * The coin's description and links, as the site serves them at `/token.json`.
  *
- * The token carries one link for good (`/token.json` on our site). What that
- * link answers is ours to write, so the description and the links are typed on
- * the launch page instead of being built into the site. The collector wallet
- * signs them; the keeper keeps them only on that signature; the site's
- * `token.json` serves what the keeper kept.
+ * A coin launched on pump.fun keeps its own description on pump.fun, which is
+ * what wallets and explorers read. This is the site's copy: the collector
+ * wallet signs it; the keeper keeps it only on that signature; the site's
+ * `token.json` serves what the keeper kept, or the built-in one.
  */
 export interface CoinDetails {
   description: string;
@@ -24,7 +22,7 @@ export interface CoinDetails {
 export const COIN_LIMITS = { description: 500, link: 120 } as const;
 
 /** What the token says about itself until something else is saved. */
-export const DEFAULT_COIN_DESCRIPTION = `${BRAND.name}: perps at up to 100×, with a fee-funded pool that answers when a holder is about to be liquidated. Rescues are best-effort. Refunds are paid as fees arrive.`;
+export const DEFAULT_COIN_DESCRIPTION = `${BRAND.name}: perps with a safety net. A fee-funded pool steps in when a holder is about to be liquidated. Rescues are best-effort. Refunds are paid as fees arrive.`;
 
 export function coinDefaults(siteUrl: string): CoinDetails {
   const xUser = BRAND.xHandle.replace(/^@/, '');

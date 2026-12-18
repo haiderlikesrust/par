@@ -1,8 +1,7 @@
 import { serve } from '@hono/node-server';
 import { alertRoutes, startAlerts } from '../alerts';
 import type { KeeperConfig } from '../config';
-import { HintWriter, LaunchNoteWriter, openReadOnly, type Store } from '../db';
-import { readLaunch, type LaunchRecord } from '../launch';
+import { HintWriter, NoteWriter, openReadOnly, type Store } from '../db';
 import type { Logger } from '../log';
 import { errMsg } from '../util';
 import { createApp } from './app';
@@ -16,8 +15,8 @@ const RETRY_OPEN_MS = 2_000;
 
 /**
  * Starts the read API on its own database handles: one read-only handle for
- * every query, and two single-statement writers: one for hints, one for a
- * launch request from the launch page. It works before the
+ * every query, and single-statement writers for the notes it leaves the
+ * keeper (hints, the coin's details, profiles). It works before the
  * keeper has created the database (answering 503) and picks the file up as
  * soon as it exists.
  */
@@ -46,26 +45,19 @@ export function startApi(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv 
     hints.write(address, ts);
   };
 
-  // The launch saved from the launch page, read from its file at most every two seconds.
-  let saved: { at: number; record: LaunchRecord | null } | null = null;
-  const launch = (): LaunchRecord | null => {
-    const now = Date.now();
-    if (!saved || now - saved.at >= RETRY_OPEN_MS) saved = { at: now, record: readLaunch(cfg) };
-    return saved.record;
-  };
-  let notes: LaunchNoteWriter | null = null;
-  const launchTry = (curve: string, value: string): void => {
-    if (!notes) notes = new LaunchNoteWriter(cfg.dbPath);
-    notes.write(curve, value);
-  };
-
-  let coinNotes: LaunchNoteWriter | null = null;
+  let coinNotes: NoteWriter | null = null;
   const coinTry = (id: string, value: string): void => {
-    if (!coinNotes) coinNotes = new LaunchNoteWriter(cfg.dbPath, 'cointry:');
+    if (!coinNotes) coinNotes = new NoteWriter(cfg.dbPath, 'cointry:');
     coinNotes.write(id, value);
   };
 
-  const app = createApp({ cfg, db, hint, launch, launchTry, coinTry });
+  let profileNotes: NoteWriter | null = null;
+  const profileTry = (address: string, value: string): void => {
+    if (!profileNotes) profileNotes = new NoteWriter(cfg.dbPath, 'profiletry:');
+    profileNotes.write(address, value);
+  };
+
+  const app = createApp({ cfg, db, hint, coinTry, profileTry });
   // Alerts on Telegram, when a bot token is set for this process. They read through the same read-only
   // handle and write only to a database of their own; with no token this is two inert lines.
   const alerts = startAlerts({ cfg, log: log.child('alerts'), db, env });
@@ -85,8 +77,8 @@ export function startApi(cfg: KeeperConfig, log: Logger, env: NodeJS.ProcessEnv 
               void quiet.then(() => {
                 store?.close();
                 hints?.close();
-                notes?.close();
                 coinNotes?.close();
+                profileNotes?.close();
                 done();
               });
             });

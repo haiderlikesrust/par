@@ -2,16 +2,16 @@ import type { TokenFacts, TokenFeed } from '../../ports';
 
 export const SAMPLE_FACTS: TokenFacts = {
   address: '',
-  name: 'Mayday',
-  symbol: 'MAYDAY',
+  name: 'Liftd',
+  symbol: 'LIFTD',
   priceUsd: 0.0058,
   marketCapUsd: 5_800_000,
   liquidityUsd: 640_000,
   volume24hUsd: 412_000,
   change24hPct: 3.4,
   holders: 1_283,
-  // The 3% fee the pool is planned with.
-  feeBps: 300,
+  // pump.fun's creator fee: 0.3% of every trade.
+  feeBps: 30,
 };
 
 /** A token feed that answers from memory. */

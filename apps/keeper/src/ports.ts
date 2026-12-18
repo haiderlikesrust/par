@@ -32,12 +32,12 @@ export interface TokenFacts {
   symbol: string;
   priceUsd: number | null;
   marketCapUsd: number | null;
-  /** What sits in the token's pool, both sides, in USD. */
+  /** What sits in the token's pools, both sides, in USD. */
   liquidityUsd: number | null;
   volume24hUsd: number | null;
   change24hPct: number | null;
   holders: number | null;
-  /** The pool's trading fee in basis points (300 is 3%). */
+  /** pump.fun's creator fee right now, in basis points (30 is 0.3%): the share of every trade that funds the pools. */
   feeBps: number | null;
 }
 

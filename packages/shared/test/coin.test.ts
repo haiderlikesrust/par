@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COIN_LIMITS, coinDefaults, coinJson, coinMessage, coinProblem, isCoinDetails, sameCoin, tidyCoin, type CoinDetails } from '../src';
+import { BRAND, COIN_LIMITS, coinDefaults, coinJson, coinMessage, coinProblem, isCoinDetails, sameCoin, tidyCoin, type CoinDetails } from '../src';
 
 const SITE = 'https://mayday.fast';
 const good: CoinDetails = { description: 'Perps with a pool behind you.', website: 'https://mayday.fast', x: 'https://x.com/maydayfast', telegram: '' };
@@ -53,7 +53,7 @@ describe('the message the wallet signs for the coin', () => {
   it('names the network, the time and every field', () => {
     const at = Date.UTC(2026, 11, 7, 17, 0, 0);
     expect(coinMessage('mainnet', good, at)).toBe(
-      ['Mayday: use this description for the coin.', 'Network: mainnet', 'Time: 2026-12-07T17:00:00.000Z', 'Description: Perps with a pool behind you.', 'Website: https://mayday.fast', 'X: https://x.com/maydayfast', 'Telegram: none'].join('\n'),
+      [`${BRAND.name}: use this description for the coin.`, 'Network: mainnet', 'Time: 2026-12-07T17:00:00.000Z', 'Description: Perps with a pool behind you.', 'Website: https://mayday.fast', 'X: https://x.com/maydayfast', 'Telegram: none'].join('\n'),
     );
   });
 
@@ -77,8 +77,8 @@ describe('the message the wallet signs for the coin', () => {
 describe('what token.json answers', () => {
   it('writes the links every way wallets look for them', () => {
     expect(coinJson({ ...good, telegram: 'https://t.me/mayday' }, SITE)).toEqual({
-      name: 'Mayday',
-      symbol: 'MAYDAY',
+      name: BRAND.name,
+      symbol: BRAND.ticker,
       description: good.description,
       image: 'https://mayday.fast/token-logo.png',
       external_url: 'https://mayday.fast',

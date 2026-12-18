@@ -40,7 +40,7 @@ import type { TokenFacts } from '../ports';
 import { DAY, HOUR, MINUTE, parseBig, prng, startOfUtcDay } from '../util';
 
 /**
- * The demo world: a believable, internally consistent Mayday with no network
+ * The demo world: a believable, internally consistent Liftd with no network
  * and no keys. History is not written by hand: it is produced by replaying
  * thirty days of deposits, rescues and liquidations through the same shared
  * sizing and queue math the real keeper uses, under whatever rules are
@@ -931,8 +931,12 @@ export function hydrateDemo(ctx: Ctx, fakes: DemoFakes): void {
     heldByPeople += balance;
   }
   if (supply > heldByPeople) fakes.holders.set(DEMO_POOL_ADDRESS, supply - heldByPeople, { programOwned: true });
-  const facts = db.kvJson<TokenFacts>(KV.tokenFacts);
-  if (facts) {
+  const stored = db.kvJson<TokenFacts>(KV.tokenFacts);
+  if (stored) {
+    // The pretend token's name and fee follow the code, not the database it was first seeded into: a demo
+    // database from before a rename or a new fee would otherwise show the old ones for good.
+    const facts: TokenFacts = { ...stored, name: BRAND.name, symbol: BRAND.ticker, feeBps: SAMPLE_FACTS.feeBps };
+    db.kvSetJson(KV.tokenFacts, facts);
     fakes.tokenFeed.factsNow = { ...facts };
     fakes.tokenFeed.avg = db.kvNum(KV.avgPrice) ?? facts.priceUsd;
   }

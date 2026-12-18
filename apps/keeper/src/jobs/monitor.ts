@@ -18,6 +18,7 @@ import { VENUE_WEIGHT } from '../adapters/weight-limiter';
 import { atMarks, buildSnapshot, estimateFromScan, riskMultiple, samePositions, type AccountSnapshot, type Basis } from '../core/account';
 import type { Ctx } from '../core/context';
 import { getSupply, isExcluded, walletCoverage, type WalletCoverage } from '../core/coverage';
+import { tradesBetween, type Leg } from '../core/trades';
 import { poolBalance, rescueBusy, type MarginMode, type PositionLookRow, type PositionRow, type WalletRow } from '../db';
 import type { Lane, VenuePosition } from '../ports';
 import { DAY, HOUR, MINUTE, errMsg, parseBig } from '../util';
@@ -119,6 +120,9 @@ export function riskBand(s: CrossSnapshot, rules: ProtectionConfig): Band {
 
 const finiteOrNull = (n: number): number | null => (Number.isFinite(n) ? n : null);
 const keyOf = (address: string, symbol: string): string => `${address}|${symbol}`;
+
+/** A stored position as the trade record reads it. */
+const legOf = (row: PositionRow): Leg => ({ qty: row.qty, entryPx: row.entry_px, markPx: row.mark_px, leverage: row.leverage, margin: row.margin_mode });
 
 interface Look {
   qty: number;
@@ -237,6 +241,8 @@ export class Monitor {
   private readonly watch = new Map<string, Watch>();
   /** Scans in a row that a known position has been missing from. */
   private readonly misses = new Map<string, number>();
+  /** Said once: a failure to write the explorer's history is not worth a line every five seconds. */
+  private tradeWriteWarned = false;
   /** The last look recorded for a position of one of our wallets; null when there is none. */
   private readonly lastLooks = new Map<string, Look | null>();
   private inFlight = 0;
@@ -478,6 +484,41 @@ export class Monitor {
   }
 
   /**
+   * Writes the explorer's record of what changed in one position between two
+   * looks. It is a record and nothing more: a row that cannot be written is
+   * logged once and skipped, and never stops the scan it is part of.
+   */
+  private noteTrades(address: string, symbol: string, prev: Leg | null, next: Leg | null, ts: number): void {
+    let drafts;
+    try {
+      drafts = tradesBetween(prev, next);
+      for (const t of drafts) {
+        this.ctx.db.run(
+          `INSERT INTO trades (address, symbol, ts, kind, side, qty, px, px_exact, qty_after, pnl, leverage, margin_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          address,
+          symbol,
+          ts,
+          t.kind,
+          t.side,
+          t.qty,
+          t.px,
+          t.pxExact ? 1 : 0,
+          t.qtyAfter,
+          t.pnl,
+          t.leverage,
+          t.margin,
+        );
+      }
+    } catch (e) {
+      if (!this.tradeWriteWarned) {
+        this.tradeWriteWarned = true;
+        this.ctx.log.warn('a trade could not be written to the explorer history; the scan goes on', { symbol, error: errMsg(e) });
+      }
+    }
+  }
+
+  /**
    * Old looks go, except the newest of each position that is still open: the
    * liquidation detector prices a liquidation from the last look before it.
    */
@@ -600,6 +641,15 @@ export class Monitor {
               p.symbol,
             );
           }
+          // The explorer's history: what changed since the last look, for anyone on the terminal.
+          this.noteTrades(
+            owner,
+            p.symbol,
+            prev ? legOf(prev) : null,
+            { qty: p.qty, entryPx: p.entryPx, markPx: p.markPx, leverage: p.leverage, margin: p.margin },
+            // A position seen for the first time is dated when the exchange says it was opened, where it says.
+            !prev && p.openedAt !== null && p.openedAt > 0 && p.openedAt <= now ? p.openedAt : now,
+          );
           if (ours) this.noteLook(owner, p.symbol, { qty: p.qty, entryPx: p.entryPx, margin: p.margin, leverage: p.leverage }, now);
         }
       }
@@ -619,6 +669,7 @@ export class Monitor {
         }
         this.misses.delete(key);
         db.run('DELETE FROM positions WHERE address = ? AND symbol = ?', row.address, row.symbol);
+        this.noteTrades(row.address, row.symbol, legOf(row), null, now);
         if (wallets.has(row.address)) {
           this.noteLook(row.address, row.symbol, { qty: 0, entryPx: row.entry_px, margin: row.margin_mode, leverage: row.leverage }, now);
         }

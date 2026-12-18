@@ -538,100 +538,82 @@ describe('price stream', () => {
 describe('token feed', () => {
   interface FeedFixture {
     mint: string;
-    pool: string;
     search: Record<string, unknown>[];
-    poolBody: Record<string, unknown>;
-    ohlcv: { data: { close: number }[] };
-    unknownPool: { status: number; body: unknown };
   }
   const F = fixture<FeedFixture>('token-feed-mainnet.json');
   const DEAD = 'dead' as const;
   type Answer = Reply | typeof DEAD;
-  /** A feed whose two sources answer what the test says. With nothing said, both answer what they really answered. */
-  const make = (routes: { search?: Answer; pool?: Answer; ohlcv?: Answer } = {}, pool: string | null = F.pool) => {
+  /** A feed whose Jupiter answers what the test says, and whose fee rate is read by the function given. */
+  const make = (search: Answer = { body: F.search }, feeRate?: () => Promise<number>) => {
     const clock = new FakeClock();
-    const say = (a: Answer): Reply => {
-      if (a === DEAD) throw new Error('connect ECONNREFUSED');
-      return a;
-    };
     const net = http((req) => {
       const u = new URL(req.url);
-      if (u.host === 'api.jup.ag' && u.pathname === '/tokens/v2/search' && u.searchParams.get('query') === F.mint) return say(routes.search ?? { body: F.search });
-      if (u.host === 'damm-v2.datapi.meteora.ag' && u.pathname === `/pools/${F.pool}`) return say(routes.pool ?? { body: F.poolBody });
-      if (u.host === 'damm-v2.datapi.meteora.ag' && u.pathname === `/pools/${F.pool}/ohlcv`) return say(routes.ohlcv ?? { body: F.ohlcv });
+      if (u.host === 'api.jup.ag' && u.pathname === '/tokens/v2/search' && u.searchParams.get('query') === F.mint) {
+        if (search === DEAD) throw new Error('connect ECONNREFUSED');
+        return search;
+      }
       throw new Error(`a request nobody expected: ${req.url}`);
     });
     const jupiter = new JupiterApi({ clock, log: silentLogger, fetch: net.fetch, sleep: async (ms) => void clock.advance(ms) });
-    return { feed: new LiveTokenFeed({ mint: F.mint, pool, jupiter, fetch: net.fetch, clock, log: silentLogger }), net, clock };
+    return { feed: new LiveTokenFeed({ mint: F.mint, jupiter, ...(feeRate ? { feeRate } : {}), clock, log: silentLogger }), net, clock };
   };
 
-  it("reads the token's facts from Jupiter and from our own pool on Meteora", async () => {
-    const { feed, net } = make();
-    expect(await feed.facts()).toEqual({
+  it("reads the token's facts from Jupiter, and pump.fun's creator fee from the chain", async () => {
+    const { feed, net } = make(undefined, async () => 30);
+    const facts = await feed.facts();
+    expect(facts).toMatchObject({
       address: F.mint,
       name: 'Retarded Bitcoin',
       symbol: 'BITGOIN',
       priceUsd: 2181.9712449581843,
       marketCapUsd: 45817.643153580546,
-      // What sits in our pool and what traded in it: Meteora's figures, not Jupiter's across every pool.
-      liquidityUsd: 14200.102773283164,
-      volume24hUsd: 57315.81332692744,
+      liquidityUsd: 12026.568476073558,
       change24hPct: 18.43259985615315,
       holders: 740,
-      // 3%, as the pool itself is set up.
-      feeBps: 300,
+      // 0.3% of every trade, as pump.fun charges on the curve.
+      feeBps: 30,
     });
-    // Two requests, neither with a key, and no address in any case but its own.
-    expect(net.asked.map((a) => a.url)).toEqual([`https://api.jup.ag/tokens/v2/search?query=${F.mint}`, `https://damm-v2.datapi.meteora.ag/pools/${F.pool}`]);
+    expect(facts.volume24hUsd).toBeCloseTo(70072.99980645516, 6);
+    // One request, with no key, and no address in any case but its own.
+    expect(net.asked.map((a) => a.url)).toEqual([`https://api.jup.ag/tokens/v2/search?query=${F.mint}`]);
   });
 
-  it('a source that is down costs a few figures, and only both being down is an error', async () => {
-    // Jupiter down: Meteora knows the name, the price and the holders. The day's change is Jupiter's alone.
-    const noJupiter = await make({ search: DEAD }).feed.facts();
-    expect(noJupiter).toMatchObject({ name: 'Retarded Bitcoin', symbol: 'BITGOIN', priceUsd: 2181.9712449581843, marketCapUsd: 45817.643153580546, holders: 740, change24hPct: null, feeBps: 300 });
-    // Meteora does not know the pool: Jupiter's liquidity and volume across every pool stand in, and the fee is not known.
-    const noMeteora = await make({ pool: F.unknownPool }).feed.facts();
-    expect(noMeteora).toMatchObject({ priceUsd: 2181.9712449581843, liquidityUsd: 12026.568476073558, feeBps: null });
-    expect(noMeteora.volume24hUsd).toBeCloseTo(70072.99980645516, 6);
-    // No pool configured: Meteora is not asked at all.
-    const bare = make({}, null);
-    expect(await bare.feed.facts()).toMatchObject({ symbol: 'BITGOIN', liquidityUsd: 12026.568476073558, feeBps: null });
-    expect(bare.net.asked).toHaveLength(1);
-    // A search answers with look-alikes too. A row that is not exactly our mint is not ours.
+  it('reads the fee rate at most every quarter of an hour, and its failing costs that figure only', async () => {
+    let reads = 0;
+    let fail = false;
+    const { feed, clock } = make(undefined, async () => {
+      reads++;
+      if (fail) throw new Error('the RPC is down');
+      return reads === 1 ? 30 : 75;
+    });
+    expect((await feed.facts()).feeBps).toBe(30);
+    clock.advance(14 * 60_000);
+    expect((await feed.facts()).feeBps).toBe(30);
+    expect(reads).toBe(1);
+    clock.advance(60_000);
+    expect((await feed.facts()).feeBps).toBe(75);
+    // The chain cannot be read: the last rate stands, and the facts still come.
+    fail = true;
+    clock.advance(15 * 60_000);
+    expect(await feed.facts()).toMatchObject({ symbol: 'BITGOIN', feeBps: 75 });
+    // Never read: not known.
+    expect((await make(undefined, async () => Promise.reject(new Error('down'))).feed.facts()).feeBps).toBeNull();
+    expect((await make().feed.facts()).feeBps).toBeNull();
+  });
+
+  it('only the row that is exactly our mint is ours, and with no row there is nothing to show', async () => {
+    // A search answers with look-alikes too.
     const lookAlike = [{ ...F.search[0], id: addr(0x5ca) }];
-    expect(await make({ search: { body: lookAlike } }).feed.facts()).toMatchObject({ name: 'Retarded Bitcoin', change24hPct: null });
-    await expect(make({ search: { body: lookAlike } }, null).feed.facts()).rejects.toThrow(/neither Jupiter nor Meteora lists the token/);
-    // A pool that is some other token's shows none of its figures as ours.
-    const wrongPool = { ...F.poolBody, token_x: { ...(F.poolBody['token_x'] as object), address: addr(0x5cb) } };
-    expect(await make({ pool: { body: wrongPool } }).feed.facts()).toMatchObject({ liquidityUsd: 12026.568476073558, feeBps: null });
-    // Nothing answers: there is nothing to show, and the caller keeps what it had.
-    await expect(make({ search: DEAD, pool: DEAD }).feed.facts()).rejects.toThrow(/Jupiter[\s\S]*Meteora/);
-    await expect(make({ search: { status: 500, body: 'oops' }, pool: { status: 502, body: '' } }).feed.facts()).rejects.toThrow(/HTTP 500[\s\S]*HTTP 502/);
+    await expect(make({ body: lookAlike }).feed.facts()).rejects.toThrow(/Jupiter does not list the token yet/);
+    // Jupiter down or failing: an error, and the caller keeps what it had.
+    await expect(make(DEAD).feed.facts()).rejects.toThrow(/^Jupiter: /);
+    await expect(make({ status: 500, body: 'oops' }).feed.facts()).rejects.toThrow(/HTTP 500/);
   });
 
-  it("averages the day's hourly closes, in dollars at the SOL price the pool came with", async () => {
-    const { feed, net, clock } = make();
-    const closes = F.ohlcv.data.map((c) => c.close);
-    const solUsd = (F.poolBody['token_y'] as { price: number }).price;
-    expect(closes).toHaveLength(25);
-    expect(await feed.avgPrice24h()).toBeCloseTo((closes.reduce((a, b) => a + b, 0) / closes.length) * solUsd, 9);
-    // The candles are priced in SOL, so the pool is read first for SOL's price; then exactly the last 24 hours are asked for.
-    const end = Math.floor(clock.now() / 1000);
-    expect(net.asked.map((a) => a.url)).toEqual([
-      `https://damm-v2.datapi.meteora.ag/pools/${F.pool}`,
-      `https://damm-v2.datapi.meteora.ag/pools/${F.pool}/ohlcv?timeframe=1h&start_time=${end - 86_400}&end_time=${end}`,
-    ]);
-    // A SOL price read a moment ago with the facts is used again.
-    const again = make();
-    await again.feed.facts();
-    await again.feed.avgPrice24h();
-    expect(again.net.asked.filter((a) => a.url.endsWith(F.pool))).toHaveLength(1);
-    // Broken candles are left out; no candles, or no pool, is no average.
-    const some = { data: [{ close: 2 }, { close: 'broken' }, { close: 0 }, { close: 4 }] };
-    expect(await make({ ohlcv: { body: some } }).feed.avgPrice24h()).toBeCloseTo(3 * solUsd, 9);
-    expect(await make({ ohlcv: { body: { data: [] } } }).feed.avgPrice24h()).toBeNull();
-    expect(await make({}, null).feed.avgPrice24h()).toBeNull();
-    await expect(make({ ohlcv: { body: { nothing: true } } }).feed.avgPrice24h()).rejects.toThrow(/no list of candles/);
+  it("has no day's average of its own: pump.fun publishes no candles, and the keeper averages its own samples", async () => {
+    const { feed, net } = make();
+    expect(await feed.avgPrice24h()).toBeNull();
+    expect(net.asked).toHaveLength(0);
   });
 });
 

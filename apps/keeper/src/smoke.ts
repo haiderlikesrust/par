@@ -10,9 +10,7 @@ import { vaultEvents } from './adapters/live/vault';
 import { exchangeSlippageBps, lamportsOf, usdToLamports } from './collector/amounts';
 import { MIN_SWAP_USD } from './collector/collector';
 import { JupiterSwapper } from './collector/live/jupiter';
-import { CurveFees, LaunchedFees } from './collector/live/curve';
-import { MeteoraFees } from './collector/live/meteora';
-import type { FeeSource } from './collector/types';
+import { PumpFees, creatorFeeRateBps } from './collector/live/pump';
 import { SolanaCollectorWallet } from './collector/live/wallet';
 import { ConfigError, loadConfig } from './config';
 import { createLogger } from './log';
@@ -23,15 +21,15 @@ import { DAY, HOUR, errMsg, isAddress, sleep } from './util';
 /**
  * A read-only check of every road the keeper takes to the outside world:
  * Orderly's REST API and stream, Orderly's own chain, Solana through both
- * RPCs, the token's pool on Meteora and Jupiter. One line per check. It needs
+ * RPCs, the coin on pump.fun and Jupiter. One line per check. It needs
  * public settings only (NETWORK, BROKER_ID, the RPC URLs, and if you like
  * TOKEN_ADDRESS and PAYOUT_ADDRESS), holds no key, signs nothing and sends
  * nothing. Everything it builds is simulated with signature checks off and
  * thrown away.
  *
- * With CURVE_ADDRESS (or POOL_ADDRESS and POSITION_ADDRESS) and COLLECTOR_ADDRESS (an address,
- * never a key) it also says what the fee collector would find: whether that
- * wallet may claim the position's fees, the fees waiting, the claim as it
+ * With TOKEN_ADDRESS and COLLECTOR_ADDRESS (the dev wallet's address, never a
+ * key) it also says what the fee collector would find: the coin's pump.fun
+ * creator fees waiting, whether that wallet may claim them, the claim as it
  * simulates, and one order from Jupiter held to every check the collector
  * makes before it signs.
  *
@@ -286,69 +284,47 @@ async function main(): Promise<number> {
     }
   } else skip('holders', 'no TOKEN_ADDRESS');
 
-  /* ---------------------- the token's market, its pool, the fee collector ---------------------- */
+  /* ---------------------- the token's market, its creator fees, the fee collector ---------------------- */
 
   const jupiter = new JupiterApi({ apiKey: jupiterKey, clock: systemClock, log });
   if (cfg.tokenAddress) {
-    const feed = new LiveTokenFeed({ mint: cfg.tokenAddress, pool: cfg.poolAddress, jupiter, clock: systemClock, log });
+    const mint = cfg.tokenAddress;
+    const feed = new LiveTokenFeed({ mint, jupiter, feeRate: () => creatorFeeRateBps(conn, mint), clock: systemClock, log });
     await check('token market', async () => {
       const f = await feed.facts();
       const avg = await feed.avgPrice24h().catch(() => null);
       const n = (v: number | null, digits = 2): string => (v === null ? '?' : v.toFixed(digits));
       return [
-        `${f.symbol || '?'} (${f.name || '?'}): ${n(f.priceUsd, 6)} USD, 24 h average ${n(avg, 6)}, market value ${n(f.marketCapUsd, 0)}, in the pool ${n(f.liquidityUsd, 0)}, 24 h volume ${n(f.volume24hUsd, 0)}, 24 h change ${n(f.change24hPct)}%, ${f.holders ?? '?'} holders, pool fee ${f.feeBps === null ? '?' : `${f.feeBps / 100}%`}`,
+        `${f.symbol || '?'} (${f.name || '?'}): ${n(f.priceUsd, 6)} USD, 24 h average ${n(avg, 6)}, market value ${n(f.marketCapUsd, 0)}, liquidity ${n(f.liquidityUsd, 0)}, 24 h volume ${n(f.volume24hUsd, 0)}, 24 h change ${n(f.change24hPct)}%, ${f.holders ?? '?'} holders, creator fee ${f.feeBps === null ? '?' : `${f.feeBps / 100}%`} of every trade`,
         null,
       ];
     });
   } else skip('token market', 'no TOKEN_ADDRESS');
 
   const collectorAddress = cfg.collector.collectorAddress;
-  if (cfg.network !== 'mainnet') skip('fee collector', 'the pool and Jupiter are on mainnet only');
-  else if (!cfg.tokenAddress || (!cfg.curveAddress && (!cfg.poolAddress || !cfg.positionAddress))) skip('fee collector', 'needs TOKEN_ADDRESS and CURVE_ADDRESS (or POOL_ADDRESS and POSITION_ADDRESS)');
+  if (cfg.network !== 'mainnet') skip('fee collector', 'pump.fun and Jupiter are on mainnet only');
+  else if (!cfg.tokenAddress) skip('fee collector', 'needs TOKEN_ADDRESS');
   else {
     const reserve = lamportsOf(cfg.feeReserveSol);
-    const shared = { conn, mint: cfg.tokenAddress, collector: collectorAddress, priorityFeeCap: cfg.priorityFeeCap, reserveLamports: reserve, clock: systemClock, log };
-    const poolFees = (pool: string, position: string): MeteoraFees => new MeteoraFees({ ...shared, pool, position });
-    // A token put straight into a pool is read there; one launched on a curve is read wherever its fees are now.
-    const direct = !cfg.curveAddress && cfg.poolAddress && cfg.positionAddress ? poolFees(cfg.poolAddress, cfg.positionAddress) : null;
-    const fees: FeeSource =
-      direct ??
-      new LaunchedFees({
-        conn,
-        mint: cfg.tokenAddress,
-        collector: collectorAddress,
-        curve: new CurveFees({ ...shared, curve: cfg.curveAddress ?? '' }),
-        poolFees,
-        pool: cfg.poolAddress && cfg.positionAddress ? cfg.poolAddress : null,
-        position: cfg.poolAddress && cfg.positionAddress ? cfg.positionAddress : null,
-        minClaimLamports: lamportsOf(cfg.collector.minClaimSol),
-        clock: systemClock,
-        log,
-      });
-    const where = direct ? `position ${cfg.positionAddress}` : `curve ${cfg.curveAddress}, or its pool once graduated`;
+    const fees = new PumpFees({ conn, mint: cfg.tokenAddress, collector: collectorAddress, priorityFeeCap: cfg.priorityFeeCap, reserveLamports: reserve, clock: systemClock, log });
     const waiting = await check('fees waiting', async () => {
       const lamports = await fees.claimableLamports();
-      return [`${sol(lamports)} SOL (${where})`, lamports];
+      return [`${sol(lamports)} SOL of creator fees on pump.fun (curve ${fees.curve}, pool ${fees.pool})`, lamports];
     });
     const mayClaim = await check('collector preflight, the fees', async () => {
       const why = await fees.problem();
       if (why) throw new Error(why);
       return [`${collectorAddress} may claim these fees`, true];
     });
-    if (mayClaim && waiting !== null && waiting > 0n && !direct) {
+    if (mayClaim && waiting !== null && waiting > 0n) {
       await check('claim, built and simulated (not signed, not sent)', async () => {
-        const built = await fees.buildClaim();
-        return [`${sol(waiting)} SOL waiting; the claim simulates clean, ${built.tx.serialize().length} bytes`, null];
-      });
-    } else if (mayClaim && waiting !== null && waiting > 0n && direct) {
-      await check('claim, built and simulated (not signed, not sent)', async () => {
-        const r = await direct.rehearse();
+        const r = await fees.rehearse();
         return [
-          `as the position's ${r.role}, at slot ${r.slot}: ${sol(r.claimableLamports)} SOL waiting, the simulation added ${sol(r.gainedLamports)} SOL to the collector wallet${r.rentLamports > 0n ? ` and paid ${sol(r.rentLamports)} rent for an account it opens` : ''} (fee ceiling ${sol(r.feeCeilingLamports)}), ${r.unitsUsed} of ${r.unitLimit} units, priority ${r.priorityFee} µlamports/unit, ${r.bytes} bytes, writes to ${r.writable.length} accounts`,
+          `at slot ${r.slot}: ${sol(r.claimableLamports)} SOL waiting, the simulation added ${sol(r.gainedLamports)} SOL to the collector wallet${r.rentLamports > 0n ? ` and paid ${sol(r.rentLamports)} rent for an account it opens` : ''} (fee ceiling ${sol(r.feeCeilingLamports)}), ${r.sweeps} sweeps first, ${r.unitsUsed} of ${r.unitLimit} units, priority ${r.priorityFee} µlamports/unit, ${r.bytes} bytes, writes to ${r.writable.length} accounts`,
           null,
         ];
       });
-    } else skip('claim', mayClaim ? 'no fees are waiting' : 'the collector wallet may not claim, or the pool could not be read');
+    } else skip('claim', mayClaim ? 'no fees are waiting' : 'the collector wallet may not claim, or the coin could not be read');
 
     if (collectorAddress && payout) {
       const swapper = new JupiterSwapper({

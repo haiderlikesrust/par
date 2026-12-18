@@ -277,11 +277,12 @@ export interface TokenResponse extends Envelope {
   name: string;
   priceUsd: number | null;
   marketCapUsd: number | null;
-  /** What sits in the token's pool, both sides, in USD. Null when unknown. */
+  /** What sits in the token's pools, both sides, in USD. Null when unknown. */
   liquidityUsd: number | null;
   volume24hUsd: number | null;
   change24hPct: number | null;
   holders: number | null;
+  /** The share of every trade that funds the pools: pump.fun's creator fee right now, in percent. */
   feePct: number;
   buyUrl: string | null;
   tiers: TierView[];

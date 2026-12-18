@@ -681,18 +681,70 @@ describe('holders: who holds the token', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
-  it('refuses a mint that is not a plain SPL token', async () => {
-    const token2022 = holders({
+  /** The recorded mint as a Token-2022 mint with these extensions (type and length of each), as pump.fun's coins are laid out. */
+  const asToken2022 = (extensions: [number, number][]) => (c: Recorded, asked: { method: string; params: unknown[] }): Recorded => {
+    if (c.method === 'getAccountInfo' && asked.params[0] === HOLD.mint) {
+      const value = (c.result as { value: { owner: string; data: [string, string] } }).value;
+      value.owner = TOKEN_2022;
+      if (extensions.length > 0) {
+        const base = Buffer.from(value.data[0], 'base64');
+        const parts = [base, Buffer.alloc(165 - base.length), Buffer.from([1])];
+        for (const [type, length] of extensions) {
+          const head = Buffer.alloc(4);
+          head.writeUInt16LE(type, 0);
+          head.writeUInt16LE(length, 2);
+          parts.push(head, Buffer.alloc(length, 7));
+        }
+        value.data[0] = Buffer.concat(parts).toString('base64');
+      }
+    }
+    // Every recorded account is answered once, by the request for accounts with extensions; the plain layout has none.
+    if (c.method === 'getProgramAccounts' && JSON.stringify(asked.params).includes('"dataSize":165')) (c.result as { value: unknown[] }).value = [];
+    return c;
+  };
+  const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+
+  it("reads a Token-2022 mint, as pump.fun's coins are, in two requests the RPC answers from its index", async () => {
+    // A name and a picture, as pump.fun's coins carry: metadata pointer (18) and the metadata itself (19).
+    const { h, net } = holders({ loose: ['getProgramAccounts'], edit: asToken2022([[18, 64], [19, 120]]) });
+    const scan = await h.scan();
+    expect(h.decimals).toBe(6);
+    expect(scan.rows).toHaveLength(11);
+    expect(scan.rows.reduce((sum, r) => sum + r.balance, 0n)).toBe(1_000_123_456_000_000n);
+    expect(await h.supply()).toBe(1_000_123_456_000_000n);
+    const asks = net.asked.filter((x) => x.method === 'getProgramAccounts');
+    expect(asks.map((x) => x.params[0])).toEqual([TOKEN_2022, TOKEN_2022]);
+    // Accounts with extensions (byte 165 is 2, "a token account"), then accounts of the plain layout: both by mint.
+    expect(asks[0]?.params[1]).toMatchObject({ dataSlice: { offset: 32, length: 40 }, filters: [{ memcmp: { offset: 0, bytes: HOLD.mint } }, { memcmp: { offset: 165, bytes: '3' } }] });
+    expect(asks[1]?.params[1]).toMatchObject({ dataSlice: { offset: 32, length: 40 }, filters: [{ dataSize: 165 }, { memcmp: { offset: 0, bytes: HOLD.mint } }] });
+    // A Token-2022 mint with no extensions at all is the plain layout, and is read the same way.
+    const bare = holders({ loose: ['getProgramAccounts'], edit: asToken2022([]) });
+    expect((await bare.h.scan()).rows).toHaveLength(11);
+    // One holder's tokens, from an account of either program.
+    const one = holders({ edit: (c, asked) => {
+      if (c.method === 'getTokenAccountsByOwner') for (const row of (c.result as { value: { account: { owner: string } }[] }).value) row.account.owner = TOKEN_2022;
+      return asToken2022([[18, 64]])(c, asked);
+    } });
+    expect(await one.h.balanceOf('G3FbtvQewNnfL1P8sbDmVNLwp6gfJFTymttn9geYaRWQ')).toBe(1_006_058_500_000n);
+  });
+
+  it('refuses a Token-2022 mint whose extensions change what a holder holds, and a mint of no token program', async () => {
+    // A fee on every transfer (1), hidden balances (4), interest (10), a delegate who may take tokens (12), a scaled amount (25).
+    for (const ext of [1, 4, 10, 12, 25]) {
+      const refused = holders({ loose: ['getProgramAccounts'], edit: asToken2022([[18, 64], [ext, 40]]) });
+      await expect(refused.h.ready()).rejects.toThrow(new RegExp(`is a Token-2022 mint with an extension the keeper does not support \\(number ${ext}\\)`));
+      // And a scan does not go round the refusal.
+      await expect(refused.h.scan()).rejects.toThrow(/does not support/);
+      expect(refused.net.count('getProgramAccounts')).toBe(0);
+      expect(() => refused.h.decimals).toThrow();
+    }
+    const otherProgram = holders({
       edit: (c) => {
-        if (c.method === 'getAccountInfo') (c.result as { value: { owner: string } }).value.owner = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+        if (c.method === 'getAccountInfo') (c.result as { value: { owner: string } }).value.owner = '11111111111111111111111111111111';
         return c;
       },
     });
-    await expect(token2022.h.ready()).rejects.toThrow(/is not a plain SPL token mint \(it belongs to TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb\); Token-2022 mints are not supported/);
-    // And a scan does not go round the refusal.
-    await expect(token2022.h.scan()).rejects.toThrow(/not a plain SPL token mint/);
-    expect(token2022.net.count('getProgramAccounts')).toBe(0);
-    expect(() => token2022.h.decimals).toThrow();
+    await expect(otherProgram.h.ready()).rejects.toThrow(/is not a token mint \(it belongs to 11111111111111111111111111111111, not to a token program\)/);
 
     const missing = holders({
       edit: (c) => {
@@ -720,7 +772,7 @@ describe('holders: who holds the token', () => {
         return c;
       },
     });
-    await expect(h.scan()).rejects.toThrow(/the holder scan was refused or timed out \(it needs an RPC that allows getProgramAccounts on the Token program; set SOLANA_RPC_URL to one of your own\): .*scan aborted/);
+    await expect(h.scan()).rejects.toThrow(/the holder scan was refused or timed out \(it needs an RPC that allows getProgramAccounts on the token program; set SOLANA_RPC_URL to one of your own\): .*scan aborted/);
   });
 
   it('a mint that could not be read at first is read again on the next try', async () => {

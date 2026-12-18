@@ -1,16 +1,15 @@
+import { createPublicKey, verify } from 'node:crypto';
 import { coinMessage, isCoinDetails, type CoinDetails } from '@app/shared';
 import type { KeeperConfig } from './config';
 import type { Store } from './db';
-import { announceSigner, signedBy } from './launch';
 import type { Logger } from './log';
 import type { Clock } from './ports';
+import { addressBytes } from './util';
 
 /*
- * The coin's description and links, typed on the launch page.
+ * The coin's description and links, as the site serves them at `/token.json`.
  *
- * The token points at `/token.json` on the site for good, and the site answers
- * there with what is kept here. It goes the way a launch does: the page sends
- * the details with one signature, the API only leaves them in the database,
+ * They are sent with one signature, the API only leaves them in the database,
  * and the keeper keeps them only if the signature is the collector wallet's
  * over a message that names this network, the time and every field.
  *
@@ -18,6 +17,37 @@ import type { Clock } from './ports';
  * than the one kept, so an old signature cannot bring an old description back.
  * Nothing here touches money or the chain.
  */
+
+/**
+ * The collector wallet this keeper trusts, a public address, under this key of
+ * `meta_kv`. The API reads it to turn away, at the door, anything that wallet
+ * did not sign. The keeper still checks every save itself.
+ */
+export const SIGNER_KV = 'launch_signer';
+
+/** Tells the API whose signature to look for, or that there is nobody's. */
+export function announceSigner(db: Pick<Store, 'kvSet' | 'kvDel'>, cfg: KeeperConfig): void {
+  const collector = cfg.mode === 'demo' ? null : cfg.collector.collectorAddress;
+  if (collector) db.kvSet(SIGNER_KV, collector);
+  else db.kvDel(SIGNER_KV);
+}
+
+/** The first bytes of an Ed25519 public key in the form Node reads; the key's 32 bytes follow. */
+const ED25519_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+/** True when `signatureB64` is `wallet`'s signature of exactly `message`. Anything malformed is simply false. */
+export function signedBy(wallet: string, message: string, signatureB64: unknown): boolean {
+  const key = addressBytes(wallet);
+  if (!key || typeof signatureB64 !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signatureB64)) return false;
+  try {
+    const signature = Buffer.from(signatureB64, 'base64');
+    if (signature.length !== 64) return false;
+    const publicKey = createPublicKey({ key: Buffer.concat([ED25519_PREFIX, Buffer.from(key)]), format: 'der', type: 'spki' });
+    return verify(null, Buffer.from(message, 'utf8'), publicKey, signature);
+  } catch {
+    return false;
+  }
+}
 
 /** The keys of `meta_kv` this uses. */
 export const COIN_KV = {
@@ -80,7 +110,7 @@ export class CoinWatcher {
   private refuse(reason: string): void {
     const { db, clock, log } = this.o;
     db.kvSetJson(COIN_KV.refused, { reason, at: clock.now() });
-    log.warn('a description sent from the launch page was not kept', { reason });
+    log.warn('a description sent to the keeper was not kept', { reason });
   }
 
   /** One look. Returns what was kept on this look, or null. */
@@ -114,7 +144,7 @@ export class CoinWatcher {
       kept = { details, at };
       db.kvSetJson(COIN_KV.saved, kept);
       db.kvDel(COIN_KV.refused);
-      log.info('the coin’s description and links were saved from the launch page, signed by the collector wallet', { website: details.website || 'the site', x: details.x || 'none', telegram: details.telegram || 'none' });
+      log.info('the coin’s description and links were saved, signed by the collector wallet', { website: details.website || 'the site', x: details.x || 'none', telegram: details.telegram || 'none' });
     }
     return kept;
   }

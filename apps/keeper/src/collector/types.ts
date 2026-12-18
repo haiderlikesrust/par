@@ -69,7 +69,7 @@ export interface ClaimResult {
   feeLamports: bigint;
 }
 
-/** The trading fees of the token's pool (Meteora). */
+/** The coin's creator fees on pump.fun. */
 export interface FeeSource {
   /** Anything that makes claiming unsafe or impossible, in words a person can act on. Null when all is well. */
   problem(): Promise<string | null>;

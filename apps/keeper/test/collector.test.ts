@@ -859,8 +859,6 @@ describe('fee collector: its arithmetic', () => {
 });
 
 describe('fee collector: settings and the key', () => {
-  const POOL = addr(0x9001);
-  const POSITION = addr(0x9002);
   const TOKEN = addr(0x70);
   /** Pieces the runtime hands over. Nothing here reaches a network: the collector is only put together. */
   const parts = (ctx: Ctx) => {
@@ -875,15 +873,13 @@ describe('fee collector: settings and the key', () => {
       mode,
       network: 'mainnet',
       tokenAddress: over.tokenAddress === undefined ? TOKEN : over.tokenAddress,
-      poolAddress: POOL,
-      positionAddress: POSITION,
       payoutAddress: SOLANA_PAYOUT,
       collector: { ...base.collector, enabled: over.enabled ?? true, collectorAddress: over.collectorAddress === undefined ? COLLECTOR : over.collectorAddress },
     });
     return { ...w.ctx, cfg, mode };
   };
 
-  it('is built only when switched on, outside the demo, with a token, its pool and its position', () => {
+  it('is built only when switched on, outside the demo, and with a token', () => {
     const on = ctxFor('dry-run');
     expect(buildFeeSource(on, parts(on).conn)).not.toBeNull();
     expect(buildCollector(on, {}, parts(on))).not.toBeNull();
@@ -897,8 +893,6 @@ describe('fee collector: settings and the key', () => {
     const prelaunch = ctxFor('dry-run', { tokenAddress: null });
     expect(buildFeeSource(prelaunch, parts(prelaunch).conn)).toBeNull();
     expect(buildCollector(prelaunch, {}, parts(prelaunch))).toBeNull();
-    const noPool = ctxFor('dry-run');
-    expect(buildFeeSource({ ...noPool, cfg: { ...noPool.cfg, poolAddress: null } }, parts(noPool).conn)).toBeNull();
   });
 
   it('takes the key out of the environment even when it is not used, and never builds a signer outside live mode', () => {

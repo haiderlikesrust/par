@@ -1,0 +1,2671 @@
+{
+ "about": "Solana mainnet, recorded 2026-12-18 through the public RPC: two pump.fun coins that are not ours, one still on its bonding curve and one that has graduated to its PumpSwap pool, each read as its real creator (a stranger's public address) would read it. `preflight` is what the keeper's fee source asks for problem() and then claimableLamports(); `claim` is rehearse(): the claim it builds for the creator, SIMULATED with signature checks off (never signed, never sent), with the node's answer; `rateCalls` is what creatorFeeRateBps() asks to work out the creator fee rate. Nothing cut.",
+ "curve": {
+  "mint": "3pmD6Q8MaZMx8Za4RqJKfZ2zU2m2XawtnqiBhPqopump",
+  "creator": "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+  "claimable": "63449049",
+  "rate": 30,
+  "report": {
+   "claimableLamports": "64909532",
+   "gainedLamports": "70680849",
+   "rentLamports": "0",
+   "feeCeilingLamports": "7000",
+   "unitsUsed": 54796,
+   "unitLimit": 200000,
+   "priorityFee": 10000,
+   "bytes": 612,
+   "sweeps": 1,
+   "writable": [
+    "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+    "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+    "CwBSRsdJK1DTSrU1v8bmhr6zMwQXvxK4uB5FYSuShmYX",
+    "2WPF5SurcQpEJi2t1GG9TVDgb7G4LDes8AWvDRMJ46KA",
+    "3xUKNr9PBAB2pCr7nkhcMsAQJqeLx6XFnDDQeg2SuyQ7"
+   ],
+   "slot": 483115991
+  },
+  "preflight": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+      "3pmD6Q8MaZMx8Za4RqJKfZ2zU2m2XawtnqiBhPqopump",
+      "G1GX2H7KQMGzLfd5oAS9A8jEhAcVDEzGya7u5r4W34rM"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "finalized"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115936
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGBWjinryCYBAOC1ph8XAAAAVvYWnzcoAADgCYMjEAAAAACAxqR+jQMAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABYMvoCAAAAAMSBghUAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAByUyxwAAAAAszhApTAK7Wz+vJp1NsLlIHUtwlnc0PauCwnVO9TRhJg=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 69726952846,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1zkRAOiCAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACnzqJltt/ciAsKnp603pSbEYNyoJE3zhixhAAQSgoMvEwCqAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKfOomW239yICwqenrTelJsRg3KgkTfOGLGEABBKCgy8FAAAARlJBR0cFAAAARlJBR0dQAAAAaHR0cHM6Ly9pcGZzLmlvL2lwZnMvYmFma3JlaWhhZ3doczV6cWJyNjRtNWhiZm9lemtyY3lhb3F3Z3Fva3B1bmFpNHJueDM1Znc3empsdWEAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1380200,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+      "2WPF5SurcQpEJi2t1GG9TVDgb7G4LDes8AWvDRMJ46KA",
+      "AjiavPF3qkZ6w5V7g5bv574C25aMYgLpgGmxeMKrJspt"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "finalized",
+      "minContextSlot": 483115936
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115943
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 109206765,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 13827329,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getMinimumBalanceForRentExemption",
+    "params": [
+     0,
+     {
+      "commitment": "confirmed"
+     }
+    ],
+    "result": 329600
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+      "3pmD6Q8MaZMx8Za4RqJKfZ2zU2m2XawtnqiBhPqopump",
+      "G1GX2H7KQMGzLfd5oAS9A8jEhAcVDEzGya7u5r4W34rM"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115954
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGBWjinryCYBAOC1ph8XAAAAVvYWnzcoAADgCYMjEAAAAACAxqR+jQMAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABYMvoCAAAAAMSBghUAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAByUyxwAAAAAszhApTAK7Wz+vJp1NsLlIHUtwlnc0PauCwnVO9TRhJg=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 69726952846,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1zkRAOiCAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACnzqJltt/ciAsKnp603pSbEYNyoJE3zhixhAAQSgoMvEwCqAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKfOomW239yICwqenrTelJsRg3KgkTfOGLGEABBKCgy8FAAAARlJBR0cFAAAARlJBR0dQAAAAaHR0cHM6Ly9pcGZzLmlvL2lwZnMvYmFma3JlaWhhZ3doczV6cWJyNjRtNWhiZm9lemtyY3lhb3F3Z3Fva3B1bmFpNHJueDM1Znc3empsdWEAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1380200,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+      "2WPF5SurcQpEJi2t1GG9TVDgb7G4LDes8AWvDRMJ46KA",
+      "AjiavPF3qkZ6w5V7g5bv574C25aMYgLpgGmxeMKrJspt"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "minContextSlot": 483115954
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115960
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 109206765,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 13827329,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      null
+     ]
+    }
+   }
+  ],
+  "claim": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+      "3pmD6Q8MaZMx8Za4RqJKfZ2zU2m2XawtnqiBhPqopump",
+      "G1GX2H7KQMGzLfd5oAS9A8jEhAcVDEzGya7u5r4W34rM"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115966
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGALGmOoPCgBAMhPogIXAAAAC4JQXKspAADIo34GEAAAAACAxqR+jQMAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABbexADAAAAALPKpRUAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAByUyxwAAAAAszhApTAK7Wz+vJp1NsLlIHUtwlnc0PauCwnVO9TRhJg=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 69243898216,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1zkRAOiCAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACnzqJltt/ciAsKnp603pSbEYNyoJE3zhixhAAQSgoMvEwCqAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKfOomW239yICwqenrTelJsRg3KgkTfOGLGEABBKCgy8FAAAARlJBR0cFAAAARlJBR0dQAAAAaHR0cHM6Ly9pcGZzLmlvL2lwZnMvYmFma3JlaWhhZ3doczV6cWJyNjRtNWhiZm9lemtyY3lhb3F3Z3Fva3B1bmFpNHJueDM1Znc3empsdWEAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1380200,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+      "2WPF5SurcQpEJi2t1GG9TVDgb7G4LDes8AWvDRMJ46KA",
+      "AjiavPF3qkZ6w5V7g5bv574C25aMYgLpgGmxeMKrJspt"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "minContextSlot": 483115966
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115972
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 109206765,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 13827329,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getMinimumBalanceForRentExemption",
+    "params": [
+     0,
+     {
+      "commitment": "confirmed"
+     }
+    ],
+    "result": 329600
+   },
+   {
+    "method": "getRecentPrioritizationFees",
+    "params": [],
+    "result": [
+     {
+      "prioritizationFee": 0,
+      "slot": 483115836
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115837
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115838
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115839
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115840
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115841
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115842
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115843
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115844
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115845
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115846
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115847
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115848
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115849
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115850
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115851
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115852
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115853
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115854
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115855
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115856
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115857
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115858
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115859
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115860
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115861
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115862
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115863
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115864
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115865
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115866
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115867
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115868
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115869
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115870
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115871
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115872
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115873
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115874
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115875
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115876
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115877
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115878
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115879
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115880
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115881
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115882
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115883
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115884
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115885
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115886
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115887
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115888
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115889
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115890
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115891
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115892
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115893
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115894
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115895
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115896
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115897
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115898
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115899
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115900
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115901
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115902
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115903
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115904
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115905
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115906
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115907
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115908
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115909
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115910
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115911
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115912
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115913
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115914
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115915
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115916
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115917
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115918
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115919
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115920
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115921
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115922
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115923
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115924
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115925
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115926
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115927
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115928
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115929
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115930
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115931
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115932
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115933
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115934
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115935
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115936
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115937
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115938
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115939
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115940
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115941
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115942
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115943
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115944
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115945
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115946
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115947
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115948
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115949
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115950
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115951
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115952
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115953
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115954
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115955
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115956
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115957
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115958
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115959
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115960
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115961
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115962
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115963
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115964
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115965
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115966
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115967
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115968
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115969
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115970
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115971
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115972
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115973
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115974
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115975
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115976
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115977
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115978
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115979
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115980
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115981
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115982
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115983
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115984
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115985
+     }
+    ]
+   },
+   {
+    "method": "getLatestBlockhash",
+    "params": [
+     {
+      "commitment": "finalized"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115985
+     },
+     "value": {
+      "blockhash": "GxxTrZ9eoa1TpRLopMVnPYNzsWKwxS4kFbgoG2aq7inA",
+      "lastValidBlockHeight": 461117872
+     }
+    }
+   },
+   {
+    "method": "simulateTransaction",
+    "params": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAJDrM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSY/5J7ETINs5RHo2xsos2LhGXP6kYVjdz6wWe1H5vRI9OxUbj/fTaaSTzWeBG4MJ+fhNDNARQn+PYSJRN14G16ZBZiriecjnTgVDdZ5Yi2BS97j4+keIPvEHuISAw1OTnZK+00ojt97qW7u1NpmKn3JTsq+NuOD1+YqXryFQLLkKwDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAAFW4PaTZlrPRNsVaL8XW6pRicuX9dL/O2VdK7b9bRiwOoZeae4PVIDKvPZjV+TcLxjVjUXB6nSJ+zcj2Xk8cqYp86iZbbf3IgLCp6etN6UmxGDcqCRN84YsYQAEEoKDLwabiFf+q4GE+2h/Y0YYwDXaxDncGus7VZig8AAAAAABBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKmMlyWPTiSJ8bs9ECkUjg2DC1oTmdr/EIQEjnvY2+n4WQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAArPE26wH8HE6IPSPItYRKtZo39mrdV8XprDtT4FnTXGTtNPXq7RCdc8RcIDw1epvTMuIVp9z+l1vjPbIAuTZOTwQFAAUCQA0DAAUACQMQJwAAAAAAAAYNAAcICQoLDAECAwQNBggg9r80CMlJugYFAAMMDQYIFBZWe8Yc24QA",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "sigVerify": false,
+      "replaceRecentBlockhash": false,
+      "minContextSlot": 483115972,
+      "accounts": {
+       "encoding": "base64",
+       "addresses": [
+        "D4bjDhgX14J3WfAxpQJqNTtCMPBBqVrd3VP351eENeYf",
+        "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+        "CwBSRsdJK1DTSrU1v8bmhr6zMwQXvxK4uB5FYSuShmYX",
+        "2WPF5SurcQpEJi2t1GG9TVDgb7G4LDes8AWvDRMJ46KA",
+        "3xUKNr9PBAB2pCr7nkhcMsAQJqeLx6XFnDDQeg2SuyQ7"
+       ]
+      }
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115991
+     },
+     "value": {
+      "accounts": [
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 179887614,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       },
+       {
+        "data": [
+         "F7f4N2DYrGDGMq4LIC4BAD9G1I8WAAAAxpqbv44vAAA/mrCTDwAAAACAxqR+jQMAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP1kMRYAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAByUyxwAAAAAszhApTAK7Wz+vJp1NsLlIHUtwlnc0PauCwnVO9TRhJg=",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 67275529934,
+        "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+        "rentEpoch": 18446744073709552000,
+        "space": 206
+       },
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 0,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       },
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 329600,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       },
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 0,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       }
+      ],
+      "err": null,
+      "fee": 7000,
+      "innerInstructions": null,
+      "loadedAccountsDataSize": 10702248,
+      "loadedAddresses": {
+       "readonly": [],
+       "writable": []
+      },
+      "logs": [
+       "Program ComputeBudget111111111111111111111111111111 invoke [1]",
+       "Program ComputeBudget111111111111111111111111111111 success",
+       "Program ComputeBudget111111111111111111111111111111 invoke [1]",
+       "Program ComputeBudget111111111111111111111111111111 success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [1]",
+       "Program log: Instruction: SweepCreatorFee",
+       "Program data: dCtNvRF6SCvfhSVrAAAAACnzqJltt/ciAsKnp603pSbEYNyoJE3zhixhAAQSgoMv/5J7ETINs5RHo2xsos2LhGXP6kYVjdz6wWe1H5vRI9MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABZiriecjnTgVDdZ5Yi2BS97j4+keIPvEHuISAw1OTnZ6KZoAwAAAAAB",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [2]",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 2197 of 168304 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 35150 of 199700 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [1]",
+       "Program log: Instruction: CollectCreatorFee",
+       "Program 11111111111111111111111111111111 invoke [2]",
+       "Program 11111111111111111111111111111111 success",
+       "Program data: egJ/AQ6/DK/fhSVrAAAAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYaZw2BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [2]",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 2197 of 147608 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 19346 of 164550 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success"
+      ],
+      "postBalances": [
+       179887614,
+       67275529934,
+       0,
+       329600,
+       0,
+       1,
+       10013759947,
+       4089924191,
+       1380200,
+       1945985581082,
+       271230698,
+       3389712899,
+       1,
+       168261611
+      ],
+      "postTokenBalances": [],
+      "preBalances": [
+       109206765,
+       67332720054,
+       0,
+       13827329,
+       0,
+       1,
+       10013759947,
+       4089924191,
+       1380200,
+       1945985581082,
+       271230698,
+       3389712899,
+       1,
+       168261611
+      ],
+      "preTokenBalances": [],
+      "replacementBlockhash": null,
+      "returnData": null,
+      "unitsConsumed": 54796
+     }
+    }
+   }
+  ],
+  "rateCalls": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "JCeWenAdXWes1vLK2N8SX6PsafqeNKGvTuagUXVzuPM4",
+      "3pmD6Q8MaZMx8Za4RqJKfZ2zU2m2XawtnqiBhPqopump",
+      "G1GX2H7KQMGzLfd5oAS9A8jEhAcVDEzGya7u5r4W34rM"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483115996
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGDGMq4LIC4BAD9G1I8WAAAAxpqbv44vAAA/mrCTDwAAAACAxqR+jQMAALM4QKUwCu1s/ryadTbC5SB1LcJZ3ND2rgsJ1TvU0YSYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADopmgDAAAAAP1kMRYAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAByUyxwAAAAAszhApTAK7Wz+vJp1NsLlIHUtwlnc0PauCwnVO9TRhJg=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 67332720054,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1zkRAOiCAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACnzqJltt/ciAsKnp603pSbEYNyoJE3zhixhAAQSgoMvEwCqAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKfOomW239yICwqenrTelJsRg3KgkTfOGLGEABBKCgy8FAAAARlJBR0cFAAAARlJBR0dQAAAAaHR0cHM6Ly9pcGZzLmlvL2lwZnMvYmFma3JlaWhhZ3doczV6cWJyNjRtNWhiZm9lemtyY3lhb3F3Z3Fva3B1bmFpNHJueDM1Znc3empsdWEAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1380200,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      },
+      null
+     ]
+    }
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "8Wf5TiAheLUqBrKXeYg2JtAFFMWtKdG2BSFgqUcPVwTt",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116001
+     },
+     "value": {
+      "data": [
+       "jzSSu9t7TJv907uMqzQc4FKEV/LDgX0yeEQZY9zVX+1YuiTJmd2sAqoAAAAAAAAAAF8AAAAAAAAAHgAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXwAAAAAAAAAeAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABfAAAAAAAAAB4AAAAAAAAAAAAAAAAAAABfAAAAAAAAAB4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 37292293,
+      "owner": "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ",
+      "rentEpoch": 18446744073709552000,
+      "space": 4097
+     }
+    }
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116001
+     },
+     "value": {
+      "data": [
+       "p+joschscn8B07uMqzQc4FKEV/LDgX0yeEQZY9zVX+1YuiTJmd2sAqoXbLKEtbxQlcw0MBaT4s9o4iJLQYxjnEXIpoVYaFoIbQAQ2EfjzwMAAKwj/AYAAAAAeMX7UdECAACAxqR+jQMAXwAAAAAAAAAf6nQ58860xO9Lucx77kChpiYXG2hBX+3tQLeolW+E5wHB4eQAAAAAAAUAAAAAAAAAIw4aouGuFB2Av47Cwk0D30dAGkzxbqmEZAaYWaxLEaeGZMbtYvZf2F4BetBUI28u9ir0UbbwFd99FuEtSuRvi5wa4dtrsLhoxk+f41ywP8aDEbkpcMyMosUfIHDcBgSgvwGHrSds7/DZL9txKbAI5xTr12i65ZDD7TenD6QqzTHDjgluyPYe9YhbOGld1hJ8Guy253GjqLxBjGkARDXNvMtuvDsOAP8lUxGShjOeVF/4+pBX5WcFa9Vt3CSC5GnJ3Qa2zAnAV8LPW4qda5xQ5VytaIxn5wcWiSRT22AAj1Qf6nQ58860xO9Lucx77kChpiYXG2hBX+3tQLeolW+E5wchXZlAeTaU4RYGbORZuBj9+bugx7QbeD+joSDKQZUyAaKLX9JqtHmmqcxsv2sLI+thiFo3HgEgrKkTvu89E4p46JMUH7GOnxV02BDheOGeMGBOMXWqLkoy38hgByfRBwkBNYRTYlYJT5EoGRJ++k5Ea0MzcheT0Th2+arb89x9C19udQGCIPlCZ3ADI3tNa0U3WbSlxpC1nDXZuxh6CQy9KjOYep67E2eZq1mSWxPl3Iswgd8AXbQnwUePpG/4w0egdOlUPz43otBGInrdy06cd0xEJYxD7fJKqKrh8AIUZlvaTDjNbbdDj1m0CLuew7TKnorR8fJGU8SZtXlsINv5sy3dnuo/ObNyEVxxhHwYRc+lNsaFB04DDkTQId4++eNcTLeA8I7i/uhL7ERqV3gl2mjUOfqKXaOwxc/1D2P0VGsBQ55lEMA9ZfrZMeidBL4Ltw1Rlx9RxBX7NEwH20GfISICI1UWqRcTTGdYjEk4IK4VXulmZVd6wbcY2kfdzyoFDuan4iBou4hkCqV/kJMIxh/vcRoBY/WnVcBwvIYNH2NnIHzs2lvMbLHq8PFtaEBFZrGNVtJIGssxcDJlbpBVHHhElkH4SVjcc6dqhdh1b1XALNrKiboZMnkMNoqxV+ktc8VLlrXJMZQeRupL4uDjESd0T8a3TPtFXv6vi9VxeSztRPwfePlKM9CQnF5rX7AhVwrY262N6P2z0g7RzZnrjk6HcBV+6+tnimVduZs39rEybHZX25DPuKh6vvjHtvLIaYgTAAAAAAAAALnS/wAAAADG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQFkAAAAAAAAAPbjY/aFP8BoR4dSDPaZvZ0/rDjsLVijekDffE1+UZWPAQUeAAAAAAAAAGQAAAAAAAAA",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 4089924191,
+      "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+      "rentEpoch": 18446744073709552000,
+      "space": 1104
+     }
+    }
+   }
+  ]
+ },
+ "graduated": {
+  "mint": "6RmDL8XbpvLvG8sraFDD4ugnRNPVkbyUtW5QNN5ipump",
+  "creator": "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+  "claimable": "81909127125",
+  "rate": 75,
+  "report": {
+   "claimableLamports": "81909966403",
+   "gainedLamports": "81912214931",
+   "rentLamports": "0",
+   "feeCeilingLamports": "7000",
+   "unitsUsed": 67057,
+   "unitLimit": 200000,
+   "priorityFee": 10000,
+   "bytes": 743,
+   "sweeps": 1,
+   "writable": [
+    "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+    "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums",
+    "4BLm4M5L6DSBR6yWN63Vo8w1WQ5uRvA8y9rCmX4CGtZr",
+    "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT",
+    "DtNrXU4NDyDnnDc7rAHhU6tP8bMQeLVUXgi5j59a7HRh",
+    "E2eh5NeuyBRfiBJQg92Dm1dK6TymGTqbxS32xY1VozmS"
+   ],
+   "slot": 483116095
+  },
+  "preflight": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "G9QjTocgzumbuoHSQQzvDcbM8e5NCaGqRiNXS3XR2hWW",
+      "6RmDL8XbpvLvG8sraFDD4ugnRNPVkbyUtW5QNN5ipump",
+      "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "finalized"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116027
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxqR+jQMAAdkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAF1RyxwAAAAA2RdyEuCxtSN70oBIvOUTp6/UcVNkkyfyqW+GC6/7v6M=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 860050,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8Zu6DL6JAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufEwCrAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658JAAAAU2FudGEgSW51AgAAAFNJUAAAAGh0dHBzOi8vaXBmcy5pby9pcGZzL2JhZmtyZWlnemMyNDVpbm9yejV6YXlnYmU0NmVyb2ZjaW5jZjZndmFzY3ltZmVwNnI1N2hlcDJudmtxAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1382775,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 409
+      },
+      {
+       "data": [
+        "8ZptBBGxbbz/AAC3m58oG3Ow+oB9DDNC8TluGSWqm/pQFEibGeQOrL+zK1CiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufBpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAErQ2tFLFtUfMmywOVSEzlu2uZPuwNopr3aHQZrYmL4iz+NdzFNiJ4qkr5m2NZIHyI2yBHwV5KHQz2fiPkA2C/0Lzk2DSYlsRD1OPnd9SwWMmVsD/eXqXp1KTW8GFRjnQXsQmtZ0AMAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAX0s4XBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAgAAAAAAsN9MAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1104675,
+       "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+       "rentEpoch": 18446744073709552000,
+       "space": 301
+      }
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+      "DtNrXU4NDyDnnDc7rAHhU6tP8bMQeLVUXgi5j59a7HRh",
+      "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "finalized",
+      "minContextSlot": 483116027
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116033
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 39230060387,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 255375012,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAH6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE706PlwITAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAA4thYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 81649354118,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    }
+   },
+   {
+    "method": "getMinimumBalanceForRentExemption",
+    "params": [
+     0,
+     {
+      "commitment": "confirmed"
+     }
+    ],
+    "result": 329600
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "G9QjTocgzumbuoHSQQzvDcbM8e5NCaGqRiNXS3XR2hWW",
+      "6RmDL8XbpvLvG8sraFDD4ugnRNPVkbyUtW5QNN5ipump",
+      "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116045
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxqR+jQMAAdkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAF1RyxwAAAAA2RdyEuCxtSN70oBIvOUTp6/UcVNkkyfyqW+GC6/7v6M=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 860050,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8Zu6DL6JAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufEwCrAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658JAAAAU2FudGEgSW51AgAAAFNJUAAAAGh0dHBzOi8vaXBmcy5pby9pcGZzL2JhZmtyZWlnemMyNDVpbm9yejV6YXlnYmU0NmVyb2ZjaW5jZjZndmFzY3ltZmVwNnI1N2hlcDJudmtxAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1382775,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 409
+      },
+      {
+       "data": [
+        "8ZptBBGxbbz/AAC3m58oG3Ow+oB9DDNC8TluGSWqm/pQFEibGeQOrL+zK1CiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufBpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAErQ2tFLFtUfMmywOVSEzlu2uZPuwNopr3aHQZrYmL4iz+NdzFNiJ4qkr5m2NZIHyI2yBHwV5KHQz2fiPkA2C/0Lzk2DSYlsRD1OPnd9SwWMmVsD/eXqXp1KTW8GFRjnQXsQmtZ0AMAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAX0s4XBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAgAAAAAAsN9MAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1104675,
+       "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+       "rentEpoch": 18446744073709552000,
+       "space": 301
+      }
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+      "DtNrXU4NDyDnnDc7rAHhU6tP8bMQeLVUXgi5j59a7HRh",
+      "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "minContextSlot": 483116045
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116051
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 39230060387,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 255375012,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAH6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE7wGJqQITAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAA4thYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 81650532153,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    }
+   }
+  ],
+  "claim": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "G9QjTocgzumbuoHSQQzvDcbM8e5NCaGqRiNXS3XR2hWW",
+      "6RmDL8XbpvLvG8sraFDD4ugnRNPVkbyUtW5QNN5ipump",
+      "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116057
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxqR+jQMAAdkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAF1RyxwAAAAA2RdyEuCxtSN70oBIvOUTp6/UcVNkkyfyqW+GC6/7v6M=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 860050,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8Zu6DL6JAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufEwCrAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658JAAAAU2FudGEgSW51AgAAAFNJUAAAAGh0dHBzOi8vaXBmcy5pby9pcGZzL2JhZmtyZWlnemMyNDVpbm9yejV6YXlnYmU0NmVyb2ZjaW5jZjZndmFzY3ltZmVwNnI1N2hlcDJudmtxAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1382775,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 409
+      },
+      {
+       "data": [
+        "8ZptBBGxbbz/AAC3m58oG3Ow+oB9DDNC8TluGSWqm/pQFEibGeQOrL+zK1CiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufBpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAErQ2tFLFtUfMmywOVSEzlu2uZPuwNopr3aHQZrYmL4iz+NdzFNiJ4qkr5m2NZIHyI2yBHwV5KHQz2fiPkA2C/0Lzk2DSYlsRD1OPnd9SwWMmVsD/eXqXp1KTW8GFRjnQXsQmtZ0AMAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAX0s4XBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAgAAAAAAsN9MAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1104675,
+       "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+       "rentEpoch": 18446744073709552000,
+       "space": 301
+      }
+     ]
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+      "DtNrXU4NDyDnnDc7rAHhU6tP8bMQeLVUXgi5j59a7HRh",
+      "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "minContextSlot": 483116057
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116064
+     },
+     "value": [
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 39230060387,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 255375012,
+       "owner": "11111111111111111111111111111111",
+       "rentEpoch": 18446744073709552000,
+       "space": 0
+      },
+      {
+       "data": [
+        "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAH6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE729XtgITAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAA4thYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 81651371431,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    }
+   },
+   {
+    "method": "getMinimumBalanceForRentExemption",
+    "params": [
+     0,
+     {
+      "commitment": "confirmed"
+     }
+    ],
+    "result": 329600
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116077
+     },
+     "value": {
+      "data": [
+       "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAH6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE7/5TxQITAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAA4thYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 81652353590,
+      "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "rentEpoch": 18446744073709552000,
+      "space": 165
+     }
+    }
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "E2eh5NeuyBRfiBJQg92Dm1dK6TymGTqbxS32xY1VozmS",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116083
+     },
+     "value": null
+    }
+   },
+   {
+    "method": "getLatestBlockhash",
+    "params": [
+     {
+      "commitment": "finalized"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116090
+     },
+     "value": {
+      "blockhash": "3muXxdv4nerCris7vRnU96uV6LBSQ375v5yrJ2cCa2Lz",
+      "lastValidBlockHeight": 461117977
+     }
+    }
+   },
+   {
+    "method": "getRecentPrioritizationFees",
+    "params": [],
+    "result": [
+     {
+      "prioritizationFee": 0,
+      "slot": 483115941
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115942
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115943
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115944
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115945
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115946
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115947
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115948
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115949
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115950
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115951
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115952
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115953
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115954
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115955
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115956
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115957
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115958
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115959
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115960
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115961
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115962
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115963
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115964
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115965
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115966
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115967
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115968
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115969
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115970
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115971
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115972
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115973
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115974
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115975
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115976
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115977
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115978
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115979
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115980
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115981
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115982
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115983
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115984
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115985
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115986
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115987
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115988
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115989
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115990
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115991
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115992
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115993
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115994
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115995
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115996
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115997
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115998
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483115999
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116000
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116001
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116002
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116003
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116004
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116005
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116006
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116007
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116008
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116009
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116010
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116011
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116012
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116013
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116014
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116015
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116016
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116017
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116018
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116019
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116020
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116021
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116022
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116023
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116024
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116025
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116026
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116027
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116028
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116029
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116030
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116031
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116032
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116033
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116034
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116035
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116036
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116037
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116038
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116039
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116040
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116041
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116042
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116043
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116044
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116045
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116046
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116047
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116048
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116049
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116050
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116051
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116052
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116053
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116054
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116055
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116056
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116057
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116058
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116059
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116060
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116061
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116062
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116063
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116064
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116065
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116066
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116067
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116068
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116069
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116070
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116071
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116072
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116073
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116074
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116075
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116076
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116077
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116078
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116079
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116080
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116081
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116082
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116083
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116084
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116085
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116086
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116087
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116088
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116089
+     },
+     {
+      "prioritizationFee": 0,
+      "slot": 483116090
+     }
+    ]
+   },
+   {
+    "method": "simulateTransaction",
+    "params": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQALEdkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jDfR99YrOnHCdEt0Nh/fW3zMwHnPNYwmu4X7JF1v2VGIvOTYNJiWxEPU4+d31LBYyZWwP95epenUpNbwYVGOdBYiZekPmrrDF/GCgw6dKyu5WrXSwf2g+tS5SY5tz+qigv3WTG+qdB/qA7ZUqrnwITD++46CRKDP7C31Meq0cbNjBlCDOegAtYOpbVjtFKe+r50e0rwrIrTAadECKGNRsRQMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAADBTe/IJexnaUJQgYu2VAZfQpjTFW1XG01PgJDBjpqGOJC6ZE/h9VqhnxHNLS7BTTIztuCkvq7vcraYWOIeFw1gabiFf+q4GE+2h/Y0YYwDXaxDncGus7VZig8AAAAAABBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKn6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+FnlSnCVKIOfYcC5uGB5iRwTkhbkenG2L7c77HIWlFh0XgFW4PaTZlrPRNsVaL8XW6pRicuX9dL/O2VdK7b9bRiwrPE26wH8HE6IPSPItYRKtZo39mrdV8XprDtT4FnTXGQpOFRfya6zrF7qP1F02C95GCXNx0Ri3Xy+y27eix3nIwcGAAUCQA0DAAYACQMQJwAAAAAAAAcMAAgBCQoCCwMMDQ4HCCD2vzQIyUm6DwUABAwQDwgUFlZ7xhzbhA0GAAUACQwKAQEHCAkKAAsDBQ4HCKA5WSq1iytCCgMFAAABCQA=",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed",
+      "sigVerify": false,
+      "replaceRecentBlockhash": false,
+      "minContextSlot": 483116064,
+      "accounts": {
+       "encoding": "base64",
+       "addresses": [
+        "FcSCwPNo9jEi6T2hpJyS6Qyf7gnbCQBMRp9j4EQq4G58",
+        "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums",
+        "4BLm4M5L6DSBR6yWN63Vo8w1WQ5uRvA8y9rCmX4CGtZr",
+        "ACEBdVZx2p7DotfZ2mFem4SZ8q8KbtvGS7So8zhshGiT",
+        "DtNrXU4NDyDnnDc7rAHhU6tP8bMQeLVUXgi5j59a7HRh",
+        "E2eh5NeuyBRfiBJQg92Dm1dK6TymGTqbxS32xY1VozmS"
+       ]
+      }
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116095
+     },
+     "value": {
+      "accounts": [
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 121142275318,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       },
+       {
+        "data": [
+         "8ZptBBGxbbz/AAC3m58oG3Ow+oB9DDNC8TluGSWqm/pQFEibGeQOrL+zK1CiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufBpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAErQ2tFLFtUfMmywOVSEzlu2uZPuwNopr3aHQZrYmL4iz+NdzFNiJ4qkr5m2NZIHyI2yBHwV5KHQz2fiPkA2C/0Lzk2DSYlsRD1OPnd9SwWMmVsD/eXqXp1KTW8GFRjnQXsQmtZ0AMAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAADHsRsYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 1104675,
+        "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+        "rentEpoch": 18446744073709552000,
+        "space": 301
+       },
+       {
+        "data": [
+         "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAEN9H31is6ccJ0S3Q2H99bfMzAec81jCa7hfskXW/ZUYgVD82ZOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAArgwsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 336735422000,
+        "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "rentEpoch": 18446744073709552000,
+        "space": 165
+       },
+       {
+        "data": [
+         "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAH6w7/iP5Gsfgjpz33jJiEwktyuO1rbFMquKBE/xqoE7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAA4thYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 1488440,
+        "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "rentEpoch": 18446744073709552000,
+        "space": 165
+       },
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 329600,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       },
+       {
+        "data": [
+         "",
+         "base64"
+        ],
+        "executable": false,
+        "lamports": 0,
+        "owner": "11111111111111111111111111111111",
+        "rentEpoch": 18446744073709552000,
+        "space": 0
+       }
+      ],
+      "err": null,
+      "fee": 7000,
+      "innerInstructions": null,
+      "loadedAccountsDataSize": 21188162,
+      "loadedAddresses": {
+       "readonly": [],
+       "writable": []
+      },
+      "logs": [
+       "Program ComputeBudget111111111111111111111111111111 invoke [1]",
+       "Program ComputeBudget111111111111111111111111111111 success",
+       "Program ComputeBudget111111111111111111111111111111 invoke [1]",
+       "Program ComputeBudget111111111111111111111111111111 success",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA invoke [1]",
+       "Program log: Instruction: SweepCreatorFee",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 112 of 185064 compute units",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+       "Program data: gqQkYeSCh6X1hSVrAAAAAA30ffWKzpxwnRLdDYf31t8zMB5zzWMJruF+yRdb9lRiUKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658Gm4hX/quBhPtof2NGGMA12sQ53BrrO1WYoPAAAAAAAfrDv+I/kax+COnPfeMmITCS3K47WtsUyq4oET/GqgTv2RdyEuCxtSN70oBIvOUTp6/UcVNkkyfyqW+GC6/7v6Ow30wAAAAAAAE=",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA invoke [2]",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA consumed 2140 of 180959 compute units",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA success",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA consumed 22299 of 199700 compute units",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [1]",
+       "Program log: Instruction: CollectCreatorFee",
+       "Program 11111111111111111111111111111111 invoke [2]",
+       "Program 11111111111111111111111111111111 success",
+       "Program data: egJ/AQ6/DK/1hSVrAAAAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jJK8zDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P invoke [2]",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 2197 of 166459 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P consumed 13346 of 177401 compute units",
+       "Program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P success",
+       "Program ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL invoke [1]",
+       "Program log: CreateIdempotent",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 179 of 158704 compute units",
+       "Program return: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA pQAAAAAAAAA=",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+       "Program 11111111111111111111111111111111 invoke [2]",
+       "Program 11111111111111111111111111111111 success",
+       "Program log: Initialize the associated token account",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 37 of 153615 compute units",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 229 of 151154 compute units",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+       "Program ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL consumed 13413 of 164055 compute units",
+       "Program ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL success",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA invoke [1]",
+       "Program log: Instruction: CollectCoinCreatorFee",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 112 of 138948 compute units",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+       "Program data: 6PXC7uraOln1hSVrAAAAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jx6ElAxMAAACImXpD5q6wxfxgoMOnSsruVq10sH9oPrUuUmObc/qooMGUIM56AC1g6ltWO0Up76vnR7SvCsitMBp0QIoY1GxF",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA invoke [2]",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA consumed 2140 of 135536 compute units",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA success",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA consumed 17581 of 150642 compute units",
+       "Program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA success",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [1]",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 118 of 133061 compute units",
+       "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success"
+      ],
+      "postBalances": [
+       121142275318,
+       1104675,
+       336735422000,
+       1488440,
+       329600,
+       0,
+       1,
+       1261734271,
+       9272823,
+       1945985581082,
+       271230698,
+       0,
+       1,
+       3389712899,
+       4641093,
+       10013759947,
+       168261611
+      ],
+      "postTokenBalances": [
+       {
+        "accountIndex": 2,
+        "mint": "So11111111111111111111111111111111111111112",
+        "owner": "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums",
+        "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "uiTokenAmount": {
+         "amount": "336734667525",
+         "decimals": 9,
+         "uiAmount": 336.734667525,
+         "uiAmountString": "336.734667525"
+        }
+       },
+       {
+        "accountIndex": 3,
+        "mint": "So11111111111111111111111111111111111111112",
+        "owner": "Hst3grmE2ykeAofHGugGrxJtp2yY8STTQyBbDXSxgw42",
+        "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "uiTokenAmount": {
+         "amount": "0",
+         "decimals": 9,
+         "uiAmount": 0,
+         "uiAmountString": "0"
+        }
+       }
+      ],
+      "preBalances": [
+       39230060387,
+       1104675,
+       336740460000,
+       81653626959,
+       255375012,
+       0,
+       1,
+       1261734271,
+       9272823,
+       1945985581082,
+       271230698,
+       0,
+       1,
+       3389712899,
+       4641093,
+       10013759947,
+       168261611
+      ],
+      "preTokenBalances": [
+       {
+        "accountIndex": 2,
+        "mint": "So11111111111111111111111111111111111111112",
+        "owner": "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums",
+        "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "uiTokenAmount": {
+         "amount": "336739705525",
+         "decimals": 9,
+         "uiAmount": 336.739705525,
+         "uiAmountString": "336.739705525"
+        }
+       },
+       {
+        "accountIndex": 3,
+        "mint": "So11111111111111111111111111111111111111112",
+        "owner": "Hst3grmE2ykeAofHGugGrxJtp2yY8STTQyBbDXSxgw42",
+        "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "uiTokenAmount": {
+         "amount": "81652138519",
+         "decimals": 9,
+         "uiAmount": 81.652138519,
+         "uiAmountString": "81.652138519"
+        }
+       }
+      ],
+      "replacementBlockhash": null,
+      "returnData": null,
+      "unitsConsumed": 67057
+     }
+    }
+   }
+  ],
+  "rateCalls": [
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "G9QjTocgzumbuoHSQQzvDcbM8e5NCaGqRiNXS3XR2hWW",
+      "6RmDL8XbpvLvG8sraFDD4ugnRNPVkbyUtW5QNN5ipump",
+      "wUXk82ooVHrYmF37f48iXVX8WpKkkMuGHL8F1LmNums"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116101
+     },
+     "value": [
+      {
+       "data": [
+        "F7f4N2DYrGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAxqR+jQMAAdkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACsI/wGAAAAAAAAAAAAAAAAAAAAAAAAAF1RyxwAAAAA2RdyEuCxtSN70oBIvOUTp6/UcVNkkyfyqW+GC6/7v6M=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 860050,
+       "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+       "rentEpoch": 18446744073709552000,
+       "space": 206
+      },
+      {
+       "data": [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8Zu6DL6JAwAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARIAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufEwCrAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658JAAAAU2FudGEgSW51AgAAAFNJUAAAAGh0dHBzOi8vaXBmcy5pby9pcGZzL2JhZmtyZWlnemMyNDVpbm9yejV6YXlnYmU0NmVyb2ZjaW5jZjZndmFzY3ltZmVwNnI1N2hlcDJudmtxAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1382775,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 409
+      },
+      {
+       "data": [
+        "8ZptBBGxbbz/AAC3m58oG3Ow+oB9DDNC8TluGSWqm/pQFEibGeQOrL+zK1CiXYlUTUuRaJ+k5x53g4aQgMmrTchND041UJ/o7OufBpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAErQ2tFLFtUfMmywOVSEzlu2uZPuwNopr3aHQZrYmL4iz+NdzFNiJ4qkr5m2NZIHyI2yBHwV5KHQz2fiPkA2C/0Lzk2DSYlsRD1OPnd9SwWMmVsD/eXqXp1KTW8GFRjnQXsQmtZ0AMAANkXchLgsbUje9KASLzlE6ev1HFTZJMn8qlvhguv+7+jAAAX0s4XBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGQAgAAAAAAsN9MAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 1104675,
+       "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+       "rentEpoch": 18446744073709552000,
+       "space": 301
+      }
+     ]
+    }
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "ADyA8hdefvWN2dbGGWFotbzWxrAvLW83WG6QCVXvJKqw",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116107
+     },
+     "value": {
+      "data": [
+       "lQicyqD8sNnTu4yrNBzgUoRX8sOBfTJ4RBlj3NVf7Vi6JMmZ3awCqhQAAAAAAAAABQAAAAAAAAAAF2yyhLW8UJXMNDAWk+LPaOIiS0GMY5xFyKaFWGhaCG0jDhqi4a4UHYC/jsLCTQPfR0AaTPFuqYRkBphZrEsRp4Zkxu1i9l/YXgF60FQjby72KvRRtvAV330W4S1K5G+LnBrh22uwuGjGT5/jXLA/xoMRuSlwzIyixR8gcNwGBKC/AYetJ2zv8Nkv23EpsAjnFOvXaLrlkMPtN6cPpCrNMcOOCW7I9h71iFs4aV3WEnwa7LbncaOovEGMaQBENc28y268Ow4A/yVTEZKGM55UX/j6kFflZwVr1W3cJILkacndBrbMCcBXws9bip1rnFDlXK1ojGfnBxaJJFPbYACPVAUAAAAAAAAAByFdmUB5NpThFgZs5Fm4GP35u6DHtBt4P6OhIMpBlTKii1/SarR5pqnMbL9rCyPrYYhaNx4BIKypE77vPROKeOiTFB+xjp8VdNgQ4XjhnjBgTjF1qi5KMt/IYAcn0QcJATWEU2JWCU+RKBkSfvpORGtDM3IXk9E4dvmq2/PcfQtfbnUBgiD5QmdwAyN7TWtFN1m0pcaQtZw12bsYegkMvSozmHqeuxNnmatZklsT5dyLMIHfAF20J8FHj6Rv+MNHoHTpVD8+N6LQRiJ63ctOnHdMRCWMQ+3ySqiq4fACFGZb2kw4zW23Q49ZtAi7nsO0yp6K0fHyRlPEmbV5bCDb+bMt3Z7qPzmzchFccYR8GEXPpTbGhQdOAw5E0CHePvnjXEy3gPCO4v7oS+xEald4Jdpo1Dn6il2jsMXP9Q9j9FRrAUOeZRDAPWX62THonQS+C7cNUZcfUcQV+zRMB9tBnyEiAiNVFqkXE0xnWIxJOCCuFV7pZmVXesG3GNpH3c8qBQ7mp+IgaLuIZAqlf5CTCMYf73EaAWP1p1XAcLyGDR9jZyB87NpbzGyx6vDxbWhARWaxjVbSSBrLMXAyZW6QVRx4RJZB+ElY3HOnaoXYdW9VwCzayom6GTJ5DDaKsVfpLXPFS5a1yTGUHkbqS+Lg4xEndE/Gt0z7RV7+r4vVcXks7UT8H3j5SjPQkJxea1+wIVcK2Nutjej9s9IO0c2Z645Oh3AVfuvrZ4plXbmbN/axMmx2V9uQz7ioer74x7byyGmIEwAAAAAAAPSEYofB0vyr1vGBX2l/VABW/RZVaGEbANPK6XSCwSxlAQEsAQAAAAAAAA==",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 9272823,
+      "owner": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+      "rentEpoch": 18446744073709552000,
+      "space": 949
+     }
+    }
+   },
+   {
+    "method": "getMultipleAccounts",
+    "params": [
+     [
+      "5H5oGxxr1v3n6KeS37zqydk2HGeGPtJ1VLa7ebpA75sq",
+      "4BLm4M5L6DSBR6yWN63Vo8w1WQ5uRvA8y9rCmX4CGtZr"
+     ],
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116107
+     },
+     "value": [
+      {
+       "data": [
+        "UKJdiVRNS5Fon6TnHneDhpCAyatNyE0PTjVQn+js658N9H31is6ccJ0S3Q2H99bfMzAec81jCa7hfskXW/ZUYqfpTDWhMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgcAAAA=",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 767350,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 170
+      },
+      {
+       "data": [
+        "BpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAEN9H31is6ccJ0S3Q2H99bfMzAec81jCa7hfskXW/ZUYok20WlOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEAAAArgwsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "base64"
+       ],
+       "executable": false,
+       "lamports": 336783522228,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    }
+   },
+   {
+    "method": "getAccountInfo",
+    "params": [
+     "5PHirr8joyTMp9JMm6nW7hNDVyEYdkzDqazxPD7RaTjx",
+     {
+      "encoding": "base64",
+      "commitment": "confirmed"
+     }
+    ],
+    "result": {
+     "context": {
+      "apiVersion": "4.5.1",
+      "slot": 483116107
+     },
+     "value": {
+      "data": [
+       "jzSSu9t7TJv/07uMqzQc4FKEV/LDgX0yeEQZY9zVX+1YuiTJmd2sAqoZAAAAAAAAAAUAAAAAAAAAAAAAAAAAAAAZAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAXQAAAAAAAAAeAAAAAAAAAABo88lhAAAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAXwAAAAAAAAAA7NNCVgEAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAFoAAAAAAAAAABhtwzwCAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAABVAAAAAAAAAABg+u8gAwAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAUAAAAAAAAAAAqIccBQQAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAEsAAAAAAAAAAJicZe4IAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAABGAAAAAAAAAADIduxnDQAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAQQAAAAAAAAAAFEUf3xEAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAADwAAAAAAAAAAGATUlYWAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAA3AAAAAAAAAACs4YTNGgAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAMgAAAAAAAAAA+K+3RB8AAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAC0AAAAAAAAAACiKPr4jAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAoAAAAAAAAAAB0WHE1KAAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAIwAAAAAAAAAAwCakrCwAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAB4AAAAAAAAAAAz11iMxAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAcAAAAAAAAAABYwwmbNQAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAGQAAAAAAAAAAiJ2QFDoAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAABcAAAAAAAAAANRrw4s+AAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAUAAAAAAAAAADq1DEDQwAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAEgAAAAAAAAAAbAgpekcAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAA8AAAAAAAAAALjWW/FLAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAANAAAAAAAAAAAgmTpmUAAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAACgAAAAAAAAAANH8V4lQAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAAgAAAAAAAAAAIBNSFlZAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAFAAAAAAAAABkAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAABdAAAAAAAAAB4AAAAAAAAAAI6svA0AAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAABfAAAAAAAAAAC4ZNlFAAAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAWgAAAAAAAAAAiFJqdAAAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAFUAAAAAAAAAAFhA+6IAAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAABQAAAAAAAAAAAoLozRAAAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAASwAAAAAAAAAAIEqp0QEAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAEYAAAAAAAAAADDvfboCAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAABBAAAAAAAAAABAlFKjAwAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAPAAAAAAAAAAAUDknjAQAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAADcAAAAAAAAAAGDe+3QFAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAyAAAAAAAAAABwg9BdBgAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAALQAAAAAAAAAAgCilRgcAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAACgAAAAAAAAAAJDNeS8IAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAjAAAAAAAAAACgck4YCQAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAHgAAAAAAAAAAsBcjAQoAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAABwAAAAAAAAAAMC89+kKAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAZAAAAAAAAAADQYczSCwAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAAFwAAAAAAAAAA4AahuwwAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAABQAAAAAAAAAAPCrdaQNAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAASAAAAAAAAAAAAUUqNDgAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAADwAAAAAAAAAAEPYedg8AAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAA0AAAAAAAAAACCb814QAAAAAAAAAAAAABQAAAAAAAAABQAAAAAAAAAKAAAAAAAAAAAwQMhHEQAAAAAAAAAAAAAUAAAAAAAAAAUAAAAAAAAACAAAAAAAAAAAQOWcMBIAAAAAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAAUAAAAAAAAAFAAAAAAAAAAFAAAAAAAAAAUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 33103977,
+      "owner": "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ",
+      "rentEpoch": 18446744073709552000,
+      "space": 4097
+     }
+    }
+   }
+  ]
+ }
+}

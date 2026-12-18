@@ -3,6 +3,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_CONFIG } from '@app/shared';
+import { Keypair } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ConfigError, DEMO_PAYOUT_ADDRESS, loadConfig } from '../src/config';
 import { OldDatabaseError, WrongModeError, openDb, openReadOnly } from '../src/db';
@@ -37,13 +39,11 @@ describe('configuration', () => {
       payoutAddress: DEMO_PAYOUT_ADDRESS,
       watchlist: [],
       feeReserveSol: 0.1,
-      poolAddress: null,
-      positionAddress: null,
       resumeOnStart: false,
       resolveSend: null,
     });
     // Nothing that only made sense on the old venue or for an EVM token is left in the settings.
-    for (const gone of ['signatureChainId', 'unifiedAccounts', 'hlApiUrl', 'hlWsUrl', 'indexFromBlock', 'indexLagBlocks', 'elysiumRpc', 'poolId', 'hookAddress']) {
+    for (const gone of ['signatureChainId', 'unifiedAccounts', 'hlApiUrl', 'hlWsUrl', 'indexFromBlock', 'indexLagBlocks', 'elysiumRpc', 'poolId', 'hookAddress', 'curveAddress', 'poolAddress', 'positionAddress']) {
       expect(cfg, gone).not.toHaveProperty(gone);
     }
     expect(cfg.dbPath).toMatch(/keeper-demo\.sqlite$/);
@@ -51,7 +51,7 @@ describe('configuration', () => {
     // The buy link is a swap of SOL for the mint on Jupiter, unless another is given. With no mint there is none.
     expect(cfg.buyUrl).toBeNull();
     expect(loadConfig({ KEEPER_MODE: 'dry-run', BROKER_ID: BROKER }).buyUrl).toBeNull();
-    expect(loadConfig({ KEEPER_MODE: 'dry-run', BROKER_ID: BROKER, TOKEN_ADDRESS: TOKEN }).buyUrl).toBe(`https://jup.ag/swap?sell=So11111111111111111111111111111111111111112&buy=${TOKEN}`);
+    expect(loadConfig({ KEEPER_MODE: 'dry-run', BROKER_ID: BROKER, TOKEN_ADDRESS: TOKEN }).buyUrl).toBe(`https://pump.fun/coin/${TOKEN}`);
     expect(loadConfig({ KEEPER_MODE: 'dry-run', BROKER_ID: BROKER, TOKEN_ADDRESS: TOKEN, BUY_URL: 'https://example.com/buy' }).buyUrl).toBe('https://example.com/buy');
     // No overall daily limit unless one is set.
     expect(loadConfig({ MAX_GLOBAL_DAILY_USD: '2500' }).limits.maxGlobalDailyMicro).toBe(2_500_000_000);
@@ -93,8 +93,6 @@ describe('configuration', () => {
       brokerId: BROKER,
       solanaRpcUrl: RPC,
       tokenAddress: null,
-      poolAddress: null,
-      positionAddress: null,
       buyUrl: null,
       payoutAddress: PAYOUT,
       watchlist: [],
@@ -105,45 +103,33 @@ describe('configuration', () => {
     expect(() => loadConfig({ ...ready, PAYOUT_ADDRESS: undefined })).toThrow(/PAYOUT_ADDRESS/);
     expect(() => loadConfig({ ...ready, PAYOUT_PRIVATE_KEY: undefined })).toThrow(/PAYOUT_PRIVATE_KEY/);
     expect(() => loadConfig({ ...ready, WATCHLIST: addr(1) })).toThrow(/WATCHLIST/);
-    // The fee collector may be switched on ahead of time. It is checked now and waits for the token, its pool and its position.
+    // The fee collector may be switched on ahead of time. It is checked now and waits for the coin.
     const COLLECTOR = addr(0xc011);
     const collecting = { ...ready, COLLECTOR: 'on', COLLECTOR_ADDRESS: COLLECTOR, COLLECTOR_PRIVATE_KEY: 'placeholder-not-a-key' };
     expect(loadConfig(collecting)).toMatchObject({
       tokenAddress: null,
       collector: { enabled: true, collectorAddress: COLLECTOR, minClaimSol: 0.25, everyMinutes: 5, maxSlippagePct: 1, maxOrderUsd: 2000, retryBatch: null, closeBatch: null },
     });
-    expect(() => loadConfig({ ...collecting, COLLECTOR_ADDRESS: undefined })).toThrow(/the fee collector needs COLLECTOR_ADDRESS/);
     expect(() => loadConfig({ ...collecting, COLLECTOR_PRIVATE_KEY: undefined })).toThrow(/COLLECTOR_PRIVATE_KEY/);
     // The API process and a dry run hold no key, and the key is never copied into the config.
     expect(loadConfig({ ...collecting, COLLECTOR_PRIVATE_KEY: undefined, PAYOUT_PRIVATE_KEY: undefined }, { role: 'api' }).collector.enabled).toBe(true);
     expect(JSON.stringify(loadConfig(collecting))).not.toContain('placeholder-not-a-key');
+    // A dry run has no key to read the wallet from, so it needs the address.
+    const rehearsing = { KEEPER_MODE: 'dry-run', BROKER_ID: BROKER, PAYOUT_ADDRESS: PAYOUT, COLLECTOR: 'on' };
+    expect(loadConfig({ ...rehearsing, COLLECTOR_ADDRESS: COLLECTOR }).collector.collectorAddress).toBe(COLLECTOR);
+    expect(() => loadConfig(rehearsing)).toThrow(/the fee collector needs COLLECTOR_ADDRESS, the dev wallet/);
     // An address of another chain is refused outright, and an address is never changed in case.
     expect(() => loadConfig({ ...collecting, COLLECTOR_ADDRESS: evmAddr(0xde) })).toThrow(/must be a Solana address[\s\S]*COLLECTOR_ADDRESS/);
     expect(loadConfig(collecting).collector.collectorAddress).not.toBe(COLLECTOR.toLowerCase());
     // Two wallets, and neither is anything else: one sentence for each mistake.
-    expect(() => loadConfig({ ...collecting, COLLECTOR_ADDRESS: PAYOUT })).toThrow(/COLLECTOR_ADDRESS and PAYOUT_ADDRESS must be different wallets/);
-    const launched = { ...collecting, TOKEN_ADDRESS: TOKEN, POOL_ADDRESS: addr(0x9001), POSITION_ADDRESS: addr(0x9002) };
-    expect(loadConfig(launched)).toMatchObject({ tokenAddress: TOKEN, poolAddress: addr(0x9001), positionAddress: addr(0x9002) });
-    expect(() => loadConfig({ ...launched, POOL_ADDRESS: undefined })).toThrow(/the fee collector needs POOL_ADDRESS/);
-    expect(() => loadConfig({ ...launched, POSITION_ADDRESS: undefined })).toThrow(/the fee collector needs POSITION_ADDRESS/);
-    expect(() => loadConfig({ ...launched, COLLECTOR_ADDRESS: TOKEN })).toThrow(/COLLECTOR_ADDRESS must be a wallet: it is the same address as TOKEN_ADDRESS \(the mint\)/);
-    expect(() => loadConfig({ ...launched, COLLECTOR_ADDRESS: addr(0x9001) })).toThrow(/COLLECTOR_ADDRESS must be a wallet: it is the same address as POOL_ADDRESS \(the pool\)/);
-    expect(() => loadConfig({ ...launched, COLLECTOR_ADDRESS: addr(0x9002) })).toThrow(/COLLECTOR_ADDRESS must be a wallet: it is the same address as POSITION_ADDRESS \(the position\)/);
-    expect(() => loadConfig({ ...launched, PAYOUT_ADDRESS: TOKEN })).toThrow(/PAYOUT_ADDRESS must be a wallet: it is the same address as TOKEN_ADDRESS \(the mint\)/);
-    expect(() => loadConfig({ ...launched, PAYOUT_ADDRESS: addr(0x9001) })).toThrow(/PAYOUT_ADDRESS must be a wallet: it is the same address as POOL_ADDRESS \(the pool\)/);
-    expect(() => loadConfig({ ...launched, PAYOUT_ADDRESS: addr(0x9002) })).toThrow(/PAYOUT_ADDRESS must be a wallet: it is the same address as POSITION_ADDRESS \(the position\)/);
-    expect(() => loadConfig({ ...launched, POSITION_ADDRESS: addr(0x9001) })).toThrow(/POOL_ADDRESS and POSITION_ADDRESS/);
-    // The collector wallet, the pool and the position hold or handle tokens and are never holders to cover.
-    expect(loadConfig(launched).excludeAddresses).toEqual(expect.arrayContaining([TOKEN, PAYOUT, COLLECTOR, addr(0x9001), addr(0x9002)]));
-    // A token launched on a bonding curve needs the curve alone: the keeper finds the pool and the position after graduation.
-    const onCurve = { ...collecting, TOKEN_ADDRESS: TOKEN, CURVE_ADDRESS: addr(0x9003) };
-    expect(loadConfig(onCurve)).toMatchObject({ tokenAddress: TOKEN, curveAddress: addr(0x9003), poolAddress: null, positionAddress: null });
-    expect(loadConfig({ ...onCurve, POOL_ADDRESS: addr(0x9001), POSITION_ADDRESS: addr(0x9002) })).toMatchObject({ curveAddress: addr(0x9003), poolAddress: addr(0x9001) });
-    expect(() => loadConfig({ ...collecting, TOKEN_ADDRESS: TOKEN })).toThrow(/the fee collector needs CURVE_ADDRESS/);
-    expect(() => loadConfig({ ...onCurve, CURVE_ADDRESS: TOKEN })).toThrow(/CURVE_ADDRESS must be the curve itself/);
-    expect(() => loadConfig({ ...onCurve, COLLECTOR_ADDRESS: addr(0x9003) })).toThrow(/COLLECTOR_ADDRESS must be a wallet: it is the same address as CURVE_ADDRESS \(the curve\)/);
-    expect(loadConfig(onCurve).excludeAddresses).toEqual(expect.arrayContaining([TOKEN, PAYOUT, COLLECTOR, addr(0x9003)]));
-    expect(loadConfig({ ...onCurve, KEEPER_MODE: 'demo' }).curveAddress).toBeNull();
+    expect(() => loadConfig({ ...collecting, COLLECTOR_ADDRESS: PAYOUT })).toThrow(/the dev wallet \(COLLECTOR_ADDRESS\) and PAYOUT_ADDRESS must be different wallets/);
+    // On launch day the coin's address is the one setting that is added.
+    const launched = { ...collecting, TOKEN_ADDRESS: TOKEN };
+    expect(loadConfig(launched)).toMatchObject({ tokenAddress: TOKEN, buyUrl: `https://pump.fun/coin/${TOKEN}` });
+    expect(() => loadConfig({ ...launched, COLLECTOR_ADDRESS: TOKEN })).toThrow(/the dev wallet \(COLLECTOR_ADDRESS\) must be a wallet: it is the same address as TOKEN_ADDRESS \(the coin\)/);
+    expect(() => loadConfig({ ...launched, PAYOUT_ADDRESS: TOKEN })).toThrow(/PAYOUT_ADDRESS must be a wallet: it is the same address as TOKEN_ADDRESS \(the coin\)/);
+    // The dev wallet holds or handles the coin and is never a holder to cover.
+    expect(loadConfig(launched).excludeAddresses).toEqual(expect.arrayContaining([TOKEN, PAYOUT, COLLECTOR]));
     // Jupiter swaps on mainnet only.
     expect(() => loadConfig({ ...collecting, NETWORK: 'testnet' })).toThrow(/the fee collector needs NETWORK=mainnet/);
     // What the collector may do is bounded by settings with floors of their own.
@@ -152,6 +138,33 @@ describe('configuration', () => {
     expect(loadConfig({ ...collecting, COLLECT_MIN_SOL: '1.5', COLLECTOR_RETRY: '4', COLLECTOR_CLOSE: '5' }).collector).toMatchObject({ minClaimSol: 1.5, retryBatch: 4, closeBatch: 5 });
     // A dry run is the same: nothing to watch yet.
     expect(loadConfig({ KEEPER_MODE: 'dry-run', BROKER_ID: BROKER })).toMatchObject({ mode: 'dry-run', tokenAddress: null, watchlist: [] });
+  });
+
+  it('reads the dev wallet from its key when COLLECTOR_ADDRESS is left empty: the coin address and the key are all launch day needs', () => {
+    // A throwaway key made for this test, in memory only. It has never held anything.
+    const pair = Keypair.generate();
+    const key = bs58.encode(pair.secretKey);
+    const env = { KEEPER_MODE: 'live', BROKER_ID: BROKER, SOLANA_RPC_URL: RPC, PAYOUT_ADDRESS: PAYOUT, PAYOUT_PRIVATE_KEY: 'placeholder-not-a-key', COLLECTOR: 'on', TOKEN_ADDRESS: TOKEN, COLLECTOR_PRIVATE_KEY: key };
+    const cfg = loadConfig(env);
+    expect(cfg.collector.collectorAddress).toBe(pair.publicKey.toBase58());
+    expect(cfg.excludeAddresses).toContain(pair.publicKey.toBase58());
+    // Only the public half is kept.
+    expect(JSON.stringify(cfg)).not.toContain(key.slice(0, 16));
+    // The same key as a JSON array of numbers, as some wallets export it.
+    expect(loadConfig({ ...env, COLLECTOR_PRIVATE_KEY: JSON.stringify(Array.from(pair.secretKey)) }).collector.collectorAddress).toBe(pair.publicKey.toBase58());
+    // Something that is not a key is said plainly, without repeating it.
+    let message = '';
+    try {
+      loadConfig({ ...env, COLLECTOR_PRIVATE_KEY: 'placeholder-not-a-key' });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).toMatch(/COLLECTOR_PRIVATE_KEY must be a base58 Solana secret key/);
+    expect(message).not.toContain('placeholder-not-a-key');
+    // The key for the payout wallet is refused: the two wallets are kept apart.
+    expect(() => loadConfig({ ...env, PAYOUT_ADDRESS: pair.publicKey.toBase58() })).toThrow(/different wallets/);
+    // The API process holds no key, and so knows no collector wallet unless it is told one.
+    expect(loadConfig({ ...env, COLLECTOR_PRIVATE_KEY: undefined, PAYOUT_PRIVATE_KEY: undefined }, { role: 'api' }).collector.collectorAddress).toBeNull();
   });
 
   it('live refuses to start without a payout address, a key, a broker id and an RPC of its own, and refuses a watchlist', () => {
@@ -294,17 +307,17 @@ describe('configuration', () => {
       expectUntouched(wrong.path);
     });
 
-    it('does not start on a token that is not a plain SPL token', async () => {
+    it('does not start on a coin address that is not a token mint', async () => {
       const { path, cfg } = dry('token-2022', { TOKEN_ADDRESS: MINT.mint });
       const chain = replay([...DEVNET.calls, ...MINT.calls], {
         edit: (c, asked) => {
-          if (c.method === 'getAccountInfo' && asked.params[0] === MINT.mint) (c.result as { value: { owner: string } }).value.owner = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+          if (c.method === 'getAccountInfo' && asked.params[0] === MINT.mint) (c.result as { value: { owner: string } }).value.owner = '11111111111111111111111111111111';
           return c;
         },
       });
       const refusal = await start(cfg, { fetch: orderly().fetch, rpcFetch: chain.fetch });
       expect(refusal).toBeInstanceOf(StartError);
-      expect(String(refusal)).toMatch(/^StartError: the token mint could not be read, so the keeper does not start: TOKEN_ADDRESS \S+ is not a plain SPL token mint .*Token-2022 mints are not supported\. Check TOKEN_ADDRESS and SOLANA_RPC_URL\.$/);
+      expect(String(refusal)).toMatch(/^StartError: the token mint could not be read, so the keeper does not start: TOKEN_ADDRESS \S+ is not a token mint \(it belongs to 11111111111111111111111111111111, not to a token program\)\. Check TOKEN_ADDRESS and SOLANA_RPC_URL\.$/);
       expectUntouched(path);
     });
 
@@ -474,10 +487,12 @@ describe('database files', () => {
       'meta_kv',
       'position_looks',
       'positions',
+      'profiles',
       'refund_offsets',
       'refund_queue',
       'rescues',
       'sends',
+      'trades',
       'wallets',
     ]);
     reopened.close();

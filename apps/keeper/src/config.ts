@@ -9,6 +9,7 @@ import {
   type ProtectionConfig,
   type TierId,
 } from '@app/shared';
+import { addressOfKey } from './adapters/live/signer';
 import type { LogLevel } from './log';
 import { BURN_ADDRESSES, isAddress } from './util';
 
@@ -18,14 +19,11 @@ import { BURN_ADDRESSES, isAddress } from './util';
 const PUBLIC_SOLANA_RPC = { mainnet: 'https://api.mainnet-beta.solana.com', testnet: 'https://api.devnet.solana.com' } as const;
 /** Orderly's own broker id for development. It exists on the test network only. */
 const TESTNET_BROKER_ID = 'demo';
-/** Wrapped SOL: what the token's pool is paired with, and what a buyer pays in. */
-const WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
-
 /**
- * Where the "Buy" button leads unless BUY_URL says otherwise: Jupiter's swap
- * page with SOL to sell and the token to buy.
+ * Where the "Buy" button leads unless BUY_URL says otherwise: the coin's page
+ * on pump.fun, where it trades on its curve and, once it graduates, in its pool.
  */
-export const buyLinkFor = (mint: string): string => `https://jup.ag/swap?sell=${WRAPPED_SOL}&buy=${mint}`;
+export const buyLinkFor = (mint: string): string => `https://pump.fun/coin/${mint}`;
 
 /**
  * A Solana address: base58, 32 bytes. Outer spaces go; the letters stay
@@ -88,25 +86,20 @@ const EnvSchema = z.object({
   FEE_RESERVE_SOL: z.preprocess(blank, z.coerce.number().min(0).default(0.1)),
   KILL_FILE: z.preprocess(blank, z.string().default('./KILL')),
   RULES_CONFIG: opt(z.string()),
-  // Where the "Buy" button leads. Unset: Jupiter's swap page for SOL into the token.
+  // Where the "Buy" button leads. Unset: the coin's page on pump.fun.
   BUY_URL: opt(z.string().url()),
   KEEPER_RESUME: opt(z.string()),
   KEEPER_RESOLVE_SEND: opt(z.string().regex(/^[0-9]+:(confirmed|rejected)$/, 'must look like 42:rejected or 42:confirmed')),
   LOG_LEVEL: z.preprocess(blank, z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')),
 
-  /* ---- where the token trades, and the fee collector that claims its fees ---- */
-  // The token's Meteora bonding curve, for a token launched on one. Its fees are claimed from the curve until it
-  // graduates, and from its DAMM v2 pool afterwards: the keeper finds that pool and the position in it by itself.
-  CURVE_ADDRESS: opt(address),
-  // The Meteora DAMM v2 pool the token trades in, and the liquidity position whose fees are claimed. Needed for a
-  // token that was put straight into a pool; optional beside CURVE_ADDRESS.
-  POOL_ADDRESS: opt(address),
-  POSITION_ADDRESS: opt(address),
+  /* ---- the fee collector: claims the coin's creator fees on pump.fun ---- */
   COLLECTOR: z.preprocess(blank, z.enum(['off', 'on']).default('off')),
-  // The wallet that claims the fees and swaps them. Its key (COLLECTOR_PRIVATE_KEY, live mode only) is the only one
-  // that ever signs a transaction somebody else wrote, so it is a wallet of its own and never the payout wallet.
+  // The wallet that claims the fees and swaps them: the dev wallet the coin was launched from on pump.fun, which
+  // pump.fun pays the creator fees to. Its key (COLLECTOR_PRIVATE_KEY, live mode only) is the only one that ever
+  // signs a transaction somebody else wrote, so it is a wallet of its own and never the payout wallet. Left empty,
+  // the keeper reads it from COLLECTOR_PRIVATE_KEY.
   COLLECTOR_ADDRESS: opt(address),
-  // Fees waiting below this are left in the pool.
+  // Fees waiting below this are left where they are.
   COLLECT_MIN_SOL: z.preprocess(blank, z.coerce.number().min(0.01).default(0.25)),
   COLLECT_EVERY_MINUTES: z.preprocess(blank, z.coerce.number().min(1).default(5)),
   // The worst a swap may do against SOL's price at Orderly. Jupiter is told to allow half of this.
@@ -179,12 +172,6 @@ export interface KeeperConfig {
   resolveSend: { id: number; outcome: 'confirmed' | 'rejected' } | null;
   logLevel: LogLevel;
   rules: ProtectionConfig;
-  /** The token's Meteora bonding curve, when it was launched on one. */
-  curveAddress: string | null;
-  /** The token's pool on Meteora (DAMM v2). Null before the token launches. */
-  poolAddress: string | null;
-  /** The liquidity position in that pool whose fees are the pools' income. */
-  positionAddress: string | null;
   collector: CollectorConfig;
 }
 
@@ -261,44 +248,35 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
     if (e.WATCHLIST.length > 0) problems.push('WATCHLIST is for dry-run only and is refused in live mode');
   }
   const collecting = e.COLLECTOR === 'on' && mode !== 'demo';
+  // The collector wallet by its address, or, in the keeper, by the key it signs with. Only the public half is read here.
+  const collectorKey = role === 'keeper' && mode === 'live' ? (env.COLLECTOR_PRIVATE_KEY ?? '').trim() : '';
+  // With COLLECTOR_ADDRESS set the key is not read here at all: the collector checks at start that it belongs to it.
+  const keyAddress = collecting && collectorKey && !e.COLLECTOR_ADDRESS ? addressOfKey(collectorKey) : null;
+  if (collecting && collectorKey && !e.COLLECTOR_ADDRESS && !keyAddress) problems.push('COLLECTOR_PRIVATE_KEY must be a base58 Solana secret key (64 bytes), or the same key as a JSON array of 64 numbers');
+  const collectorAddress = e.COLLECTOR_ADDRESS ?? keyAddress;
   if (collecting) {
-    // Everything but the token and its pool is checked now, so launch day is three settings.
-    if (testnet) problems.push('the fee collector needs NETWORK=mainnet: Jupiter swaps on mainnet only');
+    // Everything but the coin is checked now, so launch day is one setting.
+    if (testnet) problems.push('the fee collector needs NETWORK=mainnet: pump.fun and Jupiter are on mainnet only');
     if (!e.PAYOUT_ADDRESS) problems.push('the fee collector needs PAYOUT_ADDRESS');
-    if (!e.COLLECTOR_ADDRESS) problems.push('the fee collector needs COLLECTOR_ADDRESS, the wallet that claims the fees and swaps them');
-    if (e.TOKEN_ADDRESS && !e.CURVE_ADDRESS) {
-      if (!e.POOL_ADDRESS && !e.POSITION_ADDRESS) problems.push("the fee collector needs CURVE_ADDRESS, the token's Meteora bonding curve (or POOL_ADDRESS and POSITION_ADDRESS for a token put straight into a pool)");
-      else if (!e.POOL_ADDRESS) problems.push("the fee collector needs POOL_ADDRESS, the token's Meteora pool");
-      else if (!e.POSITION_ADDRESS) problems.push('the fee collector needs POSITION_ADDRESS, the liquidity position whose fees it claims');
-    }
-    if (mode === 'live' && role === 'keeper' && !(env.COLLECTOR_PRIVATE_KEY ?? '').trim()) {
-      problems.push('the fee collector in live mode needs COLLECTOR_PRIVATE_KEY');
+    if (mode === 'live' && role === 'keeper' && !collectorKey) {
+      problems.push("the fee collector in live mode needs COLLECTOR_PRIVATE_KEY, the key of the dev wallet the coin was launched from");
+    } else if (!collectorAddress && role === 'keeper') {
+      problems.push('the fee collector needs COLLECTOR_ADDRESS, the dev wallet the coin was launched from on pump.fun');
     }
   }
   // Two wallets, and neither is anything else. The collector wallet signs what a third party wrote; the payout
   // wallet holds the pools' money. One address in two of these roles would undo the reason there are two.
-  if (e.COLLECTOR_ADDRESS && e.COLLECTOR_ADDRESS === e.PAYOUT_ADDRESS) problems.push('COLLECTOR_ADDRESS and PAYOUT_ADDRESS must be different wallets');
-  const notWallets: [string, string | undefined][] = [
-    ['TOKEN_ADDRESS (the mint)', e.TOKEN_ADDRESS],
-    ['CURVE_ADDRESS (the curve)', e.CURVE_ADDRESS],
-    ['POOL_ADDRESS (the pool)', e.POOL_ADDRESS],
-    ['POSITION_ADDRESS (the position)', e.POSITION_ADDRESS],
-  ];
-  for (const [walletName, wallet] of [['COLLECTOR_ADDRESS', e.COLLECTOR_ADDRESS], ['PAYOUT_ADDRESS', e.PAYOUT_ADDRESS]] as const) {
-    for (const [what, value] of notWallets) {
-      if (wallet && value && wallet === value) problems.push(`${walletName} must be a wallet: it is the same address as ${what}`);
-    }
-  }
-  if (e.POOL_ADDRESS && e.POOL_ADDRESS === e.POSITION_ADDRESS) problems.push('POOL_ADDRESS and POSITION_ADDRESS must be different accounts: the pool, and the position in it');
-  if (e.CURVE_ADDRESS && (e.CURVE_ADDRESS === e.POOL_ADDRESS || e.CURVE_ADDRESS === e.POSITION_ADDRESS || e.CURVE_ADDRESS === e.TOKEN_ADDRESS)) {
-    problems.push('CURVE_ADDRESS must be the curve itself: it is the same address as the token, the pool or the position');
+  if (collectorAddress && collectorAddress === e.PAYOUT_ADDRESS) problems.push('the dev wallet (COLLECTOR_ADDRESS) and PAYOUT_ADDRESS must be different wallets');
+  for (const [walletName, wallet] of [['the dev wallet (COLLECTOR_ADDRESS)', collectorAddress], ['PAYOUT_ADDRESS', e.PAYOUT_ADDRESS]] as const) {
+    if (wallet && e.TOKEN_ADDRESS && wallet === e.TOKEN_ADDRESS) problems.push(`${walletName} must be a wallet: it is the same address as TOKEN_ADDRESS (the coin)`);
   }
   // (The second test only tells the compiler what the first already implies: with no broker id there is a problem.)
   if (problems.length > 0 || brokerId === null) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
 
-  // Never holders: the burn addresses, the mint itself, the pool, and the keeper's own two wallets.
+  // Never holders: the burn addresses, the mint itself, and the keeper's own two wallets. The curve and the pool
+  // hold the coin through program-owned accounts, which are never covered either.
   const exclude = new Set<string>([...BURN_ADDRESSES, ...e.EXCLUDE_ADDRESSES]);
-  for (const own of [e.TOKEN_ADDRESS, e.PAYOUT_ADDRESS, e.COLLECTOR_ADDRESS, e.CURVE_ADDRESS, e.POOL_ADDRESS, e.POSITION_ADDRESS]) if (own) exclude.add(own);
+  for (const own of [e.TOKEN_ADDRESS, e.PAYOUT_ADDRESS, collectorAddress]) if (own) exclude.add(own);
 
   let rules: ProtectionConfig;
   try {
@@ -344,12 +322,9 @@ export function loadConfig(env: Env = process.env, opts: LoadOptions = {}): Keep
       : null,
     logLevel: e.LOG_LEVEL,
     rules,
-    curveAddress: mode === 'demo' ? null : (e.CURVE_ADDRESS ?? null),
-    poolAddress: mode === 'demo' ? null : (e.POOL_ADDRESS ?? null),
-    positionAddress: mode === 'demo' ? null : (e.POSITION_ADDRESS ?? null),
     collector: {
       enabled: collecting,
-      collectorAddress: e.COLLECTOR_ADDRESS ?? null,
+      collectorAddress: collectorAddress ?? null,
       minClaimSol: e.COLLECT_MIN_SOL,
       everyMinutes: e.COLLECT_EVERY_MINUTES,
       maxSlippagePct: e.COLLECT_MAX_SLIPPAGE_PCT,

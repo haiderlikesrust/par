@@ -319,3 +319,42 @@ CREATE TABLE IF NOT EXISTS fee_swaps (
   UNIQUE (batch_id, seq)
 );
 CREATE INDEX IF NOT EXISTS fee_swaps_by_batch ON fee_swaps (batch_id, seq);
+
+-- A name a wallet picked for itself. The wallet signed for it; the keeper
+-- checked the signature and that nobody else has the name. Names are compared
+-- without regard to capitals: `name_key` is the name in lower case.
+CREATE TABLE IF NOT EXISTS profiles (
+  address    TEXT PRIMARY KEY,
+  username   TEXT    NOT NULL,
+  name_key   TEXT    NOT NULL UNIQUE,
+  bio        TEXT    NOT NULL DEFAULT '',
+  x          TEXT    NOT NULL DEFAULT '',
+  signed_at  INTEGER NOT NULL,            -- the time in the signed message: a save is kept only when newer than this
+  created_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS profiles_by_created ON profiles (created_ts);
+
+-- Every change in a position the scan saw, of anyone on the terminal: opened,
+-- made larger, made smaller, closed. This is the net change between two looks
+-- a few seconds apart, not the exchange's own fills, which are not public.
+-- Rows are kept for good: this is the history the explorer shows.
+CREATE TABLE IF NOT EXISTS trades (
+  id          INTEGER PRIMARY KEY,
+  address     TEXT    NOT NULL,
+  symbol      TEXT    NOT NULL,
+  ts          INTEGER NOT NULL,            -- when the keeper saw it
+  kind        TEXT    NOT NULL,            -- open | increase | reduce | close
+  side        TEXT    NOT NULL,            -- long | short: the side of the position that changed
+  qty         REAL    NOT NULL,            -- how much it changed by, unsigned
+  px          REAL    NOT NULL,            -- the price it is valued at
+  px_exact    INTEGER NOT NULL,            -- 1: worked out from the average entry price; 0: the mark at the look
+  qty_after   REAL    NOT NULL,            -- the position's size afterwards, unsigned; 0 once closed
+  pnl         REAL,                        -- on the part closed, before fees and funding; null for an open or increase
+  leverage    REAL,
+  margin_mode TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS trades_by_address ON trades (address, id);
+CREATE INDEX IF NOT EXISTS trades_by_ts ON trades (ts);

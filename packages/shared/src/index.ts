@@ -5,6 +5,6 @@ export * from './venue';
 export * from './coverage';
 export * from './queue';
 export * from './types';
-export * from './launch';
 export * from './coin';
 export * from './alerts';
+export * from './profile';
