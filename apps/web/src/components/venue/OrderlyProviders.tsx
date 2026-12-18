@@ -1,5 +1,7 @@
 'use client';
 
+// First, before the adapter: its deposit code needs 64-bit reads on the browser's `Buffer`.
+import '@/lib/venue/buffer-64';
 import { DefaultSolanaWalletAdapter } from '@orderly.network/default-solana-adapter';
 import {
   OrderlyConfigProvider,
