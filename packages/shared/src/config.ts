@@ -50,7 +50,7 @@ export interface ProtectionConfig {
   coveredCoins: string[];
   /** Share of cross notional that must sit in covered coins for a rescue. */
   minCoveredNotionalShare: number;
-  /** A position must have been seen this many times, this far apart, without growing. */
+  /** A position must have been seen this many times, and gone this many minutes (0: no wait), without growing. */
   seasoningPolls: number;
   seasoningMinutes: number;
 
@@ -137,8 +137,13 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   // with each other away from the mark price, which is worth watching for.
   coveredCoins: ['*'],
   minCoveredNotionalShare: 0.8,
+  // No waiting time (the owner's decision, 2026-12-18; it was 5 minutes): a
+  // position can be rescued once the scan has seen it twice at its current
+  // size, which takes seconds. What this gives up: the wait is what stopped a
+  // position being opened at the edge of liquidation just to draw a top-up.
+  // The tier's rescues per position and the pool share per rescue still bound it.
   seasoningPolls: 2,
-  seasoningMinutes: 5,
+  seasoningMinutes: 0,
 
   outflowLookbackHours: 24,
   postRescueWatchHours: 72,

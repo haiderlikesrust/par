@@ -28,7 +28,7 @@ export const REASON_TEXT: Record<ReasonCode, string> = {
   NO_ROOM:
     'This account’s leverage is too high to rescue: a top-up could not buy enough room to matter. If it is liquidated, the loss joins the refund queue.',
   UNCOVERED_MARKETS: 'Most of this account’s exposure is in markets rescues do not cover.',
-  UNSEASONED: 'A position must be open for a few minutes before it can be rescued.',
+  UNSEASONED: 'This position was just opened or made larger. It can be rescued once the keeper has seen it again.',
   SUSPENDED: 'Cover is suspended because collateral was withdrawn, or leverage was raised, right after a rescue.',
   NO_ACCOUNT: `This wallet has no trading account on ${BRAND.name} yet. Cover applies to the account opened here.`,
   ISOLATED_ONLY:

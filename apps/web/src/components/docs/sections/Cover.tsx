@@ -611,13 +611,26 @@ export function Coverage({ r }: { r: Rules }) {
           : ' Liquidated isolated positions are not refunded either.'}
       </P>
 
-      <H3>The {trim(cfg.seasoningMinutes)}-minute rule</H3>
-      <P>
-        A position has to be seen by the keeper at least {plural(cfg.seasoningPolls, 'time')} and go{' '}
-        {plural(cfg.seasoningMinutes, 'minute')} without growing before it can be rescued. Adding size, or switching
-        its margin mode, restarts the clock. It stops a position being opened at the edge of liquidation just to draw
-        a top-up. The rule delays rescues only.
-      </P>
+      {cfg.seasoningMinutes > 0 ? (
+        <>
+          <H3>The {trim(cfg.seasoningMinutes)}-minute rule</H3>
+          <P>
+            A position has to be seen by the keeper at least {plural(cfg.seasoningPolls, 'time')} and go{' '}
+            {plural(cfg.seasoningMinutes, 'minute')} without growing before it can be rescued. Adding size, or
+            switching its margin mode, restarts the clock. It stops a position being opened at the edge of
+            liquidation just to draw a top-up. The rule delays rescues only.
+          </P>
+        </>
+      ) : (
+        <>
+          <H3>A new position</H3>
+          <P>
+            There is no waiting time. A position can be rescued once the keeper has seen it{' '}
+            {plural(cfg.seasoningPolls, 'time')} at its current size, and it looks every few seconds. Adding size,
+            or switching its margin mode, starts that count again.
+          </P>
+        </>
+      )}
 
       <H3>One front end, one account</H3>
       <P>
@@ -858,7 +871,7 @@ const STATUS: Record<ReasonCode, { name: string; todo: string }> = {
   },
   NO_ROOM: { name: 'Refund only', todo: 'Lower the leverage setting to be within reach of a rescue.' },
   UNCOVERED_MARKETS: { name: 'Uncovered markets', todo: 'Keep most of the account’s cross exposure in covered markets.' },
-  UNSEASONED: { name: 'Position too new', todo: 'Wait a few minutes without adding size.' },
+  UNSEASONED: { name: 'Position too new', todo: 'Wait a moment without adding size.' },
   RESCUE_LIMIT: { name: 'Rescues used', todo: 'Add margin or reduce the position yourself.' },
   FUTILE: { name: 'Too large for the pool', todo: 'Add margin or reduce the position yourself.' },
   SELF_INFLICTED: { name: 'Withdrawal offset', todo: 'Put the collateral back, or reduce the position.' },

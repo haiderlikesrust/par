@@ -345,7 +345,10 @@ export function FaqSection({ r }: { r: Rules }) {
   const uncapped = noDollarCap(r);
   const immediate = cfg.minHoldHours <= 0;
   const top = roomAt(m, cfg, m.maxLeverage);
-  const seasoned = `A position still has to go ${plural(cfg.seasoningMinutes, 'minute')} without growing before it can be rescued.`;
+  const seasoned =
+    cfg.seasoningMinutes > 0
+      ? `A position still has to go ${plural(cfg.seasoningMinutes, 'minute')} without growing before it can be rescued.`
+      : 'A position can be rescued within seconds of being opened.';
 
   return (
     <DocSection id="faq" kicker="Before you rely on it" title="FAQ">

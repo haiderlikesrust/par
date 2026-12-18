@@ -469,6 +469,41 @@ describe('rescue, end to end on the fake venue', () => {
       expect(rescues(w)[0]).toMatchObject({ status: 'skipped', skip_reason: 'UNSEASONED', granted: 0 });
     });
 
+    it('with no waiting time, a new position is rescued at its second sighting, seconds after it opened', async () => {
+      const r = await scene('gold', { rules: { seasoningMinutes: 0 } });
+      setMarks(r, { SOL: AT_TRIGGER });
+
+      // First sighting: the scan has seen it once, so it still waits.
+      const first = await poll(r);
+      expect(position(r)).toMatchObject({ seen_count: 1 });
+      expect(first.rescue).toMatchObject({ action: 'skip', reason: 'UNSEASONED', atRisk: true });
+      expect(sends(r)).toHaveLength(0);
+
+      // Five seconds on, the next scan: no minutes have passed, and the rescue goes out.
+      r.clock.advance(5_000);
+      const second = await poll(r);
+      expect(position(r)).toMatchObject({ seen_count: 2 });
+      expect(second.rescue).toMatchObject({ action: 'sent' });
+      expect(sends(r)).toHaveLength(1);
+    });
+
+    it('with no waiting time, adding size still starts the count of sightings again', async () => {
+      const r = await scene('gold', { rules: { seasoningMinutes: 0 } });
+      await poll(r);
+      r.clock.advance(5_000);
+      await poll(r);
+      expect(position(r)).toMatchObject({ seen_count: 2 });
+
+      // It grows at the trigger: the larger position has been seen once, and is not rescued on that sighting.
+      r.clock.advance(5_000);
+      openAccount(r, HOLDER, 640, [cross('SOL', 80, 100)]);
+      setMarks(r, { SOL: AT_TRIGGER });
+      const grown = await poll(r);
+      expect(position(r)).toMatchObject({ seen_count: 1 });
+      expect(grown.rescue).toMatchObject({ action: 'skip', reason: 'UNSEASONED' });
+      expect(sends(r)).toHaveLength(0);
+    });
+
     it('UNSEASONED: adding size restarts seasoning, reducing it does not', async () => {
       await season(w);
       openAccount(w, HOLDER, 640, [cross('SOL', 80, 100)]);
