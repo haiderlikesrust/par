@@ -704,7 +704,7 @@ export function LaunchConsole({ address }: { address: string }) {
       return null;
     }
   }, [price]);
-  // How far the live SOL price has carried the starting market cap from the $2,500 the settings were made for.
+  // How far the live SOL price has carried the starting market cap from the one the settings were made for.
   const startUsdNow = settings && solUsd ? settings.startCapSol * solUsd : null;
   const drifted = startUsdNow !== null && Math.abs(startUsdNow / START_CAP_USD - 1) > 0.1;
 
@@ -852,7 +852,7 @@ export function LaunchConsole({ address }: { address: string }) {
               {startUsdNow !== null && (
                 <Fact ok={!drifted || !!curve}>
                   At today’s SOL price that is a start of {fmtUsd(startUsdNow, { decimals: 0 })} and a graduation at {fmtUsd(settings.graduationCapSol * (solUsd ?? 0), { decimals: 0 })}.
-                  {drifted && !curve && ' SOL has moved since these settings were made: make new ones to start at $2,500 again.'}
+                  {drifted && !curve && ` SOL has moved since these settings were made: make new ones to start at $${START_CAP_USD.toLocaleString('en-US')} again.`}
                 </Fact>
               )}
             </ul>
