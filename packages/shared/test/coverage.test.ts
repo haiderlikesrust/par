@@ -334,14 +334,16 @@ describe('rescue sizing', () => {
   });
 
   it('paces the pool: one rescue takes at most its share', () => {
-    // 5% of a $30,000 pool is $1,500; the account wants $2,000.
-    const d = sizeRescue({ ...open, poolAvailableUsd: 30_000 }, cfg);
+    expect(cfg.maxRescuePoolPct).toBe(25);
+    // A quarter of a $6,000 pool is $1,500; the account wants $2,000.
+    const d = sizeRescue({ ...open, poolAvailableUsd: 6_000 }, cfg);
     expect(d.skip).toBeNull();
     expect(d.capReason).toBe('pace');
     expect(d.grantedUsd).toBe(1_500);
-    // A pool too small to help sends nothing rather than a token amount.
+    // A pool too small to help sends nothing rather than a token amount: a quarter of $2,000 is under half the need.
     expect(sizeRescue({ ...open, poolAvailableUsd: 2_000 }, cfg).skip).toBe('FUTILE');
-    expect(sizeRescue({ ...open, poolAvailableUsd: 60 }, cfg).skip).toBe('POOL_EMPTY');
+    // And a quarter of $16 is under the smallest transfer.
+    expect(sizeRescue({ ...open, poolAvailableUsd: 16 }, cfg).skip).toBe('POOL_EMPTY');
   });
 
   describe('a position too large for the pool', () => {

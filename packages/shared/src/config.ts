@@ -153,8 +153,13 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   // No daily limit: nothing is held back for a later day. Refunds go out as
   // fees come in, and rescues are sent while the pool has the money.
   dailyPoolSpendCapPct: 100,
-  // Pacing, so one position cannot take the pool: no single rescue above 5% of it.
-  maxRescuePoolPct: 5,
+  // Pacing, so one position cannot take the pool: no single rescue above a
+  // quarter of it. It was 5% until 2026-12-18 (the owner's decision): with a
+  // pool of a hundred-odd dollars that sent $6 at most, under half of what
+  // any 100x position of real size needs, so nothing was sent at all. What a
+  // quarter gives up: a few rescues of one large position can take most of
+  // the pool, and Gold has no count of rescues per position.
+  maxRescuePoolPct: 25,
   // Off: a rescue is sent at every leverage setting, 100x included (the
   // owner's decision, 2026-12-18; it was 2.4, which left settings above 33x
   // on BTC, ETH and SOL to the refund queue). A rescue must still put back at
