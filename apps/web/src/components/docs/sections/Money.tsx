@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { BRAND } from '@app/shared';
 import { Pill } from '@/components/ui/primitives';
 import { noDailyCap } from '@/lib/cover';
-import { METEORA_URL, explorerAddress } from '@/lib/env';
+import { PUMP_FUN_URL, explorerAddress } from '@/lib/env';
 import { fmtUsd } from '@/lib/format';
 import { RulesCard } from '../RulesCard';
 import { fracPct, useDocMarket } from '../market';
@@ -25,10 +25,10 @@ import {
   Steps,
   docLinkClass,
 } from '../parts';
-import { noDollarCap, pct, plural, share, trim, type Rules } from '../rules';
+import { noDollarCap, pct, plural, share, type Rules } from '../rules';
 
-/** Meteora’s own share of the pool fee. The rest goes to whoever provides the pool’s liquidity. */
-const METEORA_SHARE = 0.2;
+/** pump.fun’s creator fee while the coin is on its bonding curve, in percent. After that pump.fun sets it by market value. */
+const CURVE_FEE_PCT = 0.3;
 
 /** Round figures for the worked refund, so the sum can be followed by eye. */
 const REFUND_EXAMPLE = { sizeUsd: 50_000, movePct: 4, topUpsUsd: 500 };
@@ -52,7 +52,6 @@ export function Queue({ r }: { r: Rules }) {
   return (
     <DocSection
       id="queue"
-      kicker="Refunds"
       title="The refund queue"
       lead="When a rescue does not come in time, or was never possible, the loss is not written off. It joins a line that is paid from the refund pool, oldest first, as fees arrive."
     >
@@ -136,11 +135,11 @@ export function Queue({ r }: { r: Rules }) {
           </>,
         ]}
       />
-      <Callout tone="warn" title="One large loss can hold the line">
+      <Callout tone="warn" title="A large refund at the front is paid first">
         Entries are paid in full and in order, so a big liquidation at the front is settled completely before anyone
         behind it is paid anything. The{' '}
         <Link href="/queue" className={docLinkClass}>
-          Queue page
+          Refunds page
         </Link>{' '}
         shows the order, what is still owed and how fast fees have reached the refund pool over the last week. That
         pace can change either way. Refunds are paid as fees arrive. There is no promised amount and no promised date.
@@ -186,12 +185,10 @@ export function Queue({ r }: { r: Rules }) {
 
 export function Pool({ r }: { r: Rules }) {
   const { cfg } = r;
-  const reachesPool = r.feePct * (1 - METEORA_SHARE);
 
   return (
     <DocSection
       id="pool"
-      kicker="The pool"
       title="Where the money comes from"
       lead={`Every dollar the pool spends was first paid as a fee: on a trade of ${BRAND.cashtag}, or on a trade made on this terminal. Nothing is minted and nothing is borrowed.`}
     >
@@ -199,16 +196,16 @@ export function Pool({ r }: { r: Rules }) {
       <Steps
         items={[
           {
-            title: `${BRAND.cashtag} trades on Meteora`,
-            body: `The token launches on a Meteora bonding curve against SOL. Once the curve is bought through it moves to its own Meteora pool, and that pool’s liquidity is locked for good. Both charge ${pct(r.feePct)} on every buy and every sell, taken in SOL. It is a trading fee, not a tax in the token.`,
+            title: `${BRAND.cashtag} trades on pump.fun`,
+            body: `The token launches on a pump.fun bonding curve against SOL. Once the curve is bought through it moves to its own PumpSwap pool. On every buy and every sell pump.fun pays a creator fee, in SOL, to the wallet that launched the coin: ${pct(CURVE_FEE_PCT)} on the curve, then a rate pump.fun sets by market value in the PumpSwap pool (${pct(r.feePct)} right now). It is a trading fee, not a tax in the token.`,
           },
           {
-            title: 'Meteora keeps a fifth',
-            body: `The rest is ${BRAND.name}’s to claim: all of it on the curve, and in the pool for as long as the locked position holds essentially all of the liquidity. That is about ${pct(reachesPool)} of traded volume.`,
+            title: 'All of it reaches the pool',
+            body: `pump.fun takes its own fee separately, so the whole creator fee is ${BRAND.name}’s to claim. The keeper claims it for the launch wallet.`,
           },
           {
             title: 'The SOL becomes USDC',
-            body: `The keeper claims the SOL, swaps it to USDC through Jupiter and sends the USDC to the pool’s payout wallet. All of it happens on Solana. Fees wait on Meteora until they are claimed, so the ${BRAND.name} pool grows in steps, a little behind trading.`,
+            body: `The keeper claims the SOL, swaps it to USDC through Jupiter and sends the USDC to the pool’s payout wallet. All of it happens on Solana. Fees wait on pump.fun until they are claimed, so the ${BRAND.name} pool grows in steps, a little behind trading.`,
           },
           {
             title: 'Every arrival is split',
@@ -232,8 +229,8 @@ export function Pool({ r }: { r: Rules }) {
 
       <H3>What does not pay the pool</H3>
       <P>
-        The {pct(r.feePct)} exists only on that curve and in that one pool. Anyone can open another pool for the token, and
-        trades of {BRAND.cashtag} anywhere else pay the {BRAND.name} pool nothing.
+        The creator fee is paid only on pump.fun: on the curve and in its PumpSwap pool. Anyone can open another pool for
+        the token, and trades of {BRAND.cashtag} anywhere else pay the {BRAND.name} pool nothing.
       </P>
       <P>
         The{' '}
@@ -241,9 +238,9 @@ export function Pool({ r }: { r: Rules }) {
           Rescue page
         </Link>{' '}
         shows both balances, what was sent in rescues today and 30 days of income and payments. Fees not yet claimed
-        on Meteora are listed separately, so nobody mistakes them for money already in the pool.
+        on pump.fun are listed separately, so nobody mistakes them for money already in the pool.
       </P>
-      <Callout title="Two pools, one wallet">
+      <Callout tone="rule" title="Two pools, one wallet">
         The protection pool and the refund pool are two figures in the keeper’s books, held as USDC in one Solana
         wallet. The keeper keeps checking that the two add up to the wallet’s USDC exactly, and it stops paying if
         they do not.
@@ -258,7 +255,6 @@ export function Verify({ r }: { r: Rules }) {
   return (
     <DocSection
       id="verify"
-      kicker="The pool"
       title="Check it yourself"
       lead="You do not have to take this site’s word for the money."
     >
@@ -286,17 +282,16 @@ export function Verify({ r }: { r: Rules }) {
           <>
             <B>Positions are public.</B> Orderly publishes every open position and every liquidation. The{' '}
             <Link href="/radar" className={docLinkClass}>
-              Radar page
+              Live positions page
             </Link>{' '}
             lists the open positions on {BRAND.name} and how far each is from liquidation.
           </>,
         ]}
       />
 
-      {/* On wide screens this card sits in the right-hand rail instead. */}
-      <RulesCard r={r} className="max-w-md xl:hidden" />
+      <RulesCard r={r} />
 
-      <Callout title="What is not on chain">
+      <Callout tone="note" title="What is not on chain">
         The rules are enforced by the keeper, a server the team runs, not by a program on Solana. It pays from a hot
         wallet whose key is on that server, and nothing on chain locks the money in that wallet. The team can tune the
         numbers and can pause payouts. What you can check on your own is the money: what came in, what went out, and
@@ -312,7 +307,6 @@ export function Token({ r }: { r: Rules }) {
   return (
     <DocSection
       id="token"
-      kicker={BRAND.cashtag}
       title="The token"
       lead={`Holding ${BRAND.cashtag} is the whole membership. The balance in your wallet decides your tier.`}
     >
@@ -325,13 +319,14 @@ export function Token({ r }: { r: Rules }) {
           [
             'Trades in',
             <span key="v">
-              <Ext href={METEORA_URL}>Meteora</Ext>, against SOL: a bonding curve first, then one pool
+              <Ext href={PUMP_FUN_URL}>pump.fun</Ext>, against SOL: a bonding curve first, then its PumpSwap pool
             </span>,
           ],
           [
-            'Pool fee',
+            'Creator fee',
             <span key="v">
-              <N>{pct(r.feePct)}</N> on every buy and sell, taken in SOL
+              <N>{pct(CURVE_FEE_PCT)}</N> of every buy and sell on the curve, then set by pump.fun by market value (now{' '}
+              <N>{pct(r.feePct)}</N>). Paid in SOL to the launch wallet
             </span>,
           ],
           [
@@ -342,14 +337,14 @@ export function Token({ r }: { r: Rules }) {
                   href={explorerAddress(r.tokenAddress)}
                   target="_blank"
                   rel="noreferrer"
-                  className="num text-[13px] break-all text-chalk-100 hover:text-signal"
+                  className="mono rounded-[8px] bg-paper-750 px-2 py-1 text-[12.5px] break-all text-ink-200 transition-colors hover:text-brand-400"
                 >
                   {r.tokenAddress}
                 </a>
                 <CopyButton text={r.tokenAddress} />
               </span>
             ) : (
-              <span key="v" className="text-chalk-500">
+              <span key="v" className="text-ink-500">
                 Published here at launch
               </span>
             ),
@@ -361,7 +356,7 @@ export function Token({ r }: { r: Rules }) {
                 Buy {BRAND.cashtag}
               </Ext>
             ) : (
-              <span key="v" className="text-chalk-500">
+              <span key="v" className="text-ink-500">
                 The link appears here at launch
               </span>
             ),
@@ -370,7 +365,7 @@ export function Token({ r }: { r: Rules }) {
       />
       <Bullets
         items={[
-          `The ${trim(r.feePct)}% is charged by the pool on trades. Moving tokens from one wallet to another pays the pool nothing.`,
+          'The creator fee comes out of trades on pump.fun. Moving tokens from one wallet to another pays the pool nothing.',
           'No staking and no lock-up. Tokens stay in your wallet and can be sold at any time.',
           'Tiers are a share of supply, so your tier does not move with the price.',
           'Holding the token is not a claim on the pool. The pool pays rescues and refunds under the rules on this page, and nothing else.',

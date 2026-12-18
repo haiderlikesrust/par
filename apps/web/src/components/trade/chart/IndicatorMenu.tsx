@@ -51,21 +51,21 @@ function Row({ id, name, note }: { id: IndicatorId; name: string; note?: ReactNo
   const on = useChartPrefs((s) => toggleOf(s, id).on);
   const set = useChartPrefs((s) => s.setIndicator);
   return (
-    <div className="flex min-h-10 flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-xs px-2 py-1.5 hover:bg-deep-750">
+    <div className="flex min-h-10 flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-[12px] px-2.5 py-1.5 transition-colors hover:bg-paper-800">
       {/* The name is never cut short: where the row is too narrow for both, the fields drop to a line of their own. */}
-      <label className="flex flex-1 cursor-pointer items-center gap-2 text-[13px] text-chalk-200 select-none">
+      <label className="flex flex-1 cursor-pointer items-center gap-2 text-[13px] text-ink-200 select-none">
         <input
           type="checkbox"
           checked={on}
           // Switching one on from here always shows it, even if it was hidden from the legend earlier.
           onChange={(e) => set(id, { on: e.target.checked, hidden: false })}
-          // A plain tick: orange is kept for the Mayday line and never stands beside an indicator.
-          className="h-3.5 w-3.5 shrink-0 accent-chalk-200"
+          // A plain tick: iris is kept for the lift line and never stands beside an indicator.
+          className="h-3.5 w-3.5 shrink-0 accent-ink-200"
         />
         <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: chipOf(id) }} />
         <span>
           <span className="block whitespace-nowrap">{name}</span>
-          {note != null && <span className="block text-[11px] leading-tight text-chalk-500">{note}</span>}
+          {note != null && <span className="block text-[11px] leading-tight text-ink-500">{note}</span>}
         </span>
       </label>
       {hasSettings(id) && (

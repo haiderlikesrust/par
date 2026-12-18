@@ -44,13 +44,13 @@ export function QueueIcon(p: IconProps) {
   );
 }
 
-/** A coin stamped with the mark: the square above the ball. */
+/** A coin stamped with the mark: the ball above the curve. */
 export function CoinIcon(p: IconProps) {
   return (
     <Base {...p}>
       <circle cx="8" cy="8" r="6.2" />
-      <rect x="6.5" y="4.4" width="3" height="3" fill="currentColor" stroke="none" />
-      <circle cx="8" cy="10.4" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="6.3" r="1.3" fill="currentColor" stroke="none" />
+      <path d="M5.4 8.4a2.6 2.6 0 0 0 5.2 0" />
     </Base>
   );
 }
@@ -67,13 +67,12 @@ export function RadarIcon(p: IconProps) {
   );
 }
 
-/** A lifebuoy. */
+/** A ball held up above a curve: the lift. */
 export function RescueIcon(p: IconProps) {
   return (
     <Base {...p}>
-      <circle cx="8" cy="8" r="6.2" />
-      <circle cx="8" cy="8" r="2.6" />
-      <path d="m3.6 3.6 2.5 2.5M12.4 3.6 9.9 6.1M3.6 12.4l2.5-2.5M12.4 12.4 9.9 9.9" />
+      <circle cx="8" cy="5.2" r="2.4" />
+      <path d="M2.9 8.6a5.1 5.1 0 0 0 10.2 0" />
     </Base>
   );
 }
@@ -170,6 +169,47 @@ export function ArrowUpRight(p: IconProps) {
   return (
     <Base {...p}>
       <path d="M5 11 11 5M6 5h5v5" />
+    </Base>
+  );
+}
+
+/** A magnifying glass: look someone up. */
+export function SearchIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="m10.2 10.2 3.3 3.3" />
+    </Base>
+  );
+}
+
+/** A magnifying glass over a list: the explorer. */
+export function ExplorerIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M2 3.5h6M2 7h3M2 10.5h3" />
+      <circle cx="9.75" cy="8.75" r="3" />
+      <path d="m12 11 2.25 2.25" />
+    </Base>
+  );
+}
+
+/** A pencil: change something. */
+export function EditIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5Z" />
+      <path d="m9.25 4.25 2.5 2.5" />
+    </Base>
+  );
+}
+
+/** Two sheets: copy. */
+export function CopyIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <rect x="5.25" y="5.25" width="8" height="8" rx="1.5" />
+      <path d="M10.75 5.25v-1a1.5 1.5 0 0 0-1.5-1.5h-5a1.5 1.5 0 0 0-1.5 1.5v5a1.5 1.5 0 0 0 1.5 1.5h1" />
     </Base>
   );
 }

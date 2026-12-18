@@ -6,7 +6,7 @@ import { BRAND } from '@app/shared';
  * icon, and where to open. It opens on the terminal, full screen, with the
  * site's own tab bar at the bottom.
  *
- * The icons are the token logo: a full square of signal orange with the mark
+ * The icons are the token logo: a full square of iris with the mark
  * well inside it, so a phone can cut it to any shape.
  */
 export default function manifest(): MetadataRoute.Manifest {
@@ -19,13 +19,13 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: '/',
     display: 'standalone',
     orientation: 'portrait',
-    background_color: '#0d1118',
-    theme_color: '#0d1118',
+    background_color: '#f7f5f1',
+    theme_color: '#f7f5f1',
     categories: ['finance'],
     icons: [
-      { src: '/brand/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-      { src: '/brand/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-      { src: '/brand/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      { src: '/app-icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/app-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/app-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
     shortcuts: [
       { name: 'Trade', url: '/trade' },

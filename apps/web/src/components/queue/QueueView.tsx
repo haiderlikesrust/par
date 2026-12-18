@@ -1,13 +1,14 @@
 'use client';
 
-import Link from 'next/link';
 import { BRAND, DEFAULT_CONFIG, type QueueEntryView } from '@app/shared';
 import { useWallet } from '@/lib/wallet';
 import { ModeNote } from '@/components/layout/ModeBadge';
-import { PageBackdrop } from '@/components/layout/PageBackdrop';
+import { ClockIcon, RefundIcon, TickIcon } from '@/components/rescue/glyphs';
+import { Fit, MODE_NOTE, RowSkeletons, TintBadge, WalletLink } from '@/components/rescue/parts';
 import { QueueIcon } from '@/components/ui/icons';
-import { Empty, Pill, Skeleton, Stat, TierPill } from '@/components/ui/primitives';
-import { cx, fmtUsd, fmtUsdCompact, shortAddr, timeAgo } from '@/lib/format';
+import { Empty, Pill, Skeleton, TierPill } from '@/components/ui/primitives';
+import { Figure, IconBadge, Meter, Page, PageHeader, Row, Tile, TileHead } from '@/components/ui/tiles';
+import { cx, fmtUsd, fmtUsdCompact, timeAgo } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { useQueue, useRulesConfig } from '@/lib/keeper';
 import { plural } from '@/lib/rules';
@@ -20,90 +21,91 @@ const STATUS: Record<QueueEntryView['status'], { label: string; tone: 'ok' | 'wa
   void: { label: 'Void', tone: 'down' },
 };
 
-function Progress({ paid, owed }: { paid: number; owed: number }) {
-  const pct = owed > 0 ? Math.min(100, (paid / owed) * 100) : 0;
+const share = (paid: number, owed: number): number => (owed > 0 ? Math.min(1, paid / owed) : 0);
+
+/** The round chip at the start of a row: the place in line, or how the entry ended. */
+function Place({ q, own }: { q: QueueEntryView; own: boolean }) {
+  const box = 'flex h-9 min-w-9 shrink-0 items-center justify-center rounded-full px-2 text-[13px] font-semibold';
+  if (q.position != null) {
+    return (
+      <span className={cx('num', box, own ? 'bg-brand text-brand-ink' : 'bg-peach text-peach-ink')}>
+        <span className="sr-only">Place </span>
+        {q.position}
+      </span>
+    );
+  }
+  if (q.status === 'paid') {
+    return (
+      <span className={cx(box, 'bg-mint text-mint-ink')}>
+        <TickIcon size={15} />
+      </span>
+    );
+  }
   return (
-    <div className="flex items-center gap-3">
-      <div className="h-1.5 w-24 overflow-hidden rounded-xs bg-deep-700 sm:w-32" aria-hidden="true">
-        {/* Green: money that has reached the holder. */}
-        <div className="h-full rounded-xs bg-up" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="num w-10 text-right text-xs text-chalk-400">{Math.round(pct)}%</span>
-    </div>
+    <span className={cx(box, 'bg-paper-750 text-ink-500')} aria-hidden="true">
+      –
+    </span>
   );
 }
 
-function Table({
-  items,
-  mine,
-  now,
-  settled,
-}: {
-  items: QueueEntryView[];
-  mine: string | undefined;
-  now: number;
-  settled?: boolean;
-}) {
+/** One entry in the line: its place, the wallet, how much of the refund has been paid, and what is owed. */
+function Entry({ q, own, now }: { q: QueueEntryView; own: boolean; now: number }) {
+  const paid = share(q.paidUsd, q.owedUsd);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[760px] text-left text-[13px]">
-        <thead>
-          <tr className="eyebrow text-[10px]">
-            <th className="w-14 px-5 py-3 font-normal">{settled ? '' : '#'}</th>
-            <th className="px-3 py-3 font-normal">Wallet</th>
-            <th className="px-3 py-3 font-normal">Market</th>
-            <th className="px-3 py-3 text-right font-normal">Loss</th>
-            <th className="px-3 py-3 text-right font-normal">Owed</th>
-            <th className="px-3 py-3 text-right font-normal">Paid</th>
-            <th className="px-3 py-3 font-normal">Progress</th>
-            <th className="px-3 py-3 font-normal">Status</th>
-            <th className="px-5 py-3 text-right font-normal">Queued</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((q) => {
-            // A Solana address is compared as it is written: its capitals are part of it.
-            const own = !!mine && q.address === mine;
-            return (
-              <tr
-                key={q.id}
-                className={cx('border-t border-deep-700/70 transition-colors', own ? 'bg-signal-900/60' : 'hover:bg-white/[0.025]')}
-              >
-                <td className="num px-5 py-3 text-chalk-100">
-                  {q.position != null ? (
-                    <span className={cx(q.position === 1 && 'text-signal')}>{q.position}</span>
-                  ) : (
-                    <span className="text-chalk-500">—</span>
-                  )}
-                </td>
-                <td className="px-3 py-3 whitespace-nowrap">
-                  <Link
-                    href={`/rescue?address=${encodeURIComponent(q.address)}`}
-                    className="num text-chalk-200 underline decoration-transparent underline-offset-4 hover:decoration-deep-500"
-                    title="See this wallet’s cover"
-                  >
-                    {shortAddr(q.address, 4, 4)}
-                  </Link>
-                  {own && <span className="ml-2 rounded-xs bg-signal px-1.5 py-0.5 text-[10px] font-semibold text-signal-ink">You</span>}
-                  <TierPill tier={q.tier} className="ml-2 align-middle" />
-                </td>
-                <td className="px-3 py-3 text-chalk-300">{q.coin ?? '—'}</td>
-                <td className="num px-3 py-3 text-right text-down">{fmtUsd(q.lossUsd)}</td>
-                <td className="num px-3 py-3 text-right text-chalk-100">{fmtUsd(q.owedUsd)}</td>
-                <td className="num px-3 py-3 text-right text-chalk-200">{fmtUsd(q.paidUsd)}</td>
-                <td className="px-3 py-3">
-                  <Progress paid={q.paidUsd} owed={q.owedUsd} />
-                </td>
-                <td className="px-3 py-3">
-                  <Pill tone={STATUS[q.status].tone}>{STATUS[q.status].label}</Pill>
-                </td>
-                <td className="num px-5 py-3 text-right whitespace-nowrap text-chalk-500">{timeAgo(q.ts, now)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <li>
+      <Row interactive={!own} className={cx(own && 'bg-iris')}>
+        <Place q={q} own={own} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <WalletLink address={q.address} className="text-[13.5px]" />
+            {own && (
+              <span className="rounded-full bg-brand px-2 py-0.5 text-[10.5px] leading-none font-semibold text-brand-ink">You</span>
+            )}
+            <span className="hidden sm:inline-flex">
+              <TierPill tier={q.tier} />
+            </span>
+          </div>
+          <div className="mt-0.5 truncate text-[12px] text-ink-500">
+            {q.coin ?? '—'} · lost <span className="num text-down">{fmtUsd(q.lossUsd)}</span>
+            <span className="max-sm:hidden"> · {timeAgo(q.ts, now)}</span>
+          </div>
+        </div>
+        <div className="hidden w-40 shrink-0 md:block">
+          {/* Green: money that has reached the holder. */}
+          <Meter value={paid} tone="up" />
+          <div className="num mt-1.5 flex justify-between text-[11.5px] text-ink-500">
+            <span>{fmtUsd(q.paidUsd)} paid</span>
+            <span>{Math.round(paid * 100)}%</span>
+          </div>
+        </div>
+        <div className="w-[92px] shrink-0 text-right sm:w-28">
+          <div className="num text-[14px] font-semibold text-ink-100">{fmtUsd(q.owedUsd)}</div>
+          <div className="mt-0.5 text-[11.5px] text-ink-500">
+            {q.status === 'open' ? (
+              <>
+                <span className="md:hidden">{Math.round(paid * 100)}% paid</span>
+                <span className="hidden md:inline">owed</span>
+              </>
+            ) : (
+              <Pill tone={STATUS[q.status].tone}>
+                {STATUS[q.status].label}
+              </Pill>
+            )}
+          </div>
+        </div>
+      </Row>
+    </li>
+  );
+}
+
+function Line({ items, mine, now }: { items: QueueEntryView[]; mine: string | undefined; now: number }) {
+  return (
+    <ul className="space-y-0.5">
+      {items.map((q) => (
+        // A Solana address is compared as it is written: its capitals are part of it.
+        <Entry key={q.id} q={q} own={!!mine && q.address === mine} now={now} />
+      ))}
+    </ul>
   );
 }
 
@@ -132,124 +134,189 @@ export function QueueView() {
   // clock and are paid out as they do, so the pace is counted by the hour.
   const perHour = s ? s.inflow7dUsd / (7 * 24) : 0;
   const paceHours = s && perHour > 0 && remaining > 0 ? Math.max(0, (remaining - s.refundPoolUsd) / perHour) : null;
+  const paidShare = s ? share(s.paidUsd, s.paidUsd + remaining) : 0;
+  const figure = (v: string, size = 'h-8 w-28') => (isLoading ? <Skeleton className={size} /> : v);
 
   return (
-    <div className="relative isolate">
-      <PageBackdrop />
-      <main className="mx-auto w-full max-w-6xl px-5 pt-12 pb-24">
-        <div className="eyebrow flex items-center gap-2.5 text-signal">
-          <span aria-hidden="true" className="h-px w-6 bg-signal/60" />
-          Refund queue
-        </div>
-        <h1 className="display mt-3 max-w-3xl text-4xl text-chalk-100 sm:text-5xl">First in, first out. Paid as fees arrive.</h1>
-        <p className="mt-5 max-w-2xl text-base leading-relaxed text-chalk-400">
-          When a covered holder is liquidated, the loss joins this line. {refundSharePct}% of the fees that reach
-          the pool go to the wallet at the front until it is paid in full, then to the next. Refunds are sent in
-          USDC, straight to the holder’s Solana wallet.
-          {walletCapUsd != null && (
-            <>
-              {' '}
-              One wallet is sent at most {fmtUsd(walletCapUsd, { decimals: 0 })} in 24 hours. A larger refund is
-              paid in parts, its money is kept aside, and the wallets behind it are still paid.
-            </>
-          )}
-        </p>
-        <ModeNote className="mt-6 rounded-lg bg-warn/10 px-4 py-3 text-[13px] text-warn" />
+    <Page>
+      <PageHeader
+        icon={
+          <IconBadge tint="peach" size="lg">
+            <QueueIcon size={20} />
+          </IconBadge>
+        }
+        title="Refunds"
+        description="Positions the pool could not save are paid back in order, as fees arrive."
+      />
+      <ModeNote className={MODE_NOTE} />
 
-        <section aria-label="Queue summary" className="panel mt-8 grid grid-cols-2 gap-x-6 gap-y-7 p-6 lg:grid-cols-4">
-          <Stat label="Waiting" loading={isLoading} value={s ? s.waiting.toLocaleString('en-US') : '—'} sub="wallets in line" valueClassName="text-2xl" />
-          <Stat label="Still owed" loading={isLoading} value={s ? fmtUsd(remaining) : '—'} sub={s ? `${fmtUsdCompact(s.paidUsd)} paid so far` : undefined} valueClassName="text-2xl" />
-          <Stat label="Refund pool now" loading={isLoading} value={fmtUsd(s?.refundPoolUsd)} sub="ready to pay the front of the line" valueClassName="text-2xl text-signal" />
-          <Stat
-            label="Recent pace"
-            loading={isLoading}
-            value={s ? `${fmtUsdCompact(perHour)}/hour` : '—'}
-            sub={
-              paceHours == null
-                ? 'refund inflow, 7-day average'
-                : paceHours < 1
-                  ? 'enough in the pool to clear the line'
-                  : `about ${
-                      paceHours < 72 ? plural(Math.ceil(paceHours), 'hour') : plural(Math.ceil(paceHours / 24), 'day')
-                    } to clear at this pace: an estimate, not a promise`
-            }
-            valueClassName="text-2xl"
-          />
-        </section>
-
+      <div className="grid gap-3 sm:gap-4 lg:grid-cols-12">
         {myEntry && (
-          <section aria-label="Your place" className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-signal/10 px-6 py-5">
-            <div>
-              <div className="eyebrow text-signal">Your place</div>
-              <div className="display mt-1.5 text-2xl text-chalk-100">
-                {myEntry.position != null ? `#${myEntry.position} in line` : 'Skipped for now'}
+          <Tile as="section" aria-label="Your place" tint="iris" className="flex flex-wrap items-center gap-x-6 gap-y-4 lg:col-span-12">
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="num flex h-14 min-w-14 items-center justify-center rounded-full bg-white/75 px-3 text-[22px] font-semibold text-iris-ink">
+                {myEntry.position ?? '–'}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold text-iris-ink">Your place</div>
+                <div className="mt-0.5 text-[20px] leading-tight font-semibold tracking-[-0.02em] text-ink-100">
+                  {myEntry.position != null ? `#${myEntry.position} in line` : 'Skipped for now'}
+                </div>
+                {myEntry.position == null && (
+                  <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-ink-300">
+                    This wallet no longer holds a tier. Hold one again and your turn comes back; after{' '}
+                    {plural(expiryDays, 'day')} it expires.
+                  </p>
+                )}
               </div>
-              {myEntry.position == null && (
-                <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-chalk-300">
-                  This wallet no longer holds a tier. Hold one again and your turn comes back; after{' '}
-                  {plural(expiryDays, 'day')} it expires.
-                </p>
-              )}
             </div>
-            <div className="num text-right text-sm text-chalk-200">
-              {fmtUsd(myEntry.paidUsd)} paid of {fmtUsd(myEntry.owedUsd)}
-              <div className="mt-2">
-                <Progress paid={myEntry.paidUsd} owed={myEntry.owedUsd} />
+            <div className="w-full sm:ml-auto sm:w-80">
+              <div className="num flex justify-between text-[13px] text-ink-300">
+                <span>{fmtUsd(myEntry.paidUsd)} paid</span>
+                <span className="text-ink-100">of {fmtUsd(myEntry.owedUsd)}</span>
               </div>
+              <Meter className="mt-2" value={share(myEntry.paidUsd, myEntry.owedUsd)} tone="up" />
             </div>
-          </section>
+          </Tile>
         )}
 
-        <section aria-label="Waiting" className="panel mt-4 overflow-hidden">
-          <h2 className="border-b border-deep-700 px-5 py-4 text-[15px] font-semibold text-chalk-100">In line</h2>
-          {isLoading ? (
-            <div className="space-y-3 p-5" aria-busy="true">
-              {Array.from({ length: 6 }, (_, i) => (
-                <Skeleton key={i} className="h-6 w-full" />
-              ))}
+        {/* owed against paid: the line's whole story in one tile */}
+        <Tile as="section" aria-label="Owed and paid" tint="peach" pad="lg" className="flex flex-col lg:col-span-7">
+          <div className="flex items-center gap-2.5">
+            <TintBadge ink="text-peach-ink" size="sm">
+              <RefundIcon size={14} />
+            </TintBadge>
+            <span className="text-[13px] font-semibold text-peach-ink">Still owed</span>
+          </div>
+          <Figure className="mt-6" size="lg" value={figure(s ? fmtUsd(remaining) : '—', 'h-10 w-44')} />
+          <div className="mt-6">
+            <div className="h-3 overflow-hidden rounded-full bg-white/70">
+              <div
+                role="meter"
+                aria-label="Share of refunds paid"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(paidShare * 100)}
+                className="h-full rounded-full bg-up transition-[width] duration-500"
+                style={{ width: `${paidShare * 100}%` }}
+              />
             </div>
-          ) : isError ? (
-            <Empty title="The queue is unavailable right now">The pool service did not answer. This page retries on its own.</Empty>
-          ) : waiting.length === 0 ? (
-            <Empty title="Nobody is waiting" icon={<QueueIcon size={20} />}>
-              {s && s.settled === 0
-                ? 'No liquidation has been queued yet. The first one shows here.'
-                : 'Every queued refund has been paid.'}
-            </Empty>
-          ) : (
-            <Table items={waiting} mine={mine} now={now} />
-          )}
-        </section>
+            <div className="num mt-2 flex flex-wrap justify-between gap-x-4 text-[13px]">
+              <span className="font-medium text-mint-ink">{s ? `${fmtUsdCompact(s.paidUsd)} paid so far` : '\u00a0'}</span>
+              <span className="text-ink-400">{s ? `${fmtUsdCompact(remaining)} to go` : ''}</span>
+            </div>
+          </div>
+          <p className="mt-auto pt-6 text-[13px] leading-relaxed text-ink-300">
+            When a covered holder is liquidated, the loss joins this line. {refundSharePct}% of the fees that reach the
+            pool go to the wallet at the front until it is paid in full, then to the next. Refunds are sent in USDC,
+            straight to the holder’s Solana wallet.
+            {walletCapUsd != null && (
+              <>
+                {' '}
+                One wallet is sent at most {fmtUsd(walletCapUsd, { decimals: 0 })} in 24 hours. A larger refund is paid in
+                parts, its money is kept aside, and the wallets behind it are still paid.
+              </>
+            )}
+          </p>
+        </Tile>
 
-        {settled.length > 0 && (
-          <section aria-label="Settled" className="panel mt-4 overflow-hidden">
-            <h2 className="border-b border-deep-700 px-5 py-4 text-[15px] font-semibold text-chalk-100">Recently settled</h2>
-            <Table items={settled} mine={mine} now={now} settled />
-          </section>
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:col-span-5">
+          <Tile>
+            <Figure
+              label="Waiting"
+              value={figure(s ? s.waiting.toLocaleString('en-US') : '—', 'h-8 w-12')}
+              sub="wallets in line"
+            />
+          </Tile>
+          <Tile tint="iris">
+            <Figure
+              label={<span className="text-iris-ink">Refund pool now</span>}
+              value={
+                isLoading ? (
+                  <Skeleton className="h-8 w-28" />
+                ) : (
+                  <Fit full={fmtUsd(s?.refundPoolUsd)} short={fmtUsdCompact(s?.refundPoolUsd)} />
+                )
+              }
+              sub={<span className="text-ink-400">ready for the front of the line</span>}
+            />
+          </Tile>
+          <Tile className="col-span-2 flex items-start gap-4">
+            <IconBadge tint="sand">
+              <ClockIcon size={16} />
+            </IconBadge>
+            <Figure
+              label="Recent pace"
+              value={figure(s ? `${fmtUsdCompact(perHour)}/hour` : '—', 'h-8 w-32')}
+              sub={
+                paceHours == null
+                  ? 'refund inflow, 7-day average'
+                  : paceHours < 1
+                    ? 'enough in the pool to clear the line'
+                    : `about ${
+                        paceHours < 72 ? plural(Math.ceil(paceHours), 'hour') : plural(Math.ceil(paceHours / 24), 'day')
+                      } to clear at this pace: an estimate, not a promise`
+              }
+            />
+          </Tile>
+        </div>
+      </div>
+
+      <Tile as="section" aria-label="Waiting" pad="sm" className="mt-3 sm:mt-4">
+        <TileHead
+          className="px-2 pt-1 pb-2"
+          title="In line"
+          sub="Front of the line first. Each is paid in full before the next."
+          action={s && s.waiting > 0 ? <span className="num text-[12.5px] text-ink-500">{plural(s.waiting, 'wallet')}</span> : undefined}
+        />
+        {isLoading ? (
+          <RowSkeletons count={6} />
+        ) : isError ? (
+          <Empty title="The queue is unavailable right now">The pool service did not answer. This page retries on its own.</Empty>
+        ) : waiting.length === 0 ? (
+          <Empty
+            title="Nobody is waiting"
+            icon={
+              <IconBadge tint="mint" size="lg">
+                <TickIcon size={20} />
+              </IconBadge>
+            }
+          >
+            {s && s.settled === 0 ? 'No liquidation has been queued yet. The first one shows here.' : 'Every queued refund has been paid.'}
+          </Empty>
+        ) : (
+          <Line items={waiting} mine={mine} now={now} />
         )}
+      </Tile>
 
-        <section className="mt-12 grid gap-x-10 gap-y-8 sm:grid-cols-3">
-          {[
-            [
-              'What is owed',
-              `The loss on the liquidated size, from its average entry to the price it was liquidated at, plus Orderly’s liquidation fee, less any top-ups ${BRAND.name} sent that wallet in the ${plural(offsetDays, 'day')} before. A large entry ahead of you is paid in full before the line moves.`,
-            ],
-            [
-              'Staying in line',
-              `A wallet must still hold a tier to be paid. If it does not, it is skipped, keeps its place, and expires after ${plural(expiryDays, 'day')}.`,
-            ],
-            [
-              'No guarantees',
-              'Refunds come only from fee income, and are paid as it arrives. A quiet market pays slowly, and the pace above can change either way.',
-            ],
-          ].map(([t, b]) => (
-            <div key={t} className="border-t border-deep-600 pt-5">
-              <h3 className="text-[15px] font-semibold text-chalk-100">{t}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-chalk-400">{b}</p>
-            </div>
-          ))}
-        </section>
-      </main>
-    </div>
+      {settled.length > 0 && (
+        <Tile as="section" aria-label="Settled" pad="sm" className="mt-3 sm:mt-4">
+          <TileHead className="px-2 pt-1 pb-2" title="Recently settled" />
+          <Line items={settled} mine={mine} now={now} />
+        </Tile>
+      )}
+
+      <div className="mt-3 grid gap-3 sm:mt-4 sm:grid-cols-3 sm:gap-4">
+        {[
+          [
+            'What is owed',
+            `The loss on the liquidated size, from its average entry to the price it was liquidated at, plus Orderly’s liquidation fee, less any top-ups ${BRAND.name} sent that wallet in the ${plural(offsetDays, 'day')} before. A large entry ahead of you is paid in full before the line moves.`,
+          ],
+          [
+            'Staying in line',
+            `A wallet must still hold a tier to be paid. If it does not, it is skipped, keeps its place, and expires after ${plural(expiryDays, 'day')}.`,
+          ],
+          [
+            'No guarantees',
+            'Refunds come only from fee income, and are paid as it arrives. A quiet market pays slowly, and the pace above can change either way.',
+          ],
+        ].map(([t, b]) => (
+          <Tile key={t} tint="sand">
+            <h3 className="text-[14.5px] font-semibold text-ink-100">{t}</h3>
+            <p className="mt-2 text-[13px] leading-relaxed text-ink-400">{b}</p>
+          </Tile>
+        ))}
+      </div>
+    </Page>
   );
 }

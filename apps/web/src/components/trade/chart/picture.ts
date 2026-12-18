@@ -8,8 +8,8 @@ import { PAGE } from './palette';
 
 const CAPTION_HEIGHT = 34;
 const CAPTION_PAD = 12;
-const CAPTION_COLOR = '#b5bfcd';
-const RULE_COLOR = '#212937';
+const CAPTION_COLOR = '#54504a';
+const RULE_COLOR = '#ebe7e0';
 
 /**
  * `shot` is the chart's own screenshot, which is sized in device pixels;

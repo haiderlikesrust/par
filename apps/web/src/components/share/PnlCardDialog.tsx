@@ -61,9 +61,9 @@ async function loadFonts(): Promise<CardFonts> {
   const family = (name: string, fallback: string) =>
     [css.getPropertyValue(name).trim(), fallback].filter(Boolean).join(', ');
   const fonts: CardFonts = {
-    display: family('--font-headline', 'system-ui, sans-serif'),
-    sans: family('--font-plex-sans', 'system-ui, sans-serif'),
-    mono: family('--font-plex-mono', 'ui-monospace, monospace'),
+    display: family('--font-jakarta', 'system-ui, sans-serif'),
+    sans: family('--font-jakarta', 'system-ui, sans-serif'),
+    mono: family('--font-geist-mono', 'ui-monospace, monospace'),
   };
   // A canvas draws with whatever is loaded at that instant, and falls back silently if a face is not.
   const sample = `${BRAND.name} Long Short Rescue Refund +-0123456789.,%$×·`;
@@ -156,8 +156,8 @@ function CardMaker({ data }: { data: CardData }) {
   );
 
   const kind = data.kind ?? 'trade';
-  // With no look chosen yet, the weather follows the result, and a rescue gets the life ring.
-  const fallback = kind === 'rescue' ? 'lifering' : moodOf(data) < 0 ? 'storm' : 'dawn';
+  // With no look chosen yet, a rescue gets the mark, and a trade's line follows its result.
+  const fallback = kind === 'rescue' || kind === 'refund' ? 'lift' : moodOf(data) < 0 ? 'soft' : 'rise';
   const style = CARD_STYLES.find((s) => s.id === (prefs.style ?? fallback)) ?? CARD_STYLES[0]!;
   const { aspect, showAmount, showPrices } = prefs;
   const size = CARD_SIZE[aspect];
@@ -278,7 +278,7 @@ function CardMaker({ data }: { data: CardData }) {
       {/* The canvas is the card: what is shown here, at full size, is what is saved. */}
       <div className="min-w-0 flex-1">
         <div
-          className="relative mx-auto w-full overflow-hidden rounded-lg border border-deep-700 bg-deep-950"
+          className="relative mx-auto w-full overflow-hidden rounded-lg border border-paper-700 bg-paper-950"
           style={{ aspectRatio: `${size.width} / ${size.height}`, maxWidth: aspect === '4:3' ? 560 : undefined }}
         >
           <canvas
@@ -290,7 +290,7 @@ function CardMaker({ data }: { data: CardData }) {
             className={cx('block h-full w-full transition-opacity duration-300', drawn ? 'opacity-100' : 'opacity-0')}
           />
         </div>
-        <p className="mt-3 text-xs leading-relaxed text-chalk-500">
+        <p className="mt-3 text-xs leading-relaxed text-ink-500">
           Drawn in your browser from {kind === 'trade' ? 'this position' : `this ${kind}, which is already public on the site`}.
           Nothing is uploaded: the picture goes only where you send it.
         </p>
@@ -318,12 +318,12 @@ function CardMaker({ data }: { data: CardData }) {
                   <span
                     className={cx(
                       'block aspect-video w-full overflow-hidden rounded-sm border transition-colors',
-                      on ? 'border-chalk-100' : 'border-deep-700 group-hover:border-deep-500',
+                      on ? 'border-ink-100' : 'border-paper-700 group-hover:border-paper-500',
                     )}
                   >
                     <Swatch style={s} data={data} />
                   </span>
-                  <span className={cx('truncate text-[11.5px]', on ? 'text-chalk-100' : 'text-chalk-400')}>{s.name}</span>
+                  <span className={cx('truncate text-[11.5px]', on ? 'text-ink-100' : 'text-ink-400')}>{s.name}</span>
                 </button>
               );
             })}
@@ -345,22 +345,22 @@ function CardMaker({ data }: { data: CardData }) {
         <div className="flex flex-col gap-2.5">
           {/* A rescue or a refund is its amount: there is no card without it. */}
           {kind === 'trade' && (
-            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-chalk-200">
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-ink-200">
               <input
                 type="checkbox"
                 checked={showAmount}
                 onChange={(e) => update({ showAmount: e.target.checked })}
-                className="h-4 w-4 accent-chalk-200"
+                className="h-4 w-4 accent-ink-200"
               />
               Show the result in dollars
             </label>
           )}
-          <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-chalk-200">
+          <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-ink-200">
             <input
               type="checkbox"
               checked={showPrices}
               onChange={(e) => update({ showPrices: e.target.checked })}
-              className="h-4 w-4 accent-chalk-200"
+              className="h-4 w-4 accent-ink-200"
             />
             {data.kind === 'rescue' || data.kind === 'refund'
               ? 'Show the details'
@@ -384,7 +384,7 @@ function CardMaker({ data }: { data: CardData }) {
               </Button>
             )}
           </div>
-          <p className="min-h-4 text-xs text-chalk-400" role="status">
+          <p className="min-h-4 text-xs text-ink-400" role="status">
             {note}
           </p>
         </div>

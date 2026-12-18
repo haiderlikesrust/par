@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { triggerHealth, type WalletResponse } from '@app/shared';
+import { RescueIcon } from '@/components/ui/icons';
 import { Pill, TierPill } from '@/components/ui/primitives';
+import { IconBadge, Tile, TileHead } from '@/components/ui/tiles';
 import { REASON_TEXT, allowanceText, rescuesText, statusPill } from '@/lib/cover';
 import { fmtDuration, fmtPct, fmtUsd } from '@/lib/format';
 import type { Rules } from '@/lib/rules';
@@ -12,16 +14,17 @@ import { HealthMeter } from './HealthMeter';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-xs">
-      <span className="text-chalk-500">{label}</span>
-      <span className="num text-chalk-200">{children}</span>
+    <div className="flex items-center justify-between gap-3 text-[12.5px]">
+      <span className="text-ink-500">{label}</span>
+      <span className="num font-medium text-ink-200">{children}</span>
     </div>
   );
 }
 
 /**
  * The account's margin health and what the pool would do about it. Sits
- * beside the order form so the answer to "am I covered?" is always on screen.
+ * beside the order form so the answer to "am I covered?" is always on screen:
+ * the status first, then the meter, then the figures behind it.
  */
 export function CoverCard({
   address,
@@ -56,28 +59,39 @@ export function CoverCard({
   const pill = cover && !coverError ? statusPill(cover) : null;
 
   return (
-    <section aria-label="Cover" className="p-3.5">
-      <div className="flex items-center justify-between">
-        <h2 className="eyebrow">Cover</h2>
-        <div className="flex items-center gap-1.5">
-          {cover?.tier && <TierPill tier={cover.tier} />}
-          {address && pill && (
-            <Pill tone={pill.tone} dot>
-              {pill.label}
-            </Pill>
-          )}
-        </div>
-      </div>
-
-      <HealthMeter
-        className="mt-4"
-        health={hasCross ? (risk?.health ?? null) : null}
-        trigger={triggerHealth(book.cfg, risk?.snapshot ?? undefined)}
-        covered={covered}
-        refundOnly={noRoom}
+    <Tile as="section" aria-label="Cover" pad="sm">
+      <TileHead
+        title="Cover"
+        icon={
+          <IconBadge tint="iris" size="sm">
+            <RescueIcon size={14} />
+          </IconBadge>
+        }
+        action={
+          (cover?.tier || (address && pill)) && (
+            <>
+              {cover?.tier && <TierPill tier={cover.tier} />}
+              {address && pill && (
+                <Pill tone={pill.tone} dot>
+                  {pill.label}
+                </Pill>
+              )}
+            </>
+          )
+        }
       />
 
-      <div className="mt-3 space-y-2">
+      {/* The meter on a soft well of its own, so its three zones read against something calm. */}
+      <div className="mt-4 rounded-[16px] bg-paper-750/70 px-3.5 pt-3.5 pb-2.5">
+        <HealthMeter
+          health={hasCross ? (risk?.health ?? null) : null}
+          trigger={triggerHealth(book.cfg, risk?.snapshot ?? undefined)}
+          covered={covered}
+          refundOnly={noRoom}
+        />
+      </div>
+
+      <div className="mt-4 space-y-2 px-0.5">
         <Row label="Room before liquidation">
           {hasCross && risk?.buffer != null ? fmtPct(risk.buffer * 100, 2) : '—'}
         </Row>
@@ -96,24 +110,24 @@ export function CoverCard({
         {cover && !coverError && cover.budget.weeklyUsd != null && cover.budget.weeklyUsd > 0 && (
           <Row label="Budget left this week">
             {fmtUsd(cover.budget.remainingUsd)}{' '}
-            <span className="text-chalk-500">/ {fmtUsd(cover.budget.weeklyUsd, { decimals: 0 })}</span>
+            <span className="font-normal text-ink-500">/ {fmtUsd(cover.budget.weeklyUsd, { decimals: 0 })}</span>
           </Row>
         )}
       </div>
 
-      <p className="mt-3 text-xs leading-relaxed text-chalk-400">{message}</p>
+      <p className="mt-3.5 px-0.5 text-[12.5px] leading-relaxed text-ink-400">{message}</p>
       {isolated > 0 && hasCross && (
-        <p className="mt-2 text-xs leading-relaxed text-warn">
+        <p className="mt-2.5 rounded-[14px] bg-butter px-3 py-2.5 text-[12.5px] leading-relaxed text-butter-ink">
           {isolated} isolated position{isolated > 1 ? 's are' : ' is'} not rescued. A liquidation there still joins the
           refund queue.
         </p>
       )}
       <Link
         href="/rescue"
-        className="mt-3 inline-block text-xs font-medium text-chalk-300 underline decoration-deep-500 underline-offset-4 hover:decoration-signal"
+        className="mt-3.5 inline-flex h-8 items-center rounded-full bg-paper-750 px-3.5 text-[12.5px] font-medium text-ink-300 transition-colors hover:bg-paper-700 hover:text-ink-100"
       >
         Cover details
       </Link>
-    </section>
+    </Tile>
   );
 }

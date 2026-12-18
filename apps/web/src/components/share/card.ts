@@ -7,7 +7,7 @@
  *
  * Two shapes, two layouts. The wide card puts the figures on the left and the
  * art on the right. The squarer card has no room for that, so the art takes a
- * band across the top and the figures stand on plain dark below it. Either
+ * band across the top and the figures stand on plain paper below it. Either
  * way the art is placed so that its subject is never behind a number.
  */
 import { BRAND, type QueueEntryView, type RescueView } from '@app/shared';
@@ -137,16 +137,17 @@ export interface CardStyle {
 }
 
 const INK = {
-  page: '#0d1118',
-  deep: '#090c12',
-  quiet: '#171d27',
-  dim: '#1b2230',
-  white: '#eef1f6',
-  soft: '#d7dde7',
-  mute: '#929db0',
-  up: '#2fd9a4',
-  down: '#ff4d6d',
-  signal: '#ff5a1f',
+  page: '#f7f5f1',
+  deep: '#efece6',
+  quiet: '#ebe7e0',
+  dim: '#ddd8cf',
+  text: '#1f1c18',
+  soft: '#37332d',
+  mute: '#6f695f',
+  up: '#0f8456',
+  down: '#cf3b54',
+  brand: '#5b5bd6',
+  peach: '#eebe8c',
 };
 
 const rgba = (hex: string, alpha: number): string => {
@@ -164,19 +165,89 @@ function stageOf(w: number, h: number): Stage {
 
 /* ------------------------------ backgrounds ------------------------------ */
 
-/** The mark: a square above a ball, in a box 17 wide and 32 tall. Returns its width. */
-function mark(ctx: CanvasRenderingContext2D, x: number, y: number, height: number, color: string): number {
-  const k = height / 32;
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, 17 * k, 17 * k);
-  ctx.beginPath();
-  ctx.arc(x + 8.5 * k, y + 26.5 * k, 5.5 * k, 0, Math.PI * 2);
-  ctx.fill();
-  return 17 * k;
+/** The mark in iris on nothing, `size` square, as the site's logo has it. Returns its width. */
+function mark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): number {
+  glyph(ctx, x, y, size, INK.brand);
+  return size;
 }
+
+/** The mark alone: a ball held up above a soft curve, drawn in a box `size` square. */
+function glyph(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string): void {
+  const k = size / 32;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.arc(x + 16 * k, y + 10.5 * k, 5.25 * k, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 4.5 * k;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(x + 16 * k, y + 15.5 * k, 9.75 * k, 0, Math.PI);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Two soft washes of colour, iris high and peach low, as the site has behind its pages. */
+const soft: Painter = (ctx, stage) => {
+  const wash = (fx: number, fy: number, r: number, hex: string, alpha: number) => {
+    const cx = stage.x + stage.w * fx;
+    const cy = stage.y + stage.h * fy;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, rgba(hex, alpha));
+    g.addColorStop(1, rgba(hex, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(stage.x, stage.y, stage.w, stage.h);
+  };
+  wash(0.78, stage.band ? 0.35 : 0.3, stage.h * 0.75, INK.brand, 0.2);
+  wash(0.98, 0.98, stage.h * 0.7, INK.peach, 0.42);
+};
+
+/** The mark, very large and very quiet, on the soft washes. */
+const lift: Painter = (ctx, stage, mood) => {
+  soft(ctx, stage, mood);
+  const size = stage.h * (stage.band ? 0.82 : 0.62);
+  glyph(ctx, stage.x + stage.w * 0.95 - size, stage.y + (stage.h - size) / 2, size, rgba(INK.brand, 0.14));
+};
+
+/** A smooth line that climbs when the card is ahead and slides when it is behind, with a soft fill under it. */
+const rise: Painter = (ctx, stage, mood) => {
+  const tone = mood < 0 ? INK.down : mood > 0 ? INK.up : INK.brand;
+  const left = stage.x + stage.w * (stage.band ? 0.04 : 0.46);
+  const right = stage.x + stage.w;
+  const top = stage.y + stage.h * 0.2;
+  const bottom = stage.y + stage.h * 0.82;
+  const n = 48;
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    // An easy S with a little texture, so it reads as a market rather than a formula.
+    const ease = t * t * (3 - 2 * t);
+    const wobble = Math.sin(t * 11.3) * 0.035 + Math.sin(t * 23.9 + 1.3) * 0.018;
+    const v = mood < 0 ? 1 - ease : ease;
+    pts.push([left + (right - left) * t, bottom - (bottom - top) * Math.min(1, Math.max(0, v * 0.86 + 0.07 + wobble))]);
+  }
+  const fill = ctx.createLinearGradient(0, top, 0, stage.y + stage.h);
+  fill.addColorStop(0, rgba(tone, 0.16));
+  fill.addColorStop(1, rgba(tone, 0));
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], stage.y + stage.h);
+  for (const [px, py] of pts) ctx.lineTo(px, py);
+  ctx.lineTo(right, stage.y + stage.h);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.beginPath();
+  pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  ctx.strokeStyle = rgba(tone, 0.85);
+  ctx.lineWidth = Math.max(3, stage.h * 0.006);
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+};
 
 /** The radar from the site: rings by distance to liquidation, and the ring where the pool steps in. */
 const radar: Painter = (ctx, stage, mood) => {
+  soft(ctx, stage, mood);
   // Beside the figures it is a whole scope; above them it is a large one, seen in part.
   const cx = stage.x + stage.w * (stage.band ? 0.74 : 0.8);
   const cy = stage.y + stage.h * (stage.band ? 0.58 : 0.5);
@@ -188,18 +259,20 @@ const radar: Painter = (ctx, stage, mood) => {
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, outer, 0, Math.PI * 2);
+  ctx.fillStyle = rgba('#ffffff', 0.7);
+  ctx.fill();
   ctx.clip();
   // The sweep: a fading wedge behind a bright edge.
   if (typeof ctx.createConicGradient === 'function') {
     const sweep = ctx.createConicGradient(edge - Math.PI * 0.42, cx, cy);
-    sweep.addColorStop(0, rgba(INK.signal, 0));
-    sweep.addColorStop(0.21, rgba(INK.signal, 0.2));
-    sweep.addColorStop(0.2101, rgba(INK.signal, 0));
-    sweep.addColorStop(1, rgba(INK.signal, 0));
+    sweep.addColorStop(0, rgba(INK.brand, 0));
+    sweep.addColorStop(0.21, rgba(INK.brand, 0.14));
+    sweep.addColorStop(0.2101, rgba(INK.brand, 0));
+    sweep.addColorStop(1, rgba(INK.brand, 0));
     ctx.fillStyle = sweep;
     ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
   }
-  ctx.strokeStyle = rgba(INK.signal, 0.75);
+  ctx.strokeStyle = rgba(INK.brand, 0.6);
   ctx.lineWidth = hair * 1.5;
   ctx.beginPath();
   ctx.moveTo(cx, cy);
@@ -209,21 +282,14 @@ const radar: Painter = (ctx, stage, mood) => {
 
   ctx.lineWidth = hair;
   for (let i = 1; i <= 5; i++) {
-    ctx.strokeStyle = rgba('#ffffff', i === 5 ? 0.11 : 0.06);
+    ctx.strokeStyle = rgba(INK.text, i === 5 ? 0.12 : 0.07);
     ctx.beginPath();
     ctx.arc(cx, cy, step * i, 0, Math.PI * 2);
     ctx.stroke();
   }
-  ctx.strokeStyle = rgba('#ffffff', 0.045);
-  ctx.beginPath();
-  ctx.moveTo(cx - outer, cy);
-  ctx.lineTo(cx + outer, cy);
-  ctx.moveTo(cx, cy - outer);
-  ctx.lineTo(cx, cy + outer);
-  ctx.stroke();
 
   // Where the pool steps in.
-  ctx.strokeStyle = INK.signal;
+  ctx.strokeStyle = INK.brand;
   ctx.lineWidth = hair * 1.8;
   ctx.beginPath();
   ctx.arc(cx, cy, step * 0.62, 0, Math.PI * 2);
@@ -240,7 +306,7 @@ const radar: Painter = (ctx, stage, mood) => {
   const others: [number, number][] = stage.band
     ? [[-2.2, 3.6], [-0.5, 2.5], [-1.3, 4.3], [-2.9, 2.2], [-0.2, 4.1]]
     : [[2.3, 3.6], [3.7, 2.4], [0.9, 4.3], [5.4, 3.1], [1.7, 1.8]];
-  for (const [angle, at] of others) dot(angle, at, small, rgba('#ffffff', 0.34));
+  for (const [angle, at] of others) dot(angle, at, small, rgba(INK.text, 0.22));
   const ahead = mood >= 0;
   const own = ahead ? INK.up : INK.down;
   const bearing = stage.band ? -0.42 : 0.62;
@@ -249,53 +315,12 @@ const radar: Painter = (ctx, stage, mood) => {
   dot(bearing, reach, small * 1.7, own);
 };
 
-/** The mark, very large and very quiet. */
-const signal: Painter = (ctx, stage) => {
-  const height = stage.h * (stage.band ? 0.7 : 0.6);
-  mark(ctx, stage.x + stage.w * 0.95 - (height * 17) / 32, stage.y + (stage.h - height) / 2, height, INK.quiet);
-};
-
-/** MAYDAY in Morse, one letter to a row: the call itself, as the background. */
-const MORSE = ['--', '.-', '-.--', '-..', '.-', '-.--'];
-const morse: Painter = (ctx, stage) => {
-  const unit = stage.h * (stage.band ? 0.056 : 0.03);
-  const gap = unit * 0.9;
-  const pitch = unit * 2.35;
-  const top = stage.y + (stage.h - (MORSE.length * pitch - (pitch - unit))) / 2;
-  const right = stage.x + stage.w * 0.94;
-  MORSE.forEach((letter, row) => {
-    const widths = [...letter].map((c) => (c === '-' ? unit * 3.4 : unit));
-    let x = right - widths.reduce((a, b) => a + b, 0) - gap * (widths.length - 1);
-    // The fourth row is the D of Mayday: the one lit signal on the board.
-    ctx.fillStyle = row === 3 ? INK.signal : INK.dim;
-    for (const width of widths) {
-      ctx.beginPath();
-      ctx.roundRect(x, top + row * pitch, width, unit, unit / 2);
-      ctx.fill();
-      x += width + gap;
-    }
-  });
-};
-
-const picture = (id: string, name: string, focus: [number, number]): CardStyle => ({
-  id,
-  name,
-  image: { src: `/pnl/${id}.jpg`, thumb: `/pnl/${id}-thumb.jpg`, focus },
-});
-
 /** Every look a card can take, in the order the picker shows them. */
 export const CARD_STYLES: CardStyle[] = [
-  picture('flare', 'Flare', [0.63, 0.3]),
-  picture('lighthouse', 'Lighthouse', [0.74, 0.28]),
-  picture('lifeboat', 'Lifeboat', [0.66, 0.44]),
-  picture('searchlight', 'Searchlight', [0.66, 0.72]),
-  picture('buoy', 'Buoy', [0.69, 0.5]),
-  picture('dawn', 'First light', [0.75, 0.5]),
-  picture('storm', 'Storm', [0.78, 0.52]),
-  picture('lifering', 'Life ring', [0.76, 0.52]),
+  { id: 'soft', name: 'Soft', paint: soft },
+  { id: 'rise', name: 'Rise', paint: rise },
+  { id: 'lift', name: 'Lift', paint: lift },
   { id: 'radar', name: 'Radar', paint: radar, runsOff: true },
-  { id: 'morse', name: 'Morse', paint: morse },
-  { id: 'signal', name: 'Signal', paint: signal },
 ];
 
 /**
@@ -336,7 +361,7 @@ export function drawBackdrop(
   ctx.restore();
 
   if (stage.band && (style.image || style.runsOff)) {
-    // The art gives way to plain dark before the figures begin.
+    // The art gives way to plain paper before the figures begin.
     const fade = ctx.createLinearGradient(0, stage.h * 0.5, 0, stage.h);
     fade.addColorStop(0, rgba(ground, 0));
     fade.addColorStop(1, rgba(ground, 1));
@@ -403,10 +428,10 @@ export function faceOf(data: CardData, options: Pick<CardOptions, 'showAmount' |
     return {
       title: data.market ?? 'Account',
       chip: 'Rescue',
-      chipTone: INK.signal,
-      // Orange: this is the pool acting.
+      chipTone: INK.brand,
+      // Iris: this is the pool acting.
       hero: fmtUsd(data.amountUsd, { sign: true }),
-      heroTone: INK.signal,
+      heroTone: INK.brand,
       amount: null,
       note: 'Margin added by the pool, close to liquidation',
       cells: options.showPrices ? cells : [],
@@ -440,7 +465,7 @@ export function faceOf(data: CardData, options: Pick<CardOptions, 'showAmount' |
     chip: `${data.side === 'long' ? 'Long' : 'Short'}${data.leverage ? ` · ${data.leverage}×` : ''}`,
     chipTone: data.side === 'long' ? INK.up : INK.down,
     hero: fmtReturn(data.roePct),
-    heroTone: lean > 0 ? INK.up : lean < 0 ? INK.down : INK.white,
+    heroTone: lean > 0 ? INK.up : lean < 0 ? INK.down : INK.text,
     amount: options.showAmount ? fmtUsd(data.pnlUsd, { sign: true }) : null,
     note: options.showAmount ? `${state} PnL` : `Return on margin, ${state}`,
     cells: options.showPrices
@@ -524,12 +549,13 @@ export function drawCard(
   const wordSize = 62 * u;
   ctx.font = font(CARD_WEIGHT.word, wordSize, fonts.display);
   spaced(-wordSize * 0.02);
-  // The mark stands as tall as the capital beside it.
+  // The tile is half again as tall as the capital beside it, and centred on it.
   const cap = capOf('M') || wordSize * 0.7;
   const headBase = pad + cap;
-  const markWidth = mark(ctx, pad, pad, cap, INK.signal);
-  ctx.fillStyle = INK.white;
-  ctx.fillText(BRAND.name, pad + markWidth + wordSize * 0.3, headBase);
+  const tile = Math.round(cap * 1.5);
+  const markWidth = mark(ctx, pad, headBase - cap / 2 - tile / 2, tile);
+  ctx.fillStyle = INK.text;
+  ctx.fillText(BRAND.name.toLowerCase(), pad + markWidth + wordSize * 0.3, headBase);
   spaced(0);
 
   /* footer: where, and when */
@@ -591,7 +617,7 @@ export function drawCard(
 
   // Market, and which way and how hard.
   ctx.font = font(600, marketSize, fonts.sans);
-  ctx.fillStyle = INK.white;
+  ctx.fillStyle = INK.text;
   const marketCap = capOf() || marketSize * 0.72;
   ctx.fillText(face.title, pad, y + (chipHeight + marketCap) / 2);
   const marketWidth = ctx.measureText(face.title).width;
@@ -623,7 +649,7 @@ export function drawCard(
   // The same result in dollars, or a word on what the large figure is.
   if (face.amount != null) {
     ctx.font = font(500, amountSize, fonts.mono);
-    ctx.fillStyle = INK.white;
+    ctx.fillStyle = INK.text;
     const amount = face.amount;
     const base = y + rows.amount;
     ctx.fillText(amount, pad, base);
@@ -656,7 +682,7 @@ export function drawCard(
       ctx.fillStyle = INK.mute;
       ctx.fillText(label, x, valueBase - valueSize * 0.74 - 16 * u);
       ctx.font = font(500, valueSize, fonts.mono);
-      ctx.fillStyle = INK.white;
+      ctx.fillStyle = INK.text;
       ctx.fillText(value, x, valueBase);
       x += (widths[i] ?? 0) + between;
     });
@@ -665,7 +691,7 @@ export function drawCard(
   ctx.restore();
 }
 
-/** A name for the saved file: mayday-btc-perp-long-20261207.png, or mayday-rescue-btc-perp-20261207.png. */
+/** A name for the saved file: liftd-btc-perp-long-20261207.png, or liftd-rescue-btc-perp-20261207.png. */
 export function cardFileName(data: CardData): string {
   const day = new Date(data.at).toISOString().slice(0, 10).replace(/-/g, '');
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');

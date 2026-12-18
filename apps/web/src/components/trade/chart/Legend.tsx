@@ -78,7 +78,7 @@ function readings(id: IndicatorId, frame: Frame, index: number, precision: numbe
 }
 
 const ICON_BUTTON =
-  'flex h-[18px] w-[18px] items-center justify-center rounded-[4px] text-chalk-400 transition-colors hover:bg-deep-700 hover:text-chalk-100 pointer-coarse:h-7 pointer-coarse:w-7';
+  'flex h-[18px] w-[18px] items-center justify-center rounded-full text-ink-400 transition-colors hover:bg-paper-750 hover:text-ink-100 pointer-coarse:h-7 pointer-coarse:w-7';
 
 function Row({
   id,
@@ -100,19 +100,19 @@ function Row({
       tabIndex={0}
       data-indicator={id}
       style={style}
-      className="group pointer-events-auto flex min-h-[18px] w-fit max-w-full flex-wrap items-center gap-x-1.5 rounded-xs bg-deep-900/70 px-1 text-[11px] leading-[18px] outline-none focus-visible:bg-deep-800"
+      className="group pointer-events-auto flex min-h-[20px] w-fit max-w-full flex-wrap items-center gap-x-1.5 rounded-[8px] bg-paper-850/85 px-1.5 text-[11px] leading-[20px] outline-none focus-visible:bg-paper-750"
     >
-      <span aria-hidden className={cx('h-2 w-2 shrink-0 rounded-[2px]', hidden && 'opacity-40')} style={{ background: chipOf(id) }} />
-      <span className={cx('shrink-0', hidden ? 'text-chalk-500' : 'text-chalk-300')}>{name}</span>
+      <span aria-hidden className={cx('h-2 w-2 shrink-0 rounded-full', hidden && 'opacity-40')} style={{ background: chipOf(id) }} />
+      <span className={cx('shrink-0', hidden ? 'text-ink-500' : 'text-ink-300')}>{name}</span>
       {!hidden &&
         values.map((v, i) => (
-          <span key={i} className="num flex items-center gap-1 text-chalk-100">
-            {v.chip && <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: v.chip }} />}
-            {v.label && <span className="text-chalk-500">{v.label}</span>}
+          <span key={i} className="num flex items-center gap-1 text-ink-100">
+            {v.chip && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: v.chip }} />}
+            {v.label && <span className="text-ink-500">{v.label}</span>}
             {v.text}
           </span>
         ))}
-      {hidden && <span className="text-chalk-500">hidden</span>}
+      {hidden && <span className="text-ink-500">hidden</span>}
       <span className="hidden items-center gap-px group-focus-within:flex group-hover:flex has-[[aria-expanded=true]]:flex">
         <button
           type="button"
@@ -159,7 +159,7 @@ function Countdown({ start, spec }: { start: number; spec: IntervalSpec }) {
   const s = left % 60;
   const text = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
   return (
-    <span className="num text-chalk-500" title="Time until this candle closes">
+    <span className="num text-ink-500" title="Time until this candle closes">
       {text}
     </span>
   );
@@ -168,7 +168,7 @@ function Countdown({ start, spec }: { start: number; spec: IntervalSpec }) {
 function Price({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span>
-      <span className="text-chalk-500">{label}</span> {children}
+      <span className="text-ink-500">{label}</span> {children}
     </span>
   );
 }
@@ -217,24 +217,24 @@ export function Legend({
 
   return (
     <div className="@container pointer-events-none absolute inset-0 z-10 overflow-hidden">
-      <div className="absolute top-1.5 right-16 left-2 flex flex-col items-start gap-px">
+      <div className="absolute top-1 right-16 left-1 flex flex-col items-start gap-0.5">
         <div
           data-legend="price"
           data-time={bar?.t}
           data-index={index}
-          className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-x-2 rounded-xs bg-deep-900/70 px-1 text-[11px] leading-[18px]"
+          className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-x-2 rounded-[8px] bg-paper-850/85 px-1.5 text-[11.5px] leading-[20px]"
         >
-          <span className="font-medium text-chalk-100">{coin}</span>
-          <span className="num text-chalk-400">{spec.id}</span>
-          {prefs.type === 'heikin' && <span className="text-chalk-500">Heikin-Ashi</span>}
+          <span className="font-semibold text-ink-100">{coin}</span>
+          <span className="num text-ink-400">{spec.id}</span>
+          {prefs.type === 'heikin' && <span className="text-ink-500">Heikin-Ashi</span>}
           {/* On a narrow chart the four prices take a line of their own, under the name and the change. */}
-          <span className="num flex flex-wrap gap-x-2 text-chalk-200 @max-xl:order-last @max-xl:basis-full">
+          <span className="num flex flex-wrap gap-x-2 text-ink-200 @max-xl:order-last @max-xl:basis-full">
             <Price label="O">{px(bar?.o, precision)}</Price>
             <Price label="H">{px(bar?.h, precision)}</Price>
             <Price label="L">{px(bar?.l, precision)}</Price>
             <Price label="C">{px(bar?.c, precision)}</Price>
           </span>
-          <span className={cx('num', toneOf(change, 2, 'text-chalk-400'))}>{fmtPct(change, 2, true)}</span>
+          <span className={cx('num', toneOf(change, 2, 'text-ink-400'))}>{fmtPct(change, 2, true)}</span>
           {newest && <Countdown start={newest.t} spec={spec} />}
           {onPrice.length > 0 && (
             <button

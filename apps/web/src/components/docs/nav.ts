@@ -20,7 +20,7 @@ export const DOC_GROUPS: DocGroup[] = [
     ],
   },
   {
-    title: 'Cover',
+    title: 'Rescues and cover',
     items: [
       { id: 'rescues', label: 'How a rescue works' },
       { id: 'leverage', label: 'Leverage and cover' },
@@ -64,7 +64,7 @@ export const DOC_GROUPS: DocGroup[] = [
     ],
   },
   {
-    title: 'Before you rely on it',
+    title: 'Risks and questions',
     items: [
       { id: 'risks', label: 'Risks and limits' },
       { id: 'faq', label: 'FAQ' },

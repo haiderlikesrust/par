@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { BRAND } from '@app/shared';
+import { Tile } from '@/components/ui/tiles';
 import { KEEPER_URL } from '@/lib/env';
+import { WarnIcon } from '../icons';
 import { fracPct, roomAt, useDocMarket } from '../market';
 import {
   Bullets,
@@ -37,7 +39,7 @@ const ENDPOINTS: { path: string; returns: string }[] = [
   },
   {
     path: '/v1/token',
-    returns: 'Price, market value, volume, holders, the pool fee, and each tier’s threshold in tokens and dollars.',
+    returns: 'Price, market value, volume, holders, pump.fun’s current creator fee, and each tier’s threshold in tokens and dollars.',
   },
   {
     path: '/v1/wallet/{address}',
@@ -114,9 +116,8 @@ export function Api({ r }: { r: Rules }) {
   return (
     <DocSection
       id="api"
-      kicker="Reference"
       title="Public API"
-      lead="Everything the Rescue, Radar and Queue pages show comes from a read-only HTTP API. Anyone can call it."
+      lead="Everything the Rescue, Live and Refunds pages show comes from a read-only HTTP API. Anyone can call it."
     >
       <Code label="Base URL">{KEEPER_URL}</Code>
       <Bullets
@@ -142,7 +143,7 @@ export function Api({ r }: { r: Rules }) {
         caption="API endpoints"
         head={['GET', 'Returns']}
         rows={ENDPOINTS.map((e) => [
-          <code key="p" className="num text-[13px] text-signal">
+          <code key="p" className="mono text-[13px] text-iris-ink">
             {e.path}
           </code>,
           e.returns,
@@ -181,7 +182,7 @@ export function Glossary({ r }: { r: Rules }) {
   const tierNames = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : (names[0] ?? 'A tier');
 
   return (
-    <DocSection id="glossary" kicker="Reference" title="Glossary">
+    <DocSection id="glossary" title="Glossary">
       <Terms
         items={[
           {
@@ -218,7 +219,7 @@ export function Glossary({ r }: { r: Rules }) {
           },
           { term: 'Margin ratio', body: 'Maintenance margin divided by account value. Liquidation happens at 1.' },
           {
-            term: `${BRAND.name} line`,
+            term: 'Lift line',
             body: 'The point at which a rescue is tried. Marked on the terminal’s health meter, in its positions table and on its chart.',
           },
           { term: 'Notional', body: 'The dollar value of a position: size times price.' },
@@ -234,7 +235,7 @@ export function Glossary({ r }: { r: Rules }) {
           },
           {
             term: 'Rescue',
-            body: `A USDC top-up deposited into a trading account that has reached the ${BRAND.name} line.`,
+            body: `A USDC top-up deposited into a trading account that has reached the lift line.`,
           },
           {
             term: 'Room',
@@ -262,7 +263,7 @@ export function Risks({ r }: { r: Rules }) {
   const risks: { title: string; body: string }[] = [
     m.hasRefundOnly
       ? {
-          title: `At ${m.maxLeverage}× the pool refunds. It does not rescue.`,
+          title: 'Very high leverage is refund only',
           body: `A rescue needs room and about half a minute. Both exist up to a leverage setting of ${m.rescueCap}× on ${m.ratesFor}, and lower on large positions. Above that a position is refund only from the moment it opens.`,
         }
       : {
@@ -304,7 +305,7 @@ export function Risks({ r }: { r: Rules }) {
     },
     {
       title: 'A rescue does not fix the trade',
-      body: `A top-up buys room. If the price keeps moving against you, you are back on the ${BRAND.name} line, and once your rescues are used or the pool cannot help, you are liquidated and the top-ups go with the position.`,
+      body: `A top-up buys room. If the price keeps moving against you, you are back on the lift line, and once your rescues are used or the pool cannot help, you are liquidated and the top-ups go with the position.`,
     },
     {
       title: 'The pool can say no',
@@ -319,19 +320,25 @@ export function Risks({ r }: { r: Rules }) {
   return (
     <DocSection
       id="risks"
-      kicker="Before you rely on it"
       title="Risks and limits"
       lead="A pool like this is only worth relying on if its limits are stated up front. These are the ones known today."
     >
-      <ol className="grid gap-x-10 gap-y-8 md:grid-cols-2">
-        {risks.map((risk, i) => (
-          <li key={risk.title} className="border-t border-deep-600 pt-5">
-            <div className="num text-xs text-warn">{String(i + 1).padStart(2, '0')}</div>
-            <h3 className="mt-3 text-[15px] font-semibold text-chalk-100">{risk.title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-chalk-400">{risk.body}</p>
+      <Tile as="ul" pad="none" className="divide-y divide-paper-700/60 px-1.5">
+        {risks.map((risk) => (
+          <li key={risk.title} className="flex gap-3.5 px-3.5 py-4">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-butter text-butter-ink"
+            >
+              <WarnIcon size={14} />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[15px] font-semibold text-ink-100">{risk.title}</h3>
+              <p className="mt-1 text-[14px] leading-relaxed text-ink-400">{risk.body}</p>
+            </div>
           </li>
         ))}
-      </ol>
+      </Tile>
     </DocSection>
   );
 }
@@ -351,7 +358,7 @@ export function FaqSection({ r }: { r: Rules }) {
       : 'A position can be rescued within seconds of being opened.';
 
   return (
-    <DocSection id="faq" kicker="Before you rely on it" title="FAQ">
+    <DocSection id="faq" title="FAQ">
       <Faq
         items={[
           {
@@ -359,10 +366,10 @@ export function FaqSection({ r }: { r: Rules }) {
             a: `Yes. Cover applies to the trading account your wallet opens through ${BRAND.name}. The same wallet’s account on another Orderly front end is a different account, and the pool neither rescues nor refunds it.`,
           },
           {
-            q: `Am I covered at ${m.maxLeverage}×?`,
+            q: 'Am I covered at the highest leverage?',
             a: m.hasRefundOnly
               ? `For a refund, yes. For a rescue, no. A rescue is sent up to a leverage setting of ${m.rescueCap}× on ${m.ratesFor}, and lower on large positions. At ${m.maxLeverage}× a top-up could restore ${fracPct(top.restorable)} of room at most, so none is sent and a liquidation goes to the refund queue.`
-              : `Yes. At that setting a rescue is sent ${fracPct(top.line)} from liquidation and can restore ${fracPct(top.restorable)} of room at most, so a fast move often gets there first. A liquidation still goes to the refund queue.`,
+              : `Yes. At ${m.maxLeverage}× on ${m.ratesFor} a rescue is sent ${fracPct(top.line)} from liquidation and can restore ${fracPct(top.restorable)} of room at most, so a fast move often gets there first. A liquidation still goes to the refund queue.`,
           },
           {
             q: 'Do I need to stake, lock or register anything?',
@@ -431,7 +438,7 @@ export function FaqSection({ r }: { r: Rules }) {
           },
           {
             q: 'How long does a refund take?',
-            a: 'It depends on fee income and on what is ahead of you. The Queue page shows your place, what is still owed and how fast fees have reached the refund pool over the last week. There is no promised date.',
+            a: 'It depends on fee income and on what is ahead of you. The Refunds page shows your place, what is still owed and how fast fees have reached the refund pool over the last week. There is no promised date.',
           },
           {
             q: 'How big a position can the pool rescue?',

@@ -1,11 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import { BRAND } from '@app/shared';
+import { QueueIcon, RescueIcon, TradeIcon } from '@/components/ui/icons';
+import { Tile, type Tint } from '@/components/ui/tiles';
 import { coverStartText, rescuesText } from '@/lib/cover';
 import { fmtCompact, fmtUsdCompact } from '@/lib/format';
 import { coveredWords, fracPct, roomAt, useDocMarket } from '../market';
-import { B, Callout, DocSection, Ext, Facts, H3, Jump, P, Steps, docLinkClass } from '../parts';
+import { B, Callout, DocSection, Ext, Facts, H3, Jump, P, Steps, TileBadge, docLinkClass } from '../parts';
 import { noDollarCap, pct, share, trim, type Rules } from '../rules';
 
 export function Overview({ r }: { r: Rules }) {
@@ -14,13 +17,17 @@ export function Overview({ r }: { r: Rules }) {
   const uncapped = noDollarCap(r);
   const markets = coveredWords(m);
 
-  const pillars: { title: string; body: string }[] = [
+  const pillars: { title: string; body: string; tint: Tint; icon: ReactNode }[] = [
     {
       title: 'A terminal',
+      tint: 'sky',
+      icon: <TradeIcon size={16} />,
       body: `Long or short USDC perpetuals on Orderly’s order book, at up to ${m.maxLeverage}× on ${m.ratesFor}. Your collateral sits in your own Orderly account, opened by your Solana wallet.`,
     },
     {
       title: 'A rescue',
+      tint: 'iris',
+      icon: <RescueIcon size={16} />,
       body: m.roomRule
         ? `When a holder’s cross-margin account is ${pct(cfg.triggerBufferPct)} from liquidation, the pool deposits USDC into it. The money takes about half a minute to count, and it is only sent where the leverage setting leaves room for it${
             m.hasRefundOnly ? `: up to ${m.rescueCap}× on ${m.ratesFor}` : ''
@@ -29,6 +36,8 @@ export function Overview({ r }: { r: Rules }) {
     },
     {
       title: 'A refund',
+      tint: 'peach',
+      icon: <QueueIcon size={16} />,
       body: 'If a holder is liquidated anyway, the loss joins a queue. It is paid in USDC to the holder’s Solana wallet, first in, first out, as fees arrive.',
     },
   ];
@@ -36,31 +45,28 @@ export function Overview({ r }: { r: Rules }) {
   return (
     <DocSection
       id="overview"
-      kicker="Start here"
       title={`What ${BRAND.name} is`}
       lead={`${BRAND.name} is a trading terminal for perpetuals on Orderly, used with a Solana wallet, with a pool behind it that is paid for by fees. Hold ${BRAND.cashtag} in the wallet you trade with: the pool tries to add margin when a position runs close to liquidation, and queues a refund if it is liquidated anyway.`}
     >
-      <ul className="grid gap-px overflow-hidden rounded-lg border border-deep-700 bg-deep-700 md:grid-cols-3">
-        {pillars.map((p, i) => (
-          <li key={p.title} className="bg-deep-850 p-5">
-            <div className="num text-xs text-signal">0{i + 1}</div>
-            <h3 className="mt-4 text-base font-semibold text-chalk-100">{p.title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-chalk-400">{p.body}</p>
-          </li>
+      <ul className="grid gap-3 md:grid-cols-3">
+        {pillars.map((p) => (
+          <Tile as="li" key={p.title} tint={p.tint} pad="none" className="p-5">
+            <TileBadge tint={p.tint}>{p.icon}</TileBadge>
+            <h3 className="mt-4 text-[15px] font-semibold text-ink-100">{p.title}</h3>
+            <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-300">{p.body}</p>
+          </Tile>
         ))}
       </ul>
 
       <Callout tone="warn" title="Three limits to know first">
-        <ol className="space-y-2.5">
+        <ul className="space-y-2.5">
           <li>
             {m.hasRefundOnly ? (
               <>
-                <B>
-                  At {m.maxLeverage}× the pool refunds. It does not rescue.
-                </B>{' '}
-                A rescue needs room and about half a minute. Both exist up to {m.rescueCap}× on {m.ratesFor}, and
-                lower on large positions. Above that leverage setting a position is refund only from the moment it
-                opens. <Jump to="leverage">Leverage and cover</Jump> has the table.
+                <B>Very high leverage is refund only.</B> A rescue needs room and about half a minute. Both exist up
+                to {m.rescueCap}× on {m.ratesFor}, and lower on large positions. Above that leverage setting a
+                position is refund only from the moment it opens. <Jump to="leverage">Leverage and cover</Jump> has
+                the table.
               </>
             ) : (
               <>
@@ -77,15 +83,15 @@ export function Overview({ r }: { r: Rules }) {
           <li>
             <B>Refunds depend on fee income.</B> A quiet market pays slowly.
           </li>
-        </ol>
+        </ul>
         <p className="mt-3">
           The rest are in <Jump to="risks">Risks and limits</Jump>.
         </p>
       </Callout>
 
       <P>
-        The pool is paid for by fees. {BRAND.cashtag} trades on Meteora, which charges {pct(r.feePct)} on every
-        buy and sell, taken in SOL, and {BRAND.name} adds a small fee to trades on this terminal. Both end up as USDC
+        The pool is paid for by fees. {BRAND.cashtag} trades on pump.fun, which pays a creator fee of {pct(r.feePct)} on
+        every buy and sell, in SOL, and {BRAND.name} adds a small fee to trades on this terminal. Both end up as USDC
         in a public Solana wallet. Nothing is minted and nothing is borrowed: the pool only spends what it has
         received. More in <Jump to="pool">Where the money comes from</Jump>.
       </P>
@@ -101,7 +107,7 @@ export function Overview({ r }: { r: Rules }) {
           {
             label: 'A rescue fires at',
             value: `${pct(cfg.triggerBufferPct)} from liquidation`,
-            note: `Room left in the cross account, as a share of position size. This point is the ${BRAND.name} line.`,
+            note: `Room left in the cross account, as a share of position size. This point is the lift line.`,
             accent: true,
           },
           {
@@ -170,12 +176,13 @@ export function QuickStart({ r }: { r: Rules }) {
   return (
     <DocSection
       id="quick-start"
-      kicker="Start here"
       title="Quick start"
       lead="Two short lists: start trading, then get covered. Cover needs both halves: the tokens in your wallet, and a trading account opened here with that same wallet."
     >
-      <H3>Start trading</H3>
       <Steps
+        title="Start trading"
+        tint="sky"
+        icon={<TradeIcon size={15} />}
         items={[
           {
             title: 'Connect a Solana wallet',
@@ -221,18 +228,19 @@ export function QuickStart({ r }: { r: Rules }) {
         ]}
       />
 
-      <H3>Get covered</H3>
       <Steps
+        title="Get covered"
+        icon={<RescueIcon size={15} />}
         items={[
           {
             title: `Buy ${BRAND.cashtag} with the same wallet`,
             body: (
               <>
-                It trades against SOL on Meteora.{' '}
+                It trades against SOL on pump.fun.{' '}
                 {r.buyUrl ? (
                   <Ext href={r.buyUrl}>Buy {BRAND.cashtag}</Ext>
                 ) : (
-                  <span className="text-chalk-500">The buy link appears here when the token launches.</span>
+                  <span className="text-ink-500">The buy link appears here when the token launches.</span>
                 )}
               </>
             ),
@@ -273,7 +281,7 @@ export function QuickStart({ r }: { r: Rules }) {
         ]}
       />
 
-      <Callout title="One wallet, one account">
+      <Callout tone="rule" title="One wallet, one account">
         Tiers are read from the Solana wallet that holds {BRAND.cashtag}. Cover applies to the trading account that
         same wallet opened on {BRAND.name}. Tokens kept in another wallet or on an exchange do not count, and an
         account the wallet opened on another Orderly front end is a different account that the pool does not watch.

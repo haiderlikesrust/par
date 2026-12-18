@@ -9,14 +9,14 @@ const DOT: Record<StatusTone, string> = {
   ok: 'bg-up',
   warn: 'bg-warn',
   down: 'bg-down',
-  neutral: 'bg-chalk-500',
+  neutral: 'bg-ink-500',
 };
 
 const TEXT: Record<StatusTone, string> = {
-  ok: 'text-chalk-300',
+  ok: 'text-ink-300',
   warn: 'text-warn',
   down: 'text-down',
-  neutral: 'text-chalk-500',
+  neutral: 'text-ink-500',
 };
 
 /**

@@ -8,15 +8,18 @@ import type {
   ConfigResponse,
   DailyResponse,
   HealthResponse,
-  LaunchRequest,
-  LaunchResponse,
   LeadersResponse,
   PoolResponse,
   PositionsResponse,
+  ProfileRequest,
+  ProfileResponse,
+  ProfilesResponse,
   ProofResponse,
   QueueResponse,
   RescuesResponse,
+  SearchResponse,
   TokenResponse,
+  TradesResponse,
   WalletResponse,
 } from '@app/shared';
 import { KEEPER_URL } from './env';
@@ -196,7 +199,7 @@ export function hintKeeper(address: string): void {
   }).catch(() => undefined);
 }
 
-/** Whether the keeper knows its token yet, and whether the launch page may hand it one. */
+/** The coin's description and links as the keeper keeps them. */
 export function getCoin(): Promise<CoinResponse> {
   return get<CoinResponse>('/v1/coin');
 }
@@ -217,22 +220,87 @@ export async function sendCoin(body: CoinRequest): Promise<void> {
   throw new Error(json?.error?.message ?? `The keeper's API answered ${res.status}.`);
 }
 
-export function getLaunch(): Promise<LaunchResponse> {
-  return get<LaunchResponse>('/v1/launch');
+/* -------------------------------- explorer -------------------------------- */
+
+/** The keeper said there is no such profile: nobody has that name. */
+export class NobodyError extends Error {
+  constructor() {
+    super('Nobody has that name.');
+    this.name = 'NobodyError';
+  }
+}
+
+/** One wallet's profile and figures, by its name or its address. */
+export function getProfile(id: string): Promise<ProfileResponse> {
+  return fetch(`${KEEPER_URL}/v1/profile/${encodeURIComponent(id)}`, { headers: { accept: 'application/json' } }).then(async (res) => {
+    if (res.status === 404) throw new NobodyError();
+    if (!res.ok) throw new Error(`Keeper API ${res.status} on a profile`);
+    return (await res.json()) as ProfileResponse;
+  });
+}
+
+/** `fast`: asked every two seconds, while a save is with the keeper. */
+export function useProfile(id: string | undefined | null, fast = false) {
+  const key = id?.trim() || undefined;
+  return useKeeperQuery({
+    queryKey: ['keeper', 'profile', key],
+    queryFn: () => getProfile(key ?? ''),
+    enabled: !!key,
+    // A name nobody has will not appear by asking again at once.
+    retry: (count, error) => !(error instanceof NobodyError) && count < 2,
+    refetchInterval: fast ? 2_000 : SLOW,
+  });
+}
+
+/** Position changes the keeper recorded, newest first: of one wallet, or of everyone with no wallet named. */
+export function useTrades(address: string | null | undefined, limit = 50) {
+  const a = address?.trim() || null;
+  return useKeeperQuery({
+    queryKey: ['keeper', 'trades', a, limit],
+    queryFn: () => get<TradesResponse>(`/v1/trades?limit=${limit}${a ? `&address=${encodeURIComponent(a)}` : ''}`),
+    // Undefined: a wallet is wanted but not known yet. Null: everyone.
+    enabled: address !== undefined,
+    refetchInterval: FAST * 2,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useProfiles(limit = 12) {
+  return useKeeperQuery({
+    queryKey: ['keeper', 'profiles', limit],
+    queryFn: () => get<ProfilesResponse>(`/v1/profiles?limit=${limit}`),
+    refetchInterval: SLOW,
+  });
+}
+
+/** Who a search finds. Nothing is asked for fewer than two characters. */
+export function useSearch(q: string) {
+  const text = q.trim();
+  return useKeeperQuery({
+    queryKey: ['keeper', 'search', text],
+    queryFn: () => get<SearchResponse>(`/v1/search?q=${encodeURIComponent(text)}`),
+    enabled: text.length >= 2,
+    staleTime: FAST,
+    placeholderData: (prev) => prev,
+  });
 }
 
 /**
- * Hands a launch to the keeper: the token, its curve and the launching wallet's
- * signature of the message that names them. The keeper decides; this only asks.
- * Throws with the keeper's own sentence when it will not look at it.
+ * Sends a profile with the wallet's own signature. The keeper decides; this
+ * only asks. Throws with the keeper's own sentence when it will not look at it.
  */
-export async function sendLaunch(body: LaunchRequest): Promise<'checking' | 'saved'> {
-  const res = await fetch(`${KEEPER_URL}/v1/launch`, {
+export async function sendProfile(body: ProfileRequest): Promise<void> {
+  const res = await fetch(`${KEEPER_URL}/v1/profile`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
   });
-  const json = (await res.json().catch(() => null)) as { status?: string; error?: { message?: string } } | null;
-  if (!res.ok) throw new Error(json?.error?.message ?? `The keeper's API answered ${res.status}.`);
-  return json?.status === 'saved' ? 'saved' : 'checking';
+  if (res.ok) return;
+  const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  throw new Error(json?.error?.message ?? `The keeper's API answered ${res.status}.`);
+}
+
+/** One older page of trades, from a cursor a newer page gave. */
+export function getTrades(address: string | null, cursor: number, limit = 50): Promise<TradesResponse> {
+  return get<TradesResponse>(`/v1/trades?limit=${limit}&cursor=${cursor}${address ? `&address=${encodeURIComponent(address)}` : ''}`);
 }

@@ -178,7 +178,7 @@ export function Popover({
             tabIndex={-1}
             onKeyDown={onPanelKey}
             style={{ left: at.left, top: at.top, width: at.width, maxHeight: at.maxHeight }}
-            className="animate-rise fixed z-[48] overflow-y-auto rounded-md border border-deep-600 bg-deep-850 p-1 shadow-pop outline-none"
+            className="animate-rise fixed z-[48] overflow-y-auto rounded-[18px] border border-paper-700/80 bg-paper-850 p-1.5 shadow-pop outline-none"
           >
             <CloseContext value={close}>{children}</CloseContext>
           </div>,
@@ -193,6 +193,7 @@ export function MenuItem({
   children,
   hint,
   checked,
+  toggle,
   disabled,
   onSelect,
 }: {
@@ -202,6 +203,8 @@ export function MenuItem({
   hint?: ReactNode;
   /** Set for one of several choices: true marks the chosen one. Leave out for a plain action. */
   checked?: boolean;
+  /** True when `checked` is a thing on its own switched on or off, not one of several choices. */
+  toggle?: boolean;
   disabled?: boolean;
   /** What choosing it does. The menu closes afterwards. */
   onSelect: () => void;
@@ -210,7 +213,7 @@ export function MenuItem({
   return (
     <button
       type="button"
-      role={checked == null ? 'menuitem' : 'menuitemradio'}
+      role={checked == null ? 'menuitem' : toggle ? 'menuitemcheckbox' : 'menuitemradio'}
       aria-checked={checked}
       disabled={disabled}
       onClick={() => {
@@ -218,25 +221,25 @@ export function MenuItem({
         close();
       }}
       className={cx(
-        'flex h-9 w-full items-center gap-2 rounded-xs px-2.5 text-left text-[13px] transition-colors',
-        'hover:bg-deep-750 focus-visible:bg-deep-750 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
-        checked ? 'text-chalk-100' : 'text-chalk-200',
+        'flex h-9 w-full items-center gap-2.5 rounded-[12px] px-3 text-left text-[13px] transition-colors',
+        'hover:bg-paper-750 focus-visible:bg-paper-750 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
+        checked ? 'text-ink-100' : 'text-ink-200',
       )}
     >
-      {icon != null && <span className={cx('flex shrink-0', checked ? 'text-chalk-100' : 'text-chalk-400')}>{icon}</span>}
+      {icon != null && <span className={cx('flex shrink-0', checked ? 'text-ink-100' : 'text-ink-400')}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint != null && <span className="shrink-0 text-[11px] text-chalk-500">{hint}</span>}
-      {checked && <CheckIcon size={14} className="shrink-0 text-chalk-100" />}
+      {hint != null && <span className="shrink-0 text-[11px] text-ink-500">{hint}</span>}
+      {checked && <CheckIcon size={14} className="shrink-0 text-ink-100" />}
     </button>
   );
 }
 
 export function MenuDivider() {
-  return <div role="separator" className="my-1 h-px bg-deep-700" />;
+  return <div role="separator" className="mx-3 my-1.5 h-px rounded-full bg-paper-700/60" />;
 }
 
 export function MenuHeading({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-chalk-500">{children}</div>;
+  return <div className="px-3 pt-2 pb-1 text-[11.5px] font-medium text-ink-500">{children}</div>;
 }
 
 /**
@@ -256,7 +259,7 @@ export function NumberField({
   onCommit: (value: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-1.5 text-[11px] text-chalk-500">
+    <label className="flex items-center gap-1.5 text-[11px] text-ink-500">
       <span>{label}</span>
       <input
         type="number"
@@ -280,7 +283,7 @@ export function NumberField({
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
         }}
-        className="num h-7 w-[3.25rem] rounded-xs border border-deep-600 bg-deep-900 px-1.5 text-right text-[12px] text-chalk-100 focus:border-signal focus:outline-none"
+        className="num h-7 w-[3.5rem] rounded-full bg-paper-750 px-2.5 text-right text-[12px] text-ink-100 transition-[background-color,box-shadow] focus:bg-paper-850 focus:ring-2 focus:ring-brand/30 focus:outline-none"
       />
     </label>
   );
@@ -299,7 +302,7 @@ export function Choice<T extends string>({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex rounded-xs bg-deep-900 p-0.5">
+    <div role="group" aria-label={label} className="flex rounded-full bg-paper-750 p-0.5">
       {options.map((o) => (
         <button
           key={o.id}
@@ -307,8 +310,8 @@ export function Choice<T extends string>({
           aria-pressed={o.id === value}
           onClick={() => onChange(o.id)}
           className={cx(
-            'h-6 rounded-[4px] px-1.5 text-[11px] font-medium transition-colors',
-            o.id === value ? 'bg-deep-700 text-chalk-100' : 'text-chalk-500 hover:text-chalk-200',
+            'h-6 rounded-full px-2 text-[11px] font-medium transition-colors',
+            o.id === value ? 'bg-paper-850 text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-200',
           )}
         >
           {o.label}

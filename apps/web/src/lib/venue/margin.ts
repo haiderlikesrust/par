@@ -5,7 +5,7 @@ import { needsRescue, type CrossSnapshot, type ProtectionConfig } from '@app/sha
  *
  *   calm  more room than a rescue would restore
  *   near  less room than that, but not yet at the line
- *   line  at or past the Mayday line: the point a rescue is tried at
+ *   line  at or past the lift line: the point a rescue is tried at
  */
 export type MarginAlarm = 'calm' | 'near' | 'line';
 

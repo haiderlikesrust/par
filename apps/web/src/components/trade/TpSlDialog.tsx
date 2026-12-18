@@ -12,9 +12,9 @@ import { cleanAmount, pnlAt, stopPastLiquidation, triggerProblem } from '@/lib/v
 
 function Line({ label, children, tone }: { label: string; children: ReactNode; tone?: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-xs">
-      <span className="text-chalk-500">{label}</span>
-      <span className={cx('num', tone ?? 'text-chalk-200')}>{children}</span>
+    <div className="flex items-center justify-between gap-3 text-[12.5px]">
+      <span className="text-ink-500">{label}</span>
+      <span className={cx('num', tone ?? 'text-ink-200')}>{children}</span>
     </div>
   );
 }
@@ -37,13 +37,13 @@ function PriceField({
 }) {
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="eyebrow !text-[9.5px]">{label}</span>
-        <span className={cx('num text-[11px]', estimate == null ? 'text-chalk-500' : toneOf(estimate, 2, 'text-chalk-400'))}>
+      <div className="mb-1.5 flex items-center justify-between px-1">
+        <span className="text-[12px] font-medium text-ink-500">{label}</span>
+        <span className={cx('num text-[11.5px]', estimate == null ? 'text-ink-500' : toneOf(estimate, 2, 'text-ink-400'))}>
           {estimate == null ? 'Not set' : `≈ ${fmtUsd(estimate, { sign: true })}`}
         </span>
       </div>
-      <div className="flex h-10 items-center rounded-sm border border-deep-600 bg-deep-900 pr-1 pl-3 transition-colors focus-within:border-signal">
+      <div className="flex h-12 items-center rounded-[14px] bg-paper-750 pr-1.5 pl-3.5 transition-[background-color,box-shadow] focus-within:bg-paper-850 focus-within:ring-2 focus-within:ring-brand/30">
         <input
           inputMode="decimal"
           autoComplete="off"
@@ -52,13 +52,13 @@ function PriceField({
           placeholder="No price"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="num min-w-0 flex-1 bg-transparent text-[15px] text-chalk-100 placeholder:text-chalk-500 focus:outline-none"
+          className="num min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink-100 placeholder:font-normal placeholder:text-ink-500 focus:outline-none"
         />
         {value && (
           <button
             type="button"
             onClick={onClear}
-            className="h-8 rounded-xs px-2 text-xs text-chalk-400 hover:bg-deep-750 hover:text-chalk-100"
+            className="h-9 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-paper-850 hover:text-ink-100 hover:shadow-soft"
           >
             Clear
           </button>
@@ -159,12 +159,12 @@ function Body({ p, onClose }: { p: LivePosition; onClose: () => void }) {
 
   return (
     <div>
-      <p className="text-[13px] leading-relaxed text-chalk-400">
+      <p className="text-[13px] leading-relaxed text-ink-400">
         For the whole position: {long ? 'long' : 'short'} {fmtSize(size, p.rules?.sizeDecimals ?? 4)} {p.coin}. When the mark
         price reaches one, Orderly closes the position at market.
       </p>
 
-      <div className="mt-4 space-y-2">
+      <div className="mt-4 space-y-2 rounded-[16px] bg-paper-750/70 px-3.5 py-3">
         <Line label="Entry price">{fmtPx(p.entryPx, dp)}</Line>
         <Line label="Mark price">{fmtPx(p.markPx, dp)}</Line>
         <Line label="Liquidation price" tone="text-down">
@@ -172,7 +172,7 @@ function Body({ p, onClose }: { p: LivePosition; onClose: () => void }) {
         </Line>
       </div>
 
-      <div className="mt-4 space-y-3 border-t border-deep-700 pt-4">
+      <div className="mt-5 space-y-3">
         <PriceField
           label="Take profit"
           value={tp}
@@ -191,12 +191,12 @@ function Body({ p, onClose }: { p: LivePosition; onClose: () => void }) {
       </div>
 
       {pastLiq && (
-        <p className="mt-3 border-l-2 border-warn/60 py-0.5 pl-3 text-xs leading-relaxed text-chalk-300">
+        <p className="mt-3 rounded-[16px] bg-butter px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-200">
           This stop is past the liquidation price, so the position would be liquidated before the stop is reached.
         </p>
       )}
 
-      <p className="mt-3 text-xs leading-relaxed text-chalk-500">
+      <p className="mt-3 px-1 text-[12px] leading-relaxed text-ink-500">
         The figures are before fees and funding. A market close fills at what the book offers, so a fast move can fill
         worse than the price set here.
       </p>

@@ -8,6 +8,7 @@ import { BRAND, imrFor, mmrFor, rescueLeverageCap, triggerBufferOf, type WalletR
 import { Button } from '@/components/ui/Button';
 import { ChevronDown } from '@/components/ui/icons';
 import { Segmented } from '@/components/ui/primitives';
+import { Tile } from '@/components/ui/tiles';
 import { ConnectModal } from '@/components/wallet/ConnectButton';
 import { cx, fmtPct, fmtPx, fmtSize, fmtUsd, toneOf } from '@/lib/format';
 import { hintKeeper } from '@/lib/keeper';
@@ -50,6 +51,10 @@ function floorToStep(value: number, step: number, decimals: number): string {
   return (steps * step).toFixed(decimals);
 }
 
+/** A soft well for a figure: no outline, a ring of the accent while it is being typed in. */
+const WELL =
+  'flex items-center rounded-[14px] bg-paper-750 transition-[background-color,box-shadow] focus-within:bg-paper-850 focus-within:ring-2 focus-within:ring-brand/30';
+
 function Field({
   label,
   suffix,
@@ -64,11 +69,11 @@ function Field({
   // Not a <label>: the box also holds a button, and a label would hand its click to the input. The input names itself.
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="eyebrow !text-[9.5px]">{label}</span>
+      <div className="mb-1.5 flex items-center justify-between px-1">
+        <span className="text-[12px] font-medium text-ink-500">{label}</span>
         {aside}
       </div>
-      <div className="flex h-10 items-center rounded-sm border border-deep-600 bg-deep-900 pr-1 pl-3 transition-colors focus-within:border-signal">
+      <div className={cx(WELL, 'h-12 pr-1.5 pl-3.5')}>
         {children}
         {suffix}
       </div>
@@ -78,14 +83,33 @@ function Field({
 
 function Line({ label, children, tone }: { label: ReactNode; children: ReactNode; tone?: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-xs">
-      <span className="text-chalk-500">{label}</span>
-      <span className={cx('num', tone ?? 'text-chalk-200')}>{children}</span>
+    <div className="flex items-center justify-between gap-3 text-[12.5px]">
+      <span className="text-ink-500">{label}</span>
+      <span className={cx('num', tone ?? 'text-ink-200')}>{children}</span>
     </div>
   );
 }
 
-const INPUT = 'num min-w-0 flex-1 bg-transparent text-[15px] text-chalk-100 placeholder:text-chalk-500 focus:outline-none';
+const INPUT = 'num min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink-100 placeholder:text-ink-500 focus:outline-none';
+
+/** A small button inside a well: it rises to white under the pointer. */
+const WELL_BUTTON =
+  'h-9 shrink-0 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-paper-850 hover:text-ink-100 hover:shadow-soft';
+
+/** An arrow up or down, for the two sides. */
+function SideArrow({ up }: { up: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path
+        d={up ? 'M3.5 9.5 10 3M5 3h5v5' : 'M3.5 4.5 10 11M5 11h5V6'}
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export function OrderForm({
   symbol,
@@ -96,7 +120,10 @@ export function OrderForm({
   positions,
   prefill,
   onDeposit,
+  className,
 }: {
+  /** Where the tile sits in the screen's layout. */
+  className?: string;
   symbol: string;
   rules: MarketRules;
   /** The pool's rules: where rescues start and where they stop. */
@@ -262,7 +289,7 @@ export function OrderForm({
         <Button variant="primary" size="lg" block loading={account.enabling} onClick={() => void account.enable()}>
           Enable trading
         </Button>
-        <p className="mt-2.5 text-xs leading-relaxed text-chalk-500">
+        <p className="mt-2.5 text-xs leading-relaxed text-ink-500">
           {account.stage === 'no-account' ? 'Two signatures' : 'One signature'} in your wallet. No transaction and no
           fee. {account.stage === 'no-account' ? 'They open your Orderly account and create' : 'It creates'} a trading
           key kept in this browser: it can place and cancel orders, and cannot withdraw.
@@ -291,67 +318,75 @@ export function OrderForm({
   }
 
   return (
-    <section aria-label="Place an order" className="p-3.5">
-      <div className="flex items-center justify-between">
+    <Tile as="section" aria-label="Place an order" pad="none" className={cx('p-4 xl:p-5', className)}>
+      <div className="flex items-center justify-between gap-3">
         <button
           onClick={() => setLeverageOpen(true)}
           aria-haspopup="dialog"
           aria-label={`Margin mode and leverage: ${mode}${lev ? `, ${lev}×` : ''}. Change`}
-          className="group inline-flex h-8 items-center gap-2 rounded-sm border border-deep-600 bg-deep-800 pr-2 pl-2.5 text-[12px] transition-colors hover:border-deep-500"
+          className="group inline-flex h-8 items-center gap-1.5 rounded-full bg-paper-750 pr-2 pl-3 text-[12.5px] transition-colors hover:bg-paper-700"
         >
-          <span className="font-medium text-chalk-300 capitalize">{mode}</span>
-          <span className="h-3 w-px bg-deep-600" />
-          <span className="num text-chalk-100">{lev ? `${lev}×` : `to ${rules.maxLeverage}×`}</span>
-          <ChevronDown size={13} className="text-chalk-500 group-hover:text-chalk-200" />
+          <span className="font-medium text-ink-300 capitalize">{mode}</span>
+          <span aria-hidden="true" className="text-ink-500">
+            ·
+          </span>
+          <span className="num font-semibold text-ink-100">{lev ? `${lev}×` : `to ${rules.maxLeverage}×`}</span>
+          <ChevronDown size={13} className="text-ink-500 group-hover:text-ink-200" />
         </button>
-        <span className="text-right text-[11px] leading-tight text-chalk-500">
+        <span className="min-w-0 text-right text-[12px] leading-tight text-ink-500">
           Available
-          <span className="num ml-1.5 text-chalk-200">{ready ? fmtUsd(entry.freeCollateral) : '—'}</span>
+          <span className="num ml-1.5 font-medium text-ink-100">{ready ? fmtUsd(entry.freeCollateral) : '—'}</span>
         </span>
       </div>
 
-      <Segmented
-        className="mt-3"
-        value={side}
-        onChange={(s) => {
-          setError(null);
-          setValue('side', s === 'buy' ? OrderSide.BUY : OrderSide.SELL);
-        }}
-        options={[
-          { id: 'buy', label: 'Buy / Long', tone: 'up' },
-          { id: 'sell', label: 'Sell / Short', tone: 'down' },
-        ]}
-      />
-
-      <div className="mt-3 flex items-center gap-1 border-b border-deep-700">
+      {/* Long or short: a pill with two halves, the chosen one washed in its own colour. */}
+      <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-paper-750 p-1">
         {(
           [
-            { id: OrderType.MARKET, label: 'Market' },
-            { id: OrderType.LIMIT, label: 'Limit' },
+            { id: 'buy', label: 'Buy / Long' },
+            { id: 'sell', label: 'Sell / Short' },
           ] as const
-        ).map((t) => {
-          const active = order.order_type === t.id;
+        ).map((o) => {
+          const active = side === o.id;
           return (
             <button
-              key={t.id}
+              key={o.id}
+              type="button"
               aria-pressed={active}
               onClick={() => {
                 setError(null);
-                if (t.id === OrderType.MARKET) setValues({ order_type: t.id, order_price: '' });
-                else setValues({ order_type: t.id, order_price: mark ? mark.toFixed(rules.pxDecimals) : '' });
+                setValue('side', o.id === 'buy' ? OrderSide.BUY : OrderSide.SELL);
               }}
               className={cx(
-                '-mb-px h-8 border-b-2 px-2.5 text-[13px] font-medium transition-colors',
-                active ? 'border-signal text-chalk-100' : 'border-transparent text-chalk-500 hover:text-chalk-200',
+                'inline-flex h-10 items-center justify-center gap-1.5 rounded-full text-[14px] font-semibold transition-colors',
+                !active && 'text-ink-500 hover:text-ink-200',
+                active && o.id === 'buy' && 'bg-up-900 text-up shadow-soft',
+                active && o.id === 'sell' && 'bg-down-900 text-down shadow-soft',
               )}
             >
-              {t.label}
+              <SideArrow up={o.id === 'buy'} />
+              {o.label}
             </button>
           );
         })}
       </div>
 
-      <div className="mt-3 space-y-3">
+      <Segmented<OrderType.MARKET | OrderType.LIMIT>
+        className="mt-3"
+        // Neither is lit for any other kind of order, as before: the cast only satisfies the type.
+        value={order.order_type as OrderType.MARKET | OrderType.LIMIT}
+        onChange={(t) => {
+          setError(null);
+          if (t === OrderType.MARKET) setValues({ order_type: t, order_price: '' });
+          else setValues({ order_type: t, order_price: mark ? mark.toFixed(rules.pxDecimals) : '' });
+        }}
+        options={[
+          { id: OrderType.MARKET, label: 'Market' },
+          { id: OrderType.LIMIT, label: 'Limit' },
+        ]}
+      />
+
+      <div className="mt-4 space-y-3">
         {isLimit && (
           <Field
             label="Price"
@@ -359,7 +394,7 @@ export function OrderForm({
               <button
                 type="button"
                 onClick={() => mark && setValue('order_price', mark.toFixed(rules.pxDecimals))}
-                className="h-8 rounded-xs px-2 text-xs text-chalk-400 hover:bg-deep-750 hover:text-chalk-100"
+                className={WELL_BUTTON}
               >
                 Mark
               </button>
@@ -384,7 +419,7 @@ export function OrderForm({
           label="Size"
           aside={
             ready && entry.maxQty > 0 ? (
-              <span className="num text-[11px] text-chalk-500">
+              <span className="num text-[11.5px] text-ink-500">
                 Max {fmtSize(entry.maxQty, rules.sizeDecimals)} {rules.coin}
               </span>
             ) : undefined
@@ -394,7 +429,7 @@ export function OrderForm({
               type="button"
               onClick={() => setUnit((u) => (u === 'coin' ? 'usd' : 'coin'))}
               title="Switch between coin and dollars"
-              className="h-8 rounded-xs px-2 text-xs font-medium text-chalk-300 hover:bg-deep-750 hover:text-chalk-100"
+              className={cx(WELL_BUTTON, 'text-ink-300')}
             >
               {unit === 'coin' ? rules.coin : 'USDC'} ⇄
             </button>
@@ -418,15 +453,15 @@ export function OrderForm({
               type="button"
               disabled={!ready || !(entry.maxQty > 0)}
               onClick={() => setShare(s)}
-              className="num h-7 rounded-xs border border-deep-600 text-[11px] text-chalk-400 transition-colors hover:border-deep-500 hover:text-chalk-100 disabled:opacity-40 disabled:hover:border-deep-600 disabled:hover:text-chalk-400"
+              className="num h-8 rounded-full bg-paper-750 text-[12px] font-medium text-ink-400 transition-colors hover:bg-paper-700 hover:text-ink-100 disabled:opacity-45 disabled:hover:bg-paper-750 disabled:hover:text-ink-400"
             >
               {s === 1 ? 'Max' : `${s * 100}%`}
             </button>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-chalk-400 select-none">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-ink-400 select-none">
             <input
               type="checkbox"
               checked={!!order.reduce_only}
@@ -435,14 +470,14 @@ export function OrderForm({
                 if (e.target.checked && (exits.open || exits.tp || exits.sl)) dropExits();
                 setValue('reduce_only', e.target.checked);
               }}
-              className="h-3.5 w-3.5 accent-[var(--color-signal)]"
+              className="h-3.5 w-3.5 accent-[var(--color-brand)]"
             />
             Reduce only
           </label>
           <label
             className={cx(
-              'flex items-center gap-2 text-xs select-none',
-              order.reduce_only ? 'cursor-not-allowed text-chalk-500' : 'cursor-pointer text-chalk-400',
+              'flex items-center gap-2 text-[12.5px] select-none',
+              order.reduce_only ? 'cursor-not-allowed text-ink-500' : 'cursor-pointer text-ink-400',
             )}
             title={order.reduce_only ? 'A reduce-only order opens nothing to protect.' : undefined}
           >
@@ -457,7 +492,7 @@ export function OrderForm({
                 if (e.target.checked) setExits((x) => ({ ...x, open: true }));
                 else dropExits();
               }}
-              className="h-3.5 w-3.5 accent-[var(--color-signal)]"
+              className="h-3.5 w-3.5 accent-[var(--color-brand)]"
             />
             Take profit / Stop loss
           </label>
@@ -472,16 +507,16 @@ export function OrderForm({
                   { leg: 'sl', label: 'Stop loss', value: exits.sl, pnl: slPnl },
                 ] as const
               ).map((f) => (
-                <div key={f.leg}>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="eyebrow !text-[9.5px]">{f.label}</span>
+                <div key={f.leg} className="min-w-0">
+                  <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+                    <span className="text-[12px] font-medium whitespace-nowrap text-ink-500">{f.label}</span>
                     {f.pnl != null && (
-                      <span className={cx('num truncate text-[11px]', toneOf(f.pnl, 2, 'text-chalk-400'))}>
+                      <span className={cx('num truncate text-[11.5px]', toneOf(f.pnl, 2, 'text-ink-400'))}>
                         ≈ {fmtUsd(f.pnl, { sign: true })}
                       </span>
                     )}
                   </div>
-                  <div className="flex h-10 items-center rounded-sm border border-deep-600 bg-deep-900 px-3 transition-colors focus-within:border-signal">
+                  <div className={cx(WELL, 'h-11 px-3.5')}>
                     <input
                       inputMode="decimal"
                       autoComplete="off"
@@ -495,7 +530,7 @@ export function OrderForm({
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-chalk-500">
+            <p className="mt-2 px-1 text-[12px] leading-relaxed text-ink-500">
               {exitHint ? (
                 <span className="text-warn">{exitHint}</span>
               ) : stopTooFar ? (
@@ -513,7 +548,7 @@ export function OrderForm({
         )}
       </div>
 
-      <div className="mt-4 space-y-2 border-t border-deep-700 pt-3.5">
+      <div className="mt-5 space-y-2 px-1">
         <Line label="Order value">{value > 0 ? fmtUsd(value) : '—'}</Line>
         <Line label="Margin needed">{marginNeeded != null ? fmtUsd(marginNeeded) : '—'}</Line>
         <Line label="Est. liquidation price" tone={entry.estLiqPrice ? 'text-down' : undefined}>
@@ -527,18 +562,18 @@ export function OrderForm({
         )}
       </div>
 
-      {/* What the pool would do for a position opened like this. */}
+      {/* What the pool would do for a position opened like this: iris where a rescue reaches, butter where only a refund does. */}
       <div
         className={cx(
-          'mt-3.5 border-l-2 py-0.5 pl-3 text-xs leading-relaxed',
-          !holder ? 'border-deep-500 text-chalk-400' : rescuable ? 'border-up/70 text-chalk-300' : 'border-warn/60 text-chalk-400',
+          'mt-4 rounded-[16px] px-3.5 py-3 text-[12.5px] leading-relaxed',
+          !holder ? 'bg-paper-750 text-ink-400' : rescuable ? 'bg-iris text-ink-300' : 'bg-butter text-ink-300',
         )}
       >
         {!account.address ? (
           <>
             Holders of {BRAND.cashtag} are covered here: a rescue when a position runs close to liquidation, and a
             refund if it is liquidated anyway.{' '}
-            <Link href="/rescue" className="text-chalk-200 underline decoration-deep-500 underline-offset-4 hover:decoration-signal">
+            <Link href="/rescue" className="font-medium text-ink-200 underline decoration-paper-500 underline-offset-4 hover:decoration-brand">
               How cover works
             </Link>
           </>
@@ -547,7 +582,7 @@ export function OrderForm({
         ) : !holder ? (
           <>
             This wallet has no cover right now.{' '}
-            <Link href="/rescue" className="text-chalk-200 underline decoration-deep-500 underline-offset-4 hover:decoration-signal">
+            <Link href="/rescue" className="font-medium text-ink-200 underline decoration-paper-500 underline-offset-4 hover:decoration-brand">
               See why
             </Link>
           </>
@@ -555,14 +590,14 @@ export function OrderForm({
           <>Isolated margin: this position would not be rescued. A liquidation joins the refund queue.</>
         ) : rescuable ? (
           <>
-            <span className="text-up">Rescue and refund.</span> At {lev}× the pool can add margin{' '}
+            <span className="font-semibold text-iris-ink">Rescue and refund.</span> At {lev}× the pool can add margin{' '}
             {pct(lineAt * 100)} before liquidation
             {lineNear ? `, and put back ${pct(restorable * 100)} of room at most. A fast move gets there first` : ''}. Best effort, never
             a guarantee.
           </>
         ) : (
           <>
-            <span className="text-warn">Refund only.</span> Above {cap}× there is no room for a rescue here. A
+            <span className="font-semibold text-butter-ink">Refund only.</span> Above {cap}× there is no room for a rescue here. A
             liquidation joins the refund queue.
           </>
         )}
@@ -592,6 +627,6 @@ export function OrderForm({
         canChange={ready}
       />
       <ConnectModal open={connectOpen} onClose={() => setConnectOpen(false)} />
-    </section>
+    </Tile>
   );
 }

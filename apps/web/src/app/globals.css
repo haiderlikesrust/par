@@ -1,67 +1,101 @@
 @import "tailwindcss";
 
 /*
- * Mayday design tokens.
+ * Liftd design tokens.
  *
- * The look is a quiet control room: soft blue-black surfaces (`deep`) that
- * sit close to each other in tone, cool white text (`chalk`), and one accent,
- * international orange (`signal`), the colour of a distress flag. Signal means
- * "this is Mayday speaking": the brand, the thing to press, the line where the
- * pool steps in. It is never used for profit or loss, which keep their own
- * green (`up`) and red (`down`).
+ * Soft and light: warm paper (`paper`) instead of a dark room, ink-dark text
+ * (`ink`), and one calm accent, iris (`brand`). Brand means "this is Liftd":
+ * the logo, the thing to press, the line where the pool lifts a position. It
+ * is never used for profit or loss, which keep their own green (`up`) and
+ * red (`down`).
  *
- * Soft and plain: rounded corners, flat surfaces, hairlines only where two
- * things must be told apart, and no decoration that carries no meaning.
+ * The scales are named by role, not by lightness:
+ *   paper-950  sunken wells, the footer
+ *   paper-900  the page
+ *   paper-850  a card (white)
+ *   paper-800  a card under the pointer
+ *   paper-750  a soft fill: chips, rows, the current tab
+ *   paper-700  a hairline
+ *   paper-600  a firmer line, rails, scroll thumbs
+ *   paper-500  the faintest marks
+ *   ink-100 … ink-500  from headline to whisper
+ *
+ * Plain on purpose: rounded corners, white cards that sit on the page with a
+ * faint shadow, hairlines only where two things must be told apart, and no
+ * decoration that carries no meaning.
  */
 @theme {
-  --color-deep-950: #090c12;
-  --color-deep-900: #0d1118;
-  --color-deep-850: #12171f;
-  --color-deep-800: #171d27;
-  --color-deep-750: #1c2330;
-  --color-deep-700: #212937;
-  --color-deep-600: #2c3647;
-  --color-deep-500: #404d63;
+  --color-paper-950: #efece6;
+  --color-paper-900: #f7f5f1;
+  --color-paper-850: #ffffff;
+  --color-paper-800: #fbfaf8;
+  --color-paper-750: #f3f1ec;
+  --color-paper-700: #ebe7e0;
+  --color-paper-600: #ddd8cf;
+  --color-paper-500: #c6bfb3;
 
-  --color-chalk-100: #eef1f6;
-  --color-chalk-200: #d7dde7;
-  --color-chalk-300: #b5bfcd;
-  --color-chalk-400: #929db0;
-  --color-chalk-500: #7c89a0;
+  --color-ink-100: #1f1c18;
+  --color-ink-200: #37332d;
+  --color-ink-300: #54504a;
+  --color-ink-400: #6f695f;
+  --color-ink-500: #7f796e;
 
-  --color-signal: #ff5a1f;
-  --color-signal-400: #ff7d4d;
-  --color-signal-600: #e2470f;
-  --color-signal-900: #2b1309;
-  --color-signal-ink: #1c0a02;
+  --color-brand: #5b5bd6;
+  /* The accent under the pointer, and as text on its own tint. */
+  --color-brand-400: #4c4cca;
+  --color-brand-600: #4040b6;
+  --color-brand-900: #eeeefb;
+  --color-brand-ink: #ffffff;
 
-  --color-up: #2fd9a4;
-  --color-up-900: #06261d;
-  --color-up-ink: #02140e;
-  --color-down: #ff4d6d;
-  --color-down-900: #2b0c15;
-  --color-warn: #ffc233;
-  --color-warn-900: #2b2006;
+  --color-up: #0f8456;
+  --color-up-900: #e5f3eb;
+  --color-up-ink: #ffffff;
+  --color-down: #cf3b54;
+  --color-down-900: #fbe9ec;
+  --color-warn: #a2670c;
+  --color-warn-900: #fbf1dc;
 
-  --color-bronze: #d9925f;
-  --color-silver: #cdd5dc;
-  --color-gold: #f5c84c;
+  --color-bronze: #a3653a;
+  --color-silver: #6f7a87;
+  --color-gold: #9c7712;
 
-  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-plex-mono), ui-monospace, "SF Mono", Menlo, monospace;
-  --font-display: var(--font-headline), var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  /*
+   * Pastel tints, for tiles that group one kind of thing: a soft wash behind
+   * the tile and a deeper ink of the same hue for its icon and label. They
+   * carry no meaning of their own beyond telling tiles apart; profit and loss
+   * stay `up` and `down`.
+   */
+  --color-iris: #eeeefb;
+  --color-iris-ink: #4c4cca;
+  --color-peach: #fcede2;
+  --color-peach-ink: #a9552a;
+  --color-mint: #e3f2e9;
+  --color-mint-ink: #1d7449;
+  --color-sky: #e5eef9;
+  --color-sky-ink: #33639f;
+  --color-butter: #f8f0d5;
+  --color-butter-ink: #85620f;
+  --color-rose: #fae8ec;
+  --color-rose-ink: #b2374d;
 
-  /* Clearly rounded: small things read as pills, cards as soft tiles. */
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
 
-  /* Shadows are wide and faint. Nothing glows. */
-  --shadow-pop: 0 28px 70px -28px rgb(0 0 0 / 0.65);
-  --shadow-signal: 0 10px 30px -14px rgb(255 90 31 / 0.35);
-  --shadow-surface: 0 18px 40px -34px rgb(0 0 0 / 0.55);
+  /* Generous corners: small things are pills, cards are soft tiles. */
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
+  /* A bento tile. */
+  --radius-tile: 24px;
+
+  /* Shadows are wide, warm and faint: a card rests on the page, it does not float off it. */
+  --shadow-pop: 0 24px 64px -20px rgb(56 44 30 / 0.22), 0 2px 6px rgb(56 44 30 / 0.05);
+  --shadow-brand: 0 10px 26px -12px rgb(91 91 214 / 0.55);
+  --shadow-surface: 0 1px 2px rgb(56 44 30 / 0.04), 0 10px 30px -18px rgb(56 44 30 / 0.16);
+  --shadow-soft: 0 1px 2px rgb(56 44 30 / 0.05);
 
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
   --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -69,9 +103,8 @@
   --animate-flash-down: flash-down 0.6s ease-out;
   --animate-marquee: marquee 60s linear infinite;
   --animate-flow: flow 1.4s linear infinite;
-  --animate-sweep: sweep 6s linear infinite;
   --animate-ping-ring: ping-ring 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
-  --animate-blink: blink 1.6s steps(2, jump-none) infinite;
+  --animate-float: float 6s ease-in-out infinite;
 
   @keyframes pulse-soft {
     0%, 100% { opacity: 1; }
@@ -91,77 +124,59 @@
     to { stroke-dashoffset: 0; }
   }
   @keyframes flash-up {
-    from { background-color: rgb(47 217 164 / 0.22); }
+    from { background-color: rgb(15 132 86 / 0.14); }
     to { background-color: transparent; }
   }
   @keyframes flash-down {
-    from { background-color: rgb(255 77 109 / 0.22); }
+    from { background-color: rgb(207 59 84 / 0.14); }
     to { background-color: transparent; }
-  }
-  /* The radar's arm. */
-  @keyframes sweep {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
   }
   /* A ring leaving a blip: something there has been seen. */
   @keyframes ping-ring {
     0% { transform: scale(0.35); opacity: 0.9; }
     70%, 100% { transform: scale(2.4); opacity: 0; }
   }
-  @keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.25; }
+  /* A slow rise and settle, for the one picture on the front page. */
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
   }
 }
 
 @layer base {
   html {
-    color-scheme: dark;
-    background: var(--color-deep-900);
+    color-scheme: light;
+    background: var(--color-paper-900);
     -webkit-text-size-adjust: 100%;
   }
 
   body {
-    background: var(--color-deep-900);
-    color: var(--color-chalk-100);
+    background: var(--color-paper-900);
+    color: var(--color-ink-100);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
 
-  /*
-   * A fine grain laid over the whole page, so large dark areas and soft glows
-   * are not dead flat or banded. It sits on top of everything and takes no clicks.
-   */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 70;
-    pointer-events: none;
-    opacity: 0.3;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-
   ::selection {
-    background: rgb(255 90 31 / 0.32);
-    color: var(--color-chalk-100);
+    background: rgb(91 91 214 / 0.18);
+    color: var(--color-ink-100);
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-signal);
+    outline: 2px solid var(--color-brand);
     outline-offset: 2px;
-    border-radius: 6px;
+    border-radius: 8px;
   }
 
   /* The list a native picker opens is drawn by the browser. Where it accepts colours, it gets ours. */
   select option,
   select optgroup {
-    background-color: var(--color-deep-850);
-    color: var(--color-chalk-100);
+    background-color: var(--color-paper-850);
+    color: var(--color-ink-100);
   }
   select optgroup {
-    color: var(--color-chalk-400);
+    color: var(--color-ink-400);
   }
 
   button {
@@ -174,14 +189,14 @@
   /* Thin, quiet scrollbars for dense panels. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-deep-600) transparent;
+    scrollbar-color: var(--color-paper-600) transparent;
   }
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--color-deep-600);
+    background: var(--color-paper-600);
     border-radius: 8px;
   }
   ::-webkit-scrollbar-track {
@@ -197,27 +212,40 @@
     -moz-appearance: textfield;
     appearance: textfield;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-ink-500);
+    opacity: 0.8;
+  }
 }
 
 @layer components {
-  /* Numbers always line up. */
+  /* Numbers always line up: the reading face, with every figure the same width. */
   .num {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+    letter-spacing: -0.01em;
+  }
+
+  /* Code-like strings: addresses, ids, signatures. */
+  .mono {
+    font-family: var(--font-mono);
     letter-spacing: -0.01em;
   }
 
   /*
-   * Headlines: round letters in ordinary case, set a little tight, at a weight that states and does
-   * not shout. A size class brings its own line height along; the variable is what that class reads
+   * Headlines: soft letters in ordinary case, set tight, at a weight that states and does not
+   * shout. A size class brings its own line height along; the variable is what that class reads
    * first, so a headline keeps this line height at any size unless it asks for another.
    */
   .display {
     font-family: var(--font-display);
     font-weight: 600;
-    letter-spacing: -0.024em;
-    --tw-leading: 1.06;
-    line-height: 1.06;
+    letter-spacing: -0.03em;
+    --tw-leading: 1.08;
+    line-height: 1.08;
     text-wrap: balance;
   }
 
@@ -226,72 +254,57 @@
     font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 500;
-    letter-spacing: 0.01em;
-    color: var(--color-chalk-500);
+    letter-spacing: 0;
+    color: var(--color-ink-500);
   }
 
-  /* A card: one flat tone above the page, a hairline, a soft corner. */
+  /* A card: white on the paper, a hairline, a soft corner and a shadow you barely see. */
   .panel {
-    background: var(--color-deep-850);
-    border: 1px solid var(--color-deep-700);
+    background: var(--color-paper-850);
+    border: 1px solid var(--color-paper-700);
     border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-surface);
   }
 
-  /* The same flat tone for cards that set their own border and radius. */
+  /* The same white for cards that set their own border and radius. */
   .surface {
-    background: var(--color-deep-850);
+    background: var(--color-paper-850);
   }
 
   /* A larger card, for the few surfaces a page is built around. */
   .plate {
     position: relative;
-    background: var(--color-deep-850);
-    border: 1px solid var(--color-deep-700);
+    background: var(--color-paper-850);
+    border: 1px solid var(--color-paper-700);
     border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-surface);
   }
 
-  /* A card that answers the pointer: it rises a little and its edge brightens. */
+  /* A quiet well, set into the page rather than on it. */
+  .well {
+    background: var(--color-paper-750);
+    border-radius: var(--radius-lg);
+  }
+
+  /* A card that answers the pointer: it rises a little and its shadow deepens. */
   .lift {
     transition:
-      transform 0.25s cubic-bezier(0.2, 0.7, 0.2, 1),
-      border-color 0.25s ease,
-      background-color 0.25s ease;
+      transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+      box-shadow 0.3s ease,
+      border-color 0.3s ease;
   }
   @media (hover: hover) {
     .lift:hover {
       transform: translateY(-2px);
-      border-color: var(--color-deep-600);
-      background-color: var(--color-deep-800);
+      border-color: var(--color-paper-600);
+      box-shadow: var(--shadow-pop);
     }
   }
 
   /* A divider that fades out at both ends instead of running edge to edge. */
   .hairline {
     height: 1px;
-    background: linear-gradient(to right, transparent, var(--color-deep-600) 18%, var(--color-deep-600) 82%, transparent);
-  }
-  .hairline-signal {
-    height: 1px;
-    background: linear-gradient(to right, transparent, rgb(255 90 31 / 0.5) 30%, rgb(255 90 31 / 0.5) 70%, transparent);
-  }
-
-  /* Three short, three long, three short: the divider says SOS. */
-  .morse {
-    height: 3px;
-    width: 138px;
-    background:
-      linear-gradient(
-        to right,
-        currentColor 0 4px, transparent 4px 10px,
-        currentColor 10px 14px, transparent 14px 20px,
-        currentColor 20px 24px, transparent 24px 36px,
-        currentColor 36px 52px, transparent 52px 58px,
-        currentColor 58px 74px, transparent 74px 80px,
-        currentColor 80px 96px, transparent 96px 108px,
-        currentColor 108px 112px, transparent 112px 118px,
-        currentColor 118px 122px, transparent 122px 128px,
-        currentColor 128px 132px, transparent 132px
-      );
+    background: linear-gradient(to right, transparent, var(--color-paper-600) 18%, var(--color-paper-600) 82%, transparent);
   }
 
   /* Edges of a scrolling strip fade into the page. */
@@ -307,51 +320,52 @@
     display: none;
   }
 
-  /* The leverage slider: a flat rail and a round orange handle. */
+  /* The leverage slider: a soft rail and a round handle with a white rim. */
   .lev-range {
     appearance: none;
-    height: 20px;
+    height: 22px;
     background: transparent;
     cursor: pointer;
   }
   .lev-range::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 4px;
-    background: var(--color-deep-600);
+    background: var(--color-paper-600);
   }
   .lev-range::-moz-range-track {
     height: 4px;
     border-radius: 4px;
-    background: var(--color-deep-600);
+    background: var(--color-paper-600);
   }
   .lev-range::-webkit-slider-thumb {
     appearance: none;
-    width: 18px;
-    height: 18px;
-    margin-top: -7px;
+    width: 20px;
+    height: 20px;
+    margin-top: -8px;
     border-radius: 9999px;
-    border: 0;
-    background: var(--color-signal);
-    box-shadow: 0 0 0 4px rgb(255 90 31 / 0.16);
+    border: 3px solid #fff;
+    background: var(--color-brand);
+    box-shadow: 0 1px 4px rgb(56 44 30 / 0.25);
   }
   .lev-range::-moz-range-thumb {
-    width: 18px;
-    height: 18px;
+    width: 14px;
+    height: 14px;
     border-radius: 9999px;
-    border: 0;
-    background: var(--color-signal);
-    box-shadow: 0 0 0 4px rgb(255 90 31 / 0.16);
+    border: 3px solid #fff;
+    background: var(--color-brand);
+    box-shadow: 0 1px 4px rgb(56 44 30 / 0.25);
   }
   .lev-range:focus-visible {
     outline: none;
   }
   .lev-range:focus-visible::-webkit-slider-thumb {
-    box-shadow: 0 0 0 5px rgb(255 90 31 / 0.36);
+    box-shadow: 0 0 0 4px rgb(91 91 214 / 0.25);
   }
   .lev-range:focus-visible::-moz-range-thumb {
-    box-shadow: 0 0 0 5px rgb(255 90 31 / 0.36);
+    box-shadow: 0 0 0 4px rgb(91 91 214 / 0.25);
   }
 }
+
 
 /*
  * Sections ease in as they scroll into view. This is tied to the scroll
@@ -372,83 +386,6 @@
   }
 }
 
-.flow-dash {
-  stroke-dasharray: 4 4;
-  animation: flow 1.4s linear infinite;
-}
-
-/* The live radar. The arm turns once every six seconds and a position brightens as it passes. */
-.scope-sweep {
-  transform-origin: 280px 280px;
-  animation: sweep 6s linear infinite;
-}
-/* A real position never fades far: it has to stay readable. */
-.scope-live {
-  animation: scope-live 6s linear infinite;
-}
-@keyframes scope-live {
-  0%, 6% { opacity: 1; }
-  100% { opacity: 0.6; }
-}
-
-/*
- * The example on the front page: a position drifts to the Mayday line, the pool
- * adds margin, and it stands further from liquidation again. The places come
- * from the component as variables, so the picture follows the rules in force.
- * With motion turned down it rests on the outcome.
- */
-.story-knob {
-  animation: story-knob 12s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-@keyframes story-knob {
-  0% { left: var(--story-open); }
-  34%, 40% { left: var(--story-line); }
-  52%, 94% { left: var(--story-now); }
-  100% { left: var(--story-open); }
-}
-.story-fill {
-  transform-origin: left;
-  animation: story-fill 12s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-@keyframes story-fill {
-  0%, 40% { transform: scaleX(0); }
-  52%, 94% { transform: scaleX(1); }
-  100% { transform: scaleX(0); }
-}
-.story-ping {
-  opacity: 0;
-  animation: story-ping 12s linear infinite;
-}
-@keyframes story-ping {
-  0%, 34% { transform: scale(0.5); opacity: 0; }
-  36% { transform: scale(0.7); opacity: 0.9; }
-  50%, 100% { transform: scale(2.6); opacity: 0; }
-}
-/* Each step is faint until its moment comes. */
-.story-step-1 { animation: story-step-1 12s linear infinite; }
-.story-step-2 { animation: story-step-2 12s linear infinite; }
-.story-step-3 { animation: story-step-3 12s linear infinite; }
-@keyframes story-step-1 {
-  0%, 32% { opacity: 0.3; }
-  36%, 94% { opacity: 1; }
-  100% { opacity: 0.3; }
-}
-@keyframes story-step-2 {
-  0%, 40% { opacity: 0.3; }
-  44%, 94% { opacity: 1; }
-  100% { opacity: 0.3; }
-}
-@keyframes story-step-3 {
-  0%, 50% { opacity: 0.3; }
-  54%, 94% { opacity: 1; }
-  100% { opacity: 0.3; }
-}
-
-/* On a phone the scope is drawn at about 60% of its size, so its lettering is set larger to stay readable. */
-@media (max-width: 640px) {
-  .scope-text { font-size: 17px; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
@@ -456,8 +393,4 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
-  /* The radar holds still with its arm parked; the example rests on its outcome. */
-  .scope-sweep { animation: none; transform: rotate(38deg); }
-  .scope-live { animation: none; }
-  .story-knob, .story-fill, .story-ping, .story-step-1, .story-step-2, .story-step-3 { animation: none; }
 }

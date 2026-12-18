@@ -29,13 +29,6 @@ export const SOLANA_RPC: string =
   process.env.NEXT_PUBLIC_SOLANA_RPC?.trim() ||
   (IS_TESTNET ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com');
 
-/**
- * The collector wallet: the only wallet the launch page (/admin/launch) opens
- * for. A public address, never a key. Empty means the page stays shut on
- * mainnet; on the test network it then opens for any wallet, for rehearsals.
- */
-export const COLLECTOR_ADDRESS: string = process.env.NEXT_PUBLIC_COLLECTOR_ADDRESS?.trim() ?? '';
-
 /** The site's public address, with no trailing slash. The token's description link is built from it. */
 export const SITE_URL: string = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || BRAND.siteUrl).replace(/\/$/, '');
 
@@ -52,7 +45,7 @@ export const X_HANDLE: string | null = xUser ? `@${xUser}` : null;
 export const X_URL: string | null = xUser ? `https://x.com/${xUser}` : null;
 
 export const ORDERLY_URL = 'https://orderly.network';
-export const METEORA_URL = 'https://www.meteora.ag';
+export const PUMP_FUN_URL = 'https://pump.fun';
 export const SOLANA_URL = 'https://solana.com';
 
 /** A wallet or a transaction on a public Solana explorer. */

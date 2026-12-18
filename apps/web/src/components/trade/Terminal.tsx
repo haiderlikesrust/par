@@ -5,9 +5,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { CoverCard } from '@/components/rescue/CoverCard';
 import { buttonClass } from '@/components/ui/Button';
 import { Empty, Skeleton } from '@/components/ui/primitives';
+import { Tile } from '@/components/ui/tiles';
 import { OrderlyProviders } from '@/components/venue/OrderlyProviders';
 import { DEFAULT_COIN } from '@/lib/env';
-import { fmtUsd } from '@/lib/format';
+import { cx, fmtUsd } from '@/lib/format';
 import { useMediaQuery, useMounted } from '@/lib/hooks';
 import { useWalletCover } from '@/lib/keeper';
 import { pct, useRules } from '@/lib/rules';
@@ -25,38 +26,93 @@ import { OrderForm } from './OrderForm';
 import { PositionsPanel } from './PositionsPanel';
 
 /**
- * The trading screen. On a wide screen it fills the window under the header:
- * the order form on the left, the chart with positions under it in the
- * middle, the book on the right. On a narrow one the same pieces stack.
+ * The trading screen, as soft tiles resting on the page.
+ *
+ * On a wide screen it is exactly one window tall under the top bar: a slim
+ * strip of market chips across the top, the chart and the book under it,
+ * positions under those, and down the right the order form, then the balance
+ * and its cover. The side columns are narrower where the window is, so the
+ * chart keeps the room.
+ *
+ * On a narrow screen the same pieces stack in the order a trader reaches for
+ * them: the market, the chart, the order form, positions, the book, and the
+ * balance and cover last. The right-hand column steps aside there
+ * (`display: contents`), so its pieces can take their own places in the stack.
  */
-const FRAME =
-  'lg:grid lg:h-[calc(100dvh-3.75rem)] lg:min-h-[660px] lg:grid-cols-[320px_minmax(0,1fr)_264px] lg:grid-rows-[3.5rem_minmax(0,1fr)_268px]';
+const FRAME = cx(
+  'flex flex-col gap-3 px-3 pt-2 pb-4 sm:px-4',
+  'lg:grid lg:h-[calc(100dvh-3.75rem)] lg:min-h-[640px] lg:pt-1 lg:pb-4',
+  'lg:grid-cols-[minmax(0,1fr)_212px_284px] xl:grid-cols-[minmax(0,1fr)_244px_316px] 2xl:grid-cols-[minmax(0,1fr)_276px_348px]',
+  'lg:grid-rows-[auto_minmax(0,1fr)_15.5rem] 2xl:grid-rows-[auto_minmax(0,1fr)_17.5rem]',
+);
 
-/** The same boxes with nothing in them, shown until the page is live and the market is known. */
+/** Where each piece sits: its place in the phone's stack, and its cell on a wide screen. */
+const AREA = {
+  strip: 'order-1 shrink-0 lg:order-none lg:col-span-3 lg:col-start-1 lg:row-start-1',
+  chart:
+    'order-2 h-[54vh] max-h-[560px] min-h-[320px] shrink-0 lg:order-none lg:col-start-1 lg:row-start-2 lg:h-auto lg:max-h-none lg:min-h-0',
+  side: 'contents lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:flex lg:min-h-0 lg:flex-col lg:gap-3 lg:overflow-y-auto',
+  form: 'order-3 shrink-0 lg:order-none',
+  positions: 'order-4 min-h-[250px] shrink-0 lg:order-none lg:col-span-2 lg:col-start-1 lg:row-start-3 lg:min-h-0',
+  book: 'order-5 h-[460px] shrink-0 lg:order-none lg:col-start-2 lg:row-start-2 lg:h-auto lg:min-h-0',
+  account: 'order-6 grid shrink-0 gap-3 sm:grid-cols-2 lg:order-none lg:grid-cols-1',
+} as const;
+
+/** The same tiles with nothing in them, shown until the page is live and the market is known. */
 export function TerminalSkeleton() {
   return (
     <div className={FRAME} aria-busy="true" aria-label="Loading the trading screen">
-      <div className="flex h-14 items-center gap-4 border-b border-deep-700 bg-deep-900 px-4 lg:col-span-3">
-        <Skeleton className="h-7 w-28" />
-        <Skeleton className="h-7 w-24" />
-        <Skeleton className="hidden h-7 w-64 sm:block" />
+      <div className={cx(AREA.strip, 'flex items-center gap-2 overflow-hidden')}>
+        <Skeleton className="h-11 w-36 shrink-0 rounded-full" />
+        <Skeleton className="h-7 w-28 shrink-0" />
+        <Skeleton className="h-9 w-28 shrink-0 rounded-full" />
+        <Skeleton className="hidden h-9 w-28 shrink-0 rounded-full sm:block" />
+        <Skeleton className="hidden h-9 w-32 shrink-0 rounded-full sm:block" />
+        <Skeleton className="hidden h-9 w-40 shrink-0 rounded-full xl:block" />
       </div>
-      <div className="space-y-3 border-deep-700 p-3.5 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:border-r">
-        <Skeleton className="h-8 w-32" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-12 w-full" />
+
+      <Tile pad="none" className={cx(AREA.chart, 'flex flex-col gap-3 p-3')}>
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-8 w-52 rounded-full" />
+          <Skeleton className="h-8 w-20 rounded-full" />
+        </div>
+        <Skeleton className="w-full flex-1 rounded-[16px]" />
+      </Tile>
+
+      <div className={AREA.side}>
+        <Tile pad="sm" className={cx(AREA.form, 'space-y-3')}>
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-8 w-28 rounded-full" />
+            <Skeleton className="h-4 w-20" />
+          </div>
+          <Skeleton className="h-12 w-full rounded-full" />
+          <Skeleton className="h-10 w-full rounded-full" />
+          <Skeleton className="h-12 w-full rounded-[14px]" />
+          <Skeleton className="h-8 w-full rounded-full" />
+          <Skeleton className="h-20 w-full rounded-[16px]" />
+          <Skeleton className="h-12 w-full rounded-full" />
+        </Tile>
+        <div className={AREA.account}>
+          <Tile pad="sm" className="space-y-3">
+            <Skeleton className="h-7 w-36 rounded-full" />
+            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-9 w-full rounded-full" />
+          </Tile>
+        </div>
       </div>
-      <div className="h-[46vh] min-h-[300px] p-4 lg:col-start-2 lg:row-start-2 lg:h-auto lg:min-h-0">
-        <Skeleton className="h-full w-full" />
-      </div>
-      <div className="hidden border-l border-deep-700 p-3.5 lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:block">
-        <Skeleton className="h-full w-full" />
-      </div>
-      <div className="hidden border-t border-deep-700 p-3.5 lg:col-start-2 lg:row-start-3 lg:block">
-        <Skeleton className="h-full w-full" />
-      </div>
+
+      <Tile pad="sm" className={cx(AREA.positions, 'space-y-3')}>
+        <Skeleton className="h-8 w-64 rounded-full" />
+        <Skeleton className="h-10 w-full rounded-[14px]" />
+        <Skeleton className="h-10 w-full rounded-[14px]" />
+      </Tile>
+
+      <Tile pad="sm" className={cx(AREA.book, 'flex flex-col gap-2')}>
+        <Skeleton className="h-7 w-32 rounded-full" />
+        <Skeleton className="w-full flex-1 rounded-[14px]" />
+        <Skeleton className="h-9 w-full rounded-[12px]" />
+        <Skeleton className="w-full flex-1 rounded-[14px]" />
+      </Tile>
     </div>
   );
 }
@@ -95,7 +151,7 @@ function Market({ coin }: { coin: string }) {
 }
 
 /** Colours for the chart's price lines. A canvas cannot read the stylesheet's names, so they are spelt out. */
-const LINE = { entry: '#929db0', liquidation: '#ff4d6d', mayday: '#ff5a1f', quiet: '#7c89a0' };
+const LINE = { entry: '#7f796e', liquidation: '#cf3b54', lift: '#5b5bd6', quiet: '#a39d92' };
 
 const NO_POSITIONS: LivePosition[] = [];
 
@@ -139,8 +195,8 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
     });
   }, [short, book.cfg.targetBufferPct]);
 
-  // The book and the tape are stacked where there is a column for them, and share one box where there is not.
-  const wide = useMediaQuery('(min-width: 1024px)');
+  // The book and the tape are stacked where their column is tall enough for both, and share one tile where it is not.
+  const tall = useMediaQuery('(min-width: 1024px) and (min-height: 940px)');
 
   const lines = useMemo<ChartLine[]>(() => {
     if (!ready) return [];
@@ -157,8 +213,8 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
         out.push({
           id: 'mayday',
           price: p.linePx,
-          title: covered ? 'Mayday line' : 'Rescue point',
-          color: covered ? LINE.mayday : LINE.quiet,
+          title: covered ? 'Lift line' : 'Rescue point',
+          color: covered ? LINE.lift : LINE.quiet,
           dashed: true,
         });
       }
@@ -168,16 +224,18 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
 
   return (
     <div className={FRAME}>
-      <div className="lg:col-span-3 lg:row-start-1">
+      <div className={AREA.strip}>
         <MarketBar symbol={symbol} rules={rules} />
       </div>
 
-      <div className="h-[46vh] min-h-[300px] lg:col-start-2 lg:row-start-2 lg:h-auto lg:min-h-0">
+      {/* The biggest tile on the screen. */}
+      <Tile pad="none" className={cx(AREA.chart, 'overflow-hidden')}>
         <Chart symbol={symbol} precision={rules.pxDecimals} lines={lines} />
-      </div>
+      </Tile>
 
-      <aside className="divide-y divide-deep-700 border-deep-700 max-lg:border-t lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:overflow-y-auto lg:border-r">
+      <aside className={AREA.side}>
         <OrderForm
+          className={AREA.form}
           symbol={symbol}
           rules={rules}
           book={book}
@@ -187,24 +245,26 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
           prefill={prefill}
           onDeposit={() => openFunds('deposit')}
         />
-        <AccountCard account={account} risk={risk} onFunds={openFunds} />
-        <CoverCard
-          address={account.address}
-          risk={ready ? risk : undefined}
-          cover={cover}
-          coverError={coverQuery.isError}
-          book={book}
-        />
+        <div className={AREA.account}>
+          <AccountCard account={account} risk={risk} onFunds={openFunds} />
+          <CoverCard
+            address={account.address}
+            risk={ready ? risk : undefined}
+            cover={cover}
+            coverError={coverQuery.isError}
+            book={book}
+          />
+        </div>
       </aside>
 
-      {/* Before the book on purpose: on a phone the pieces stack in this order, and your own position matters more than the book. */}
-      <div className="min-h-[260px] border-t border-deep-700 lg:col-start-2 lg:row-start-3 lg:min-h-0">
+      {/* Before the book on a phone: your own position matters more than the book. */}
+      <Tile pad="none" className={cx(AREA.positions, 'overflow-hidden')}>
         <PositionsPanel stage={account.stage} risk={risk} book={book} covered={covered} alarm={alarm} onAddMargin={addMargin} />
-      </div>
+      </Tile>
 
-      <aside className="h-[460px] border-deep-700 max-lg:border-t lg:col-start-3 lg:row-span-2 lg:row-start-2 lg:h-auto lg:min-h-0 lg:border-l">
-        <BookAndTrades symbol={symbol} rules={rules} onPickPrice={pickPrice} layout={wide ? 'stacked' : 'tabs'} />
-      </aside>
+      <Tile as="aside" pad="none" className={cx(AREA.book, 'overflow-hidden')}>
+        <BookAndTrades symbol={symbol} rules={rules} onPickPrice={pickPrice} layout={tall ? 'stacked' : 'tabs'} />
+      </Tile>
 
       <FundsDialog
         open={funds.open}

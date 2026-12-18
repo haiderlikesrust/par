@@ -60,8 +60,8 @@ describe('fmtCardDate', () => {
 
 describe('cardFileName', () => {
   it('names the file after the trade and the UTC day', () => {
-    expect(cardFileName(trade)).toBe('mayday-btc-perp-long-20261207.png');
-    expect(cardFileName({ ...trade, market: '1000PEPE-PERP', side: 'short' })).toBe('mayday-1000pepe-perp-short-20261207.png');
+    expect(cardFileName(trade)).toBe('liftd-btc-perp-long-20261207.png');
+    expect(cardFileName({ ...trade, market: '1000PEPE-PERP', side: 'short' })).toBe('liftd-1000pepe-perp-short-20261207.png');
   });
 });
 
@@ -126,8 +126,8 @@ describe('what a card says', () => {
   });
 
   it('names a rescue or a refund file after what it is', () => {
-    expect(cardFileName(rescue)).toBe('mayday-rescue-btc-perp-20261207.png');
-    expect(cardFileName({ ...refund, market: null })).toBe('mayday-refund-20261207.png');
+    expect(cardFileName(rescue)).toBe('liftd-rescue-btc-perp-20261207.png');
+    expect(cardFileName({ ...refund, market: null })).toBe('liftd-refund-20261207.png');
   });
 });
 

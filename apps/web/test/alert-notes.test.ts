@@ -86,7 +86,7 @@ describe('what the browser notifies about', () => {
     expect(look(10)).toEqual([]);
     const fired = look(3);
     expect(fired).toHaveLength(1);
-    expect(fired[0]?.title).toBe('Mayday: SOL long is 3.0% from liquidation');
+    expect(fired[0]?.title).toBe('Liftd: SOL long is 3.0% from liquidation');
     expect(fired[0]?.body).toContain('never a guarantee');
     expect(look(2)).toEqual([]);
     expect(look(6)).toEqual([]); // over the line, inside the gap
@@ -104,7 +104,7 @@ describe('what the browser notifies about', () => {
     const pending = notesFor(wallet({ rescues: [rescue(2, { status: 'pending' }), rescue(1)] }), seen, 5);
     expect(pending.notes).toEqual([]);
     const sent = notesFor(wallet({ rescues: [rescue(2), rescue(1)] }), pending.seen, 5);
-    expect(sent.notes.map((n) => n.title)).toEqual(['Mayday: Rescue sent: $120.00']);
+    expect(sent.notes.map((n) => n.title)).toEqual(['Liftd: Rescue sent: $120.00']);
     expect(notesFor(wallet({ rescues: [rescue(2), rescue(1)] }), sent.seen, 5).notes).toEqual([]);
 
     const dry = notesFor(wallet({ mode: 'dry-run', rescues: [rescue(3, { status: 'would-send' }), rescue(1)] }), seen, 5);
@@ -115,15 +115,15 @@ describe('what the browser notifies about', () => {
   it('announces a liquidation that joined the queue, then each refund paid on it', () => {
     const seen = notesFor(wallet(), null, 5).seen;
     const queued = notesFor(wallet({ queue: [entry(7, 0)] }), seen, 5);
-    expect(queued.notes[0]?.title).toBe('Mayday: Liquidated: BTC');
+    expect(queued.notes[0]?.title).toBe('Liftd: Liquidated: BTC');
     expect(queued.notes[0]?.body).toContain('$240.00 owed, place 3 in line');
 
     const part = notesFor(wallet({ queue: [entry(7, 100)] }), queued.seen, 5);
-    expect(part.notes.map((n) => n.title)).toEqual(['Mayday: Refund paid: $100.00']);
+    expect(part.notes.map((n) => n.title)).toEqual(['Liftd: Refund paid: $100.00']);
     expect(part.notes[0]?.body).toContain('keeps its place in line');
 
     const full = notesFor(wallet({ queue: [entry(7, 240, { status: 'paid', position: null })] }), part.seen, 5);
-    expect(full.notes[0]?.title).toBe('Mayday: Refund paid: $140.00');
+    expect(full.notes[0]?.title).toBe('Liftd: Refund paid: $140.00');
     expect(full.notes[0]?.body).toContain('paid in full');
     expect(notesFor(wallet({ queue: [entry(7, 240, { status: 'paid', position: null })] }), full.seen, 5).notes).toEqual([]);
   });

@@ -14,7 +14,7 @@ export interface Bar {
   v: number;
 }
 
-/** A price level the terminal asks the chart to mark: entry, liquidation, the Mayday line. */
+/** A price level the terminal asks the chart to mark: entry, liquidation, the lift line. */
 export interface ChartLine {
   id: string;
   price: number;

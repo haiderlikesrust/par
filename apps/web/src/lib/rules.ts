@@ -91,7 +91,7 @@ export function useRules(): Rules {
       payoutLimits: live?.limits ?? null,
       buyUrl: token?.configured ? token.buyUrl : null,
       // Before launch the pool has not reported a fee, so the planned one is quoted.
-      feePct: token?.feePct || 3,
+      feePct: token?.feePct || 0.3,
       tiers,
       cfg,
     };

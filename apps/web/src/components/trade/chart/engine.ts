@@ -48,8 +48,9 @@ import {
   RSI_COLOR,
   VWAP_COLOR,
 } from './palette';
+import { placeBlips, type Blip } from './others';
 import { MACD_SETTINGS, type ChartPrefs } from './prefs';
-import { DRAWING_ID_PREFIX, Overlay, Sketch, type OverlayBand, type OverlayLine } from './primitives';
+import { Blips, DRAWING_ID_PREFIX, Overlay, Sketch, type BlipSpot, type OverlayBand, type OverlayLine } from './primitives';
 import {
   isDaily,
   sameLines,
@@ -99,12 +100,14 @@ export interface ChartView {
   hover: number | null;
   /** How far down the plot each indicator pane starts, in pixels; null when it is not there. */
   panes: { rsi: number | null; macd: number | null };
+  /** Other traders' trades where they are drawn on screen, for the page to lay links over. */
+  blips: readonly BlipSpot[];
 }
 
 export type ViewStore = StoreApi<ChartView>;
 
 export function createView(): ViewStore {
-  return createStore<ChartView>(() => ({ frame: EMPTY_FRAME, hover: null, panes: { rsi: null, macd: null } }));
+  return createStore<ChartView>(() => ({ frame: EMPTY_FRAME, hover: null, panes: { rsi: null, macd: null }, blips: [] }));
 }
 
 // ---------------------------------------------------------------------------
@@ -121,13 +124,15 @@ export interface EngineInputs {
   /** Decimals on the price axis. */
   precision: number;
   indicators: IndicatorPrefs;
-  /** Levels from the terminal: entry, liquidation, the Mayday line. */
+  /** Levels from the terminal: entry, liquidation, the lift line. */
   lines: readonly ChartLine[];
   /** The wallet's open orders in this market, drawn dotted. */
   orders: readonly ChartLine[];
   drawings: readonly Drawing[];
   selected: string | null;
   tool: Tool;
+  /** Other traders' trades in this market, to mark as blips. Empty while they are switched off. */
+  others: readonly Blip[];
 }
 
 export interface EngineEvents {
@@ -258,6 +263,9 @@ export class ChartEngine {
   private readonly clock = new Clock();
   private readonly overlay = new Overlay();
   private readonly sketch = new Sketch();
+  private readonly blips = new Blips((spots) => {
+    if (!this.destroyed) this.view.setState({ blips: spots });
+  });
   private readonly colors: { up: string; down: string; rule: string; guide: string; text: string; font: string };
 
   private main: MainSeries;
@@ -296,10 +304,10 @@ export class ChartEngine {
     this.colors = {
       up: token('--color-up', FALLBACK.up),
       down: token('--color-down', FALLBACK.down),
-      rule: token('--color-deep-700', FALLBACK.rule),
-      guide: token('--color-deep-500', FALLBACK.guide),
-      text: token('--color-chalk-500', FALLBACK.text),
-      font: `${token('--font-plex-mono', 'ui-monospace')}, ui-monospace, monospace`,
+      rule: token('--color-paper-700', FALLBACK.rule),
+      guide: token('--color-paper-500', FALLBACK.guide),
+      text: token('--color-ink-500', FALLBACK.text),
+      font: `${token('--font-geist-mono', 'ui-monospace')}, ui-monospace, monospace`,
     };
     const { rule, guide, text, font } = this.colors;
 
@@ -311,11 +319,11 @@ export class ChartEngine {
         fontFamily: font,
         fontSize: 11,
         attributionLogo: false,
-        panes: { enableResize: true, separatorColor: rule, separatorHoverColor: 'rgba(255, 255, 255, 0.06)' },
+        panes: { enableResize: true, separatorColor: rule, separatorHoverColor: 'rgba(31, 28, 24, 0.06)' },
       },
       grid: {
-        vertLines: { color: 'rgb(255 255 255 / 0.03)' },
-        horzLines: { color: 'rgb(255 255 255 / 0.03)' },
+        vertLines: { color: 'rgb(31 28 24 / 0.035)' },
+        horzLines: { color: 'rgb(31 28 24 / 0.035)' },
       },
       rightPriceScale: { borderColor: rule, scaleMargins: { top: 0.08, bottom: 0.22 } },
       timeScale: {
@@ -344,6 +352,7 @@ export class ChartEngine {
     this.main = this.createMain('candles');
     this.main.attachPrimitive(this.overlay);
     this.main.attachPrimitive(this.sketch);
+    this.main.attachPrimitive(this.blips);
 
     this.chart.subscribeCrosshairMove(this.onMove);
     container.addEventListener('pointerdown', this.onDown);
@@ -426,6 +435,7 @@ export class ChartEngine {
     ) {
       this.syncSketch();
     }
+    if (!prev || specChanged || prev.others !== next.others) this.syncBlips();
   }
 
   /** Take the candles from the feed. */
@@ -437,6 +447,7 @@ export class ChartEngine {
     this.compute();
     if (change === 'tail' && before > 0 && this.pushTail(Math.max(0, Math.min(firstChanged, before - 1)))) {
       this.syncSketch();
+      this.syncBlips();
       return;
     }
     this.pushAll(false);
@@ -446,6 +457,7 @@ export class ChartEngine {
       this.chart.timeScale().scrollToRealTime();
     }
     this.syncSketch();
+    this.syncBlips();
   }
 
   // -- actions ---------------------------------------------------------------
@@ -593,6 +605,7 @@ export class ChartEngine {
     const next = this.createMain(type);
     old.detachPrimitive(this.overlay);
     old.detachPrimitive(this.sketch);
+    old.detachPrimitive(this.blips);
     // Price lines belong to the series they were made on; they are made again by the caller.
     this.priceLines.clear();
     this.lastLine = null;
@@ -601,6 +614,7 @@ export class ChartEngine {
     this.mainType = type;
     next.attachPrimitive(this.overlay);
     next.attachPrimitive(this.sketch);
+    next.attachPrimitive(this.blips);
     // Volume stays behind the price.
     this.volume.setSeriesOrder(0);
   }
@@ -907,6 +921,16 @@ export class ChartEngine {
       labelText: PLATE_TEXT,
       font: this.colors.font,
     });
+  }
+
+  // -- other traders' trades -------------------------------------------------
+
+  /** Each blip on the candle that holds it. A new candle or a new list places them again. */
+  private syncBlips(): void {
+    const inputs = this.inputs;
+    if (!inputs) return;
+    const placed = inputs.others.length > 0 ? placeBlips(inputs.others, this.bars, inputs.spec) : [];
+    this.blips.set(placed.length > 0 ? { blips: placed, up: this.colors.up, down: this.colors.down, edge: PAGE } : null);
   }
 
   /** The time and price at a place on the price pane, the time snapped to the candle there. */

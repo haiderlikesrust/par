@@ -3,15 +3,14 @@ import { coinDefaults, coinJson, isCoinDetails, type CoinDetails } from '@app/sh
 import { KEEPER_URL, SITE_URL } from '@/lib/env';
 
 /**
- * The token's description, at a fixed address for the token's on-chain
- * metadata to point at: wallets and explorers read the description, the
- * picture and the links from here.
+ * The token's description, picture and links as one JSON file, in the shape
+ * wallets and explorers read token metadata in. A coin launched on pump.fun
+ * keeps its own metadata on pump.fun; this copy is the site's.
  *
- * The description and the links are the ones saved from the launch page
- * (/admin/launch), which the keeper keeps on the collector wallet's signature
- * and its API hands out. Until something is saved, and whenever the API cannot
- * be reached before it ever answered, the built-in description is served, so
- * this address always answers.
+ * The description and the links are the ones the keeper keeps (saved with the
+ * collector wallet's signature) and its API hands out. Until something is
+ * saved, and whenever the API cannot be reached before it ever answered, the
+ * built-in description is served, so this address always answers.
  */
 
 /** The last answer the keeper's API gave, so a short outage of the API does not change what is served. */

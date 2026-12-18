@@ -8,20 +8,20 @@ import { cx } from '@/lib/format';
 /* --------------------------------- Pill ---------------------------------- */
 
 /**
- * `signal` is Mayday speaking (the brand, the line where the pool steps in).
+ * `brand` is Liftd speaking (the brand, the line where the pool lifts a position).
  * `ok` is a good state: covered, paid, healthy. They are not interchangeable.
  */
-type Tone = 'neutral' | 'signal' | 'ok' | 'warn' | 'down' | 'bronze' | 'silver' | 'gold';
+type Tone = 'neutral' | 'brand' | 'ok' | 'warn' | 'down' | 'bronze' | 'silver' | 'gold';
 
 const TONE: Record<Tone, string> = {
-  neutral: 'bg-deep-750 text-chalk-300',
-  signal: 'bg-signal/12 text-signal-400',
-  ok: 'bg-up/12 text-up',
-  warn: 'bg-warn/12 text-warn',
-  down: 'bg-down/12 text-down',
-  bronze: 'bg-bronze/12 text-bronze',
-  silver: 'bg-silver/12 text-silver',
-  gold: 'bg-gold/12 text-gold',
+  neutral: 'bg-paper-750 text-ink-300',
+  brand: 'bg-brand-900 text-brand-400',
+  ok: 'bg-up-900 text-up',
+  warn: 'bg-warn-900 text-warn',
+  down: 'bg-down-900 text-down',
+  bronze: 'bg-bronze/10 text-bronze',
+  silver: 'bg-silver/10 text-silver',
+  gold: 'bg-gold/10 text-gold',
 };
 
 export function Pill({
@@ -64,7 +64,7 @@ export function TierPill({ tier, className }: { tier: TierId | null; className?:
 /* -------------------------------- Skeleton ------------------------------- */
 
 export function Skeleton({ className }: { className?: string }) {
-  return <span className={cx('block animate-pulse-soft rounded-sm bg-deep-750', className)} />;
+  return <span className={cx('block animate-pulse-soft rounded-sm bg-paper-750', className)} />;
 }
 
 /* ---------------------------------- Stat --------------------------------- */
@@ -87,10 +87,10 @@ export function Stat({
   return (
     <div className={cx('min-w-0', className)}>
       <div className="eyebrow">{label}</div>
-      <div className={cx('num mt-1.5 truncate text-xl text-chalk-100', valueClassName)}>
+      <div className={cx('num mt-1.5 truncate text-xl text-ink-100', valueClassName)}>
         {loading ? <Skeleton className="h-6 w-24" /> : value}
       </div>
-      {sub != null && <div className="mt-1 text-xs text-chalk-500">{sub}</div>}
+      {sub != null && <div className="mt-1 text-xs text-ink-500">{sub}</div>}
     </div>
   );
 }
@@ -114,12 +114,12 @@ export function Empty({
   return (
     <div className={cx('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
       {icon && (
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-deep-800 text-chalk-400">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-paper-750 text-ink-400">
           {icon}
         </div>
       )}
-      <div className="text-sm font-medium text-chalk-200">{title}</div>
-      {children && <div className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-chalk-500">{children}</div>}
+      <div className="text-sm font-medium text-ink-200">{title}</div>
+      {children && <div className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-ink-500">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -203,7 +203,7 @@ export function Modal({
   // button in the header would be squeezed into the header's 60 pixels instead of covering the page.
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-deep-950/70 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink-100/20 p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -215,16 +215,16 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         style={{ maxWidth: width }}
-        className="animate-rise w-full rounded-t-xl border border-deep-700 bg-deep-850 shadow-pop outline-none sm:rounded-xl"
+        className="animate-rise w-full rounded-t-[28px] border border-paper-700/80 bg-paper-850 shadow-pop outline-none sm:rounded-[28px]"
       >
-        <div className="flex items-center justify-between px-6 pt-5 pb-1">
-          <h2 id={titleId} className="text-[15px] font-semibold text-chalk-100">
+        <div className="flex items-center justify-between px-6 pt-6 pb-1 sm:px-7">
+          <h2 id={titleId} className="text-[17px] font-semibold tracking-[-0.015em] text-ink-100">
             {title}
           </h2>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="-mr-2 flex h-8 w-8 items-center justify-center rounded-full text-chalk-400 transition-colors hover:bg-deep-750 hover:text-chalk-100"
+            className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full bg-paper-750 text-ink-400 transition-colors hover:bg-paper-700 hover:text-ink-100"
           >
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
               <path d="m1 1 12 12M13 1 1 13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -232,7 +232,7 @@ export function Modal({
           </button>
         </div>
         {/* Scrolls inside itself on a short screen, so the last button is never out of reach. */}
-        <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto px-6 pt-4 pb-6">{children}</div>
+        <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto px-6 pt-4 pb-7 sm:px-7">{children}</div>
       </div>
     </div>,
     document.body,
@@ -267,12 +267,12 @@ export function Tabs<T extends string>({
             className={cx(
               'relative inline-flex items-center gap-1.5 rounded-full font-medium transition-colors',
               size === 'sm' ? 'h-7 px-3 text-xs' : 'h-8.5 px-3.5 text-[13px]',
-              active ? 'bg-deep-750 text-chalk-100' : 'text-chalk-500 hover:text-chalk-200',
+              active ? 'bg-paper-750 text-ink-100' : 'text-ink-500 hover:text-ink-200',
             )}
           >
             {t.label}
             {t.count != null && t.count > 0 && (
-              <span className="num rounded-full bg-deep-600 px-1.5 text-[10px] leading-4 text-chalk-200">
+              <span className="num rounded-full bg-paper-700 px-1.5 text-[10px] leading-4 text-ink-300">
                 {t.count}
               </span>
             )}
@@ -297,7 +297,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cx('grid rounded-lg bg-deep-900 p-1', className)} style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
+    <div className={cx('grid rounded-full bg-paper-750 p-1', className)} style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map((o) => {
         const active = o.id === value;
         return (
@@ -306,9 +306,9 @@ export function Segmented<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(o.id)}
             className={cx(
-              'h-8 rounded-md text-[13px] font-semibold transition-colors',
-              !active && 'text-chalk-500 hover:text-chalk-200',
-              active && !o.tone && 'bg-deep-700 text-chalk-100',
+              'h-8 rounded-full text-[13px] font-semibold transition-colors',
+              !active && 'text-ink-500 hover:text-ink-200',
+              active && !o.tone && 'bg-paper-850 text-ink-100 shadow-soft',
               active && o.tone === 'up' && 'bg-up text-up-ink',
               active && o.tone === 'down' && 'bg-down text-white',
             )}
@@ -329,13 +329,13 @@ export function Hint({ children }: { children: ReactNode }) {
       <span
         tabIndex={0}
         aria-label="More information"
-        className="flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-deep-600 text-[10px] text-chalk-500 hover:text-chalk-200"
+        className="flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-paper-600 text-[10px] text-ink-500 hover:text-ink-200"
       >
         ?
       </span>
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 hidden w-60 -translate-x-1/2 rounded-lg border border-deep-700 bg-deep-800 p-3.5 text-left text-xs leading-relaxed font-normal tracking-normal text-chalk-300 normal-case shadow-pop group-focus-within:block group-hover:block"
+        className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 hidden w-60 -translate-x-1/2 rounded-md border border-paper-700 bg-paper-850 p-3.5 text-left text-xs leading-relaxed font-normal tracking-normal text-ink-300 normal-case shadow-pop group-focus-within:block group-hover:block"
       >
         {children}
       </span>

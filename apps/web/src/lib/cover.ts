@@ -80,7 +80,7 @@ export function statusPill(w: { status: CoverStatus; reason: ReasonCode }): { la
 }
 
 /**
- * Where the Mayday line sits on the health meter (0 is liquidation, 1 is safe)
+ * Where the lift line sits on the health meter (0 is liquidation, 1 is safe)
  * for an account as the keeper last read it.
  *
  * The keeper reports the account's margin ratio and its room before

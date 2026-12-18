@@ -65,8 +65,20 @@ describe('sanitizePrefs', () => {
       rsi: { on: true, hidden: false, length: 7 },
       macd: { on: true, hidden: true },
       legend: false,
+      others: true,
     };
     expect(sanitizePrefs(stored)).toEqual(stored);
+  });
+
+  it('loads preferences saved before other traders\' trades could be shown, with them off', () => {
+    const before = { interval: '1h', type: 'line', legend: false, volume: { on: false, hidden: false } };
+    const out = sanitizePrefs(before);
+    expect(out.others).toBe(false);
+    expect(out.interval).toBe('1h');
+    expect(out.type).toBe('line');
+    expect(out.legend).toBe(false);
+    expect(sanitizePrefs({ ...before, others: 'yes' }).others).toBe(false);
+    expect(sanitizePrefs({ ...before, others: true }).others).toBe(true);
   });
 
   it('replaces each broken field with its default and leaves the rest alone', () => {
@@ -80,6 +92,7 @@ describe('sanitizePrefs', () => {
       volume: 'off',
       rsi: { on: true, length: 1.4 },
       legend: 0,
+      others: 1,
     });
     expect(out.interval).toBe(DEFAULT_PREFS.interval);
     expect(out.type).toBe(DEFAULT_PREFS.type);
@@ -94,6 +107,7 @@ describe('sanitizePrefs', () => {
     expect(out.rsi).toEqual({ on: true, hidden: false, length: 2 });
     expect(out.macd).toEqual(DEFAULT_PREFS.macd);
     expect(out.legend).toBe(true);
+    expect(out.others).toBe(false);
   });
 });
 
@@ -130,6 +144,7 @@ describe('the store', () => {
     useChartPrefs.getState().setTz('utc');
     useChartPrefs.getState().setIndicator('ma0', { on: true, length: 9999 });
     useChartPrefs.getState().setIndicator('rsi', { on: true });
+    useChartPrefs.getState().setOthers(true);
 
     const s = useChartPrefs.getState();
     expect(s.interval).toBe('4h');
@@ -138,6 +153,7 @@ describe('the store', () => {
     expect(s.tz).toBe('utc');
     expect(s.ma[0]).toEqual({ on: true, hidden: false, kind: 'ema', length: 500 });
     expect(s.rsi.on).toBe(true);
+    expect(s.others).toBe(true);
     // The functions that change the store are still there after a change.
     expect(typeof s.setIndicator).toBe('function');
   });

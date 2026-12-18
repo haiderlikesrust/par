@@ -1,19 +1,53 @@
 'use client';
 
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import { BRAND, rescueLeverageCap, type ReasonCode } from '@app/shared';
+import { QueueIcon } from '@/components/ui/icons';
 import { Pill, TierPill } from '@/components/ui/primitives';
+import { TINT_INK, Tile, type Tint } from '@/components/ui/tiles';
 import { REACH_LABEL, REACH_TONE, REASON_TEXT, noDailyCap } from '@/lib/cover';
-import { fmtCompact, fmtUsd, fmtUsdCompact } from '@/lib/format';
+import { cx, fmtCompact, fmtUsd, fmtUsdCompact } from '@/lib/format';
 import { usePublicRules } from '@/lib/venue/public';
 import { RescueCalculator } from '../RescueCalculator';
+import { CheckIcon, CrossIcon } from '../icons';
 import { coveredWords, fracPct, listCoins, opensInsideFrom, ratesRiseFrom, roomAt, useDocMarket } from '../market';
-import { B, Bullets, Callout, DocSection, DocTable, Facts, Formula, H3, Jump, N, P, Small, Terms, docLinkClass } from '../parts';
+import {
+  B,
+  Bullets,
+  Callout,
+  DocSection,
+  DocTable,
+  Facts,
+  Formula,
+  H3,
+  InlineCode,
+  Jump,
+  N,
+  P,
+  Small,
+  Terms,
+  TileBadge,
+  docLinkClass,
+} from '../parts';
 import { noDollarCap, pct, plural, share, shareWords, trim, type Rules } from '../rules';
 
 /** "$2M", "$900K": a size in round words, for prose. */
 const sizeWords = (usd: number): string =>
   usd >= 1e6 ? `$${trim(usd / 1e6, 1)}M` : usd >= 1e3 ? `$${Math.round(usd / 1e3)}K` : `$${Math.round(usd)}`;
+
+/** The top of one of the three groups a position can fall in. */
+function ReachHead({ tint, icon, title, sub }: { tint: Tint; icon: ReactNode; title: string; sub: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <TileBadge tint={tint}>{icon}</TileBadge>
+      <div className="min-w-0">
+        <h3 className={cx('text-[14.5px] font-semibold', tint === 'sand' ? 'text-ink-100' : TINT_INK[tint])}>{title}</h3>
+        <p className="text-[12.5px] text-ink-400">{sub}</p>
+      </div>
+    </div>
+  );
+}
 
 /* ---------------------------- how a rescue works --------------------------- */
 
@@ -29,7 +63,6 @@ export function Rescues({ r }: { r: Rules }) {
   return (
     <DocSection
       id="rescues"
-      kicker="Cover"
       title="How a rescue works"
       lead="A rescue is a deposit of USDC from the pool’s Solana wallet into your trading account on Orderly, sent when the account runs close to liquidation. It needs about half a minute to count, so it is sent early, and only where it can do enough."
     >
@@ -83,7 +116,7 @@ export function Rescues({ r }: { r: Rules }) {
         ]}
       />
       <P>
-        That point is the <B>{BRAND.name} line</B>. The terminal marks it on the health meter, as a price in the
+        That point is the <B>lift line</B>. The terminal marks it on the health meter, as a price in the
         positions table and as a dashed line on the chart.{' '}
         {bufferFirst
           ? `On ${m.ratesFor} the first test is the one that fires: a ratio of ${trim(cfg.triggerRatio)} is only ${fracPct(ratioAsRoom)} from liquidation there. The second matters on a market with a much higher maintenance rate.`
@@ -109,6 +142,7 @@ export function Rescues({ r }: { r: Rules }) {
         account. It counts as margin once it is credited, not before.
       </P>
       <Facts
+        cols={3}
         items={[
           { label: 'Typical', value: 'About 26 seconds', note: 'Half of the deposits measured arrived sooner.' },
           { label: 'Fastest', value: '19 seconds', note: 'None arrived sooner than that.' },
@@ -180,7 +214,7 @@ export function Rescues({ r }: { r: Rules }) {
         ]}
       />
 
-      <Callout tone="warn" title="It can lose the race">
+      <Callout tone="warn" title="A fast move can beat a rescue">
         The line is {pct(cfg.triggerBufferPct)} from liquidation
         {!m.roomRule && top.line < cfg.triggerBufferPct / 100 ? ` (${fracPct(top.line)} at ${m.maxLeverage}×)` : ''} and a
         top-up needs about half a minute. A fast move can cover that distance first. Then the account is liquidated, and the loss goes to the{' '}
@@ -212,7 +246,6 @@ export function Leverage({ r }: { r: Rules }) {
   return (
     <DocSection
       id="leverage"
-      kicker="Cover"
       title="Leverage and cover"
       lead={
         m.hasRefundOnly
@@ -224,7 +257,7 @@ export function Leverage({ r }: { r: Rules }) {
         tone="warn"
         title={
           m.hasRefundOnly
-            ? `At ${m.maxLeverage}× the pool refunds. It does not rescue.`
+            ? 'Very high leverage gets a refund, not a rescue'
             : 'At high leverage a rescue restores very little'
         }
       >
@@ -258,6 +291,7 @@ export function Leverage({ r }: { r: Rules }) {
       <H3>What each setting leaves</H3>
       <DocTable
         caption={`What a rescue can do at each leverage setting on ${m.coin}`}
+        phone="pairs"
         head={['Leverage setting', 'Margin you post', 'The pool steps in at', 'A top-up can restore', 'A rescue restores', 'Cover']}
         rows={rows.map((row) => [
           <N key="l">{row.leverage}×</N>,
@@ -279,7 +313,7 @@ export function Leverage({ r }: { r: Rules }) {
           : 'These are example margin rates, shown until Orderly’s market list has loaded.'}
       </Small>
 
-      <H3>{m.roomRule ? 'Why there is a floor' : 'Why it restores so little up there'}</H3>
+      <H3>{m.roomRule ? 'Why there is a minimum' : 'Why high leverage leaves so little room'}</H3>
       <P>
         A top-up may not lift an account above the margin its positions require, and at a high setting that margin
         sits just above the liquidation level. The top-up would buy a sliver of room, the account would be back on
@@ -300,7 +334,7 @@ export function Leverage({ r }: { r: Rules }) {
         )}
       </P>
 
-      <H3>The setting counts, not the balance</H3>
+      <H3>Leverage counts, not your balance</H3>
       <P>
         What a top-up can restore depends on the leverage setting of the market, not on how much collateral the
         account holds. A position at {m.maxLeverage}× with spare collateral behind it is further from liquidation,
@@ -329,7 +363,7 @@ export function Leverage({ r }: { r: Rules }) {
             : []),
           ...(insideFrom != null
             ? [
-                `A position opened at ${insideFrom}× or more with only its required margin has ${pct(cfg.triggerBufferPct)} of room or less from the first second, so it starts inside the ${BRAND.name} line.`,
+                `A position opened at ${insideFrom}× or more with only its required margin has ${pct(cfg.triggerBufferPct)} of room or less from the first second, so it starts inside the lift line.`,
               ]
             : []),
         ]}
@@ -344,9 +378,8 @@ export function CalculatorSection({ r }: { r: Rules }) {
   return (
     <DocSection
       id="calculator"
-      kicker="Cover"
       title="Rescue calculator"
-      lead={`Put in a position and see its liquidation price, where the ${BRAND.name} line sits, what a rescue would send and what a refund would be. It runs the margin formulas and the sizing function the keeper uses.`}
+      lead={`Put in a position and see its liquidation price, where the lift line sits, what a rescue would send and what a refund would be. It runs the margin formulas and the sizing function the keeper uses.`}
     >
       <RescueCalculator r={r} />
     </DocSection>
@@ -366,7 +399,6 @@ export function Tiers({ r }: { r: Rules }) {
   return (
     <DocSection
       id="tiers"
-      kicker="Cover"
       title="Tiers"
       lead={
         uncapped
@@ -376,20 +408,21 @@ export function Tiers({ r }: { r: Rules }) {
     >
       <DocTable
         caption="Tiers"
+        phone="pairs"
         head={['Tier', 'Hold at least', 'Rescues per position', 'Dollar limit']}
         rows={r.tiers.map((t) => [
           <TierPill key="t" tier={t.id} />,
           <span key="h">
             <N>{trim(t.minSupplyPct, 4)}%</N> of supply
             {t.minTokens != null && (
-              <span className="block text-[13px] text-chalk-500">
+              <span className="block text-[13px] text-ink-500">
                 {fmtCompact(t.minTokens)} {BRAND.ticker}
                 {t.minUsd != null ? ` · ${fmtUsdCompact(t.minUsd)}` : ''}
               </span>
             )}
           </span>,
           t.rescuesPerPosition == null ? (
-            <span key="r" className="font-medium text-up">
+            <span key="r" className="font-medium text-mint-ink">
               Unlimited
             </span>
           ) : (
@@ -492,17 +525,18 @@ export function Coverage({ r }: { r: Rules }) {
   return (
     <DocSection
       id="coverage"
-      kicker="Cover"
       title="What is covered"
       lead="What the pool does for a position depends on four things: the wallet’s tier, the market, the margin mode and the leverage setting. Every position ends up in one of three groups."
     >
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-lg border border-up/25 bg-up-900/30 p-5">
-          <div className="eyebrow text-up">{REACH_LABEL.rescue}</div>
-          <p className="mt-2 text-[13px] leading-relaxed text-chalk-400">All of these at once:</p>
-          <div className="mt-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Tile tint="mint" pad="none" className="p-5 sm:col-span-2">
+          <ReachHead tint="mint" icon={<CheckIcon size={15} />} title={REACH_LABEL.rescue} sub="All of these at once:" />
+          <div className="mt-4">
             <Bullets
               mark="yes"
+              size="sm"
+              onTint
+              className="sm:grid sm:grid-cols-2 sm:gap-x-6 sm:gap-y-2 sm:space-y-0"
               items={[
                 `The wallet holds ${lowest} or more`,
                 `The trading account it opened on ${BRAND.name}`,
@@ -514,12 +548,17 @@ export function Coverage({ r }: { r: Rules }) {
               ]}
             />
           </div>
-        </div>
-        <div className="rounded-lg border border-warn/25 bg-warn-900/30 p-5">
-          <div className="eyebrow text-warn">{REACH_LABEL.refund}</div>
-          <p className="mt-2 text-[13px] leading-relaxed text-chalk-400">The same wallet and account, but:</p>
-          <div className="mt-3">
+        </Tile>
+        <Tile tint="peach" pad="none" className="p-5">
+          <ReachHead
+            tint="peach"
+            icon={<QueueIcon size={15} />}
+            title={REACH_LABEL.refund}
+            sub="The same wallet and account, but:"
+          />
+          <div className="mt-4">
             <Bullets
+              size="sm"
               items={[
                 ...(cfg.refundIsolated ? ['Isolated margin'] : []),
                 ...(m.hasRefundOnly ? [`A higher leverage setting: above ${m.rescueCap}× on ${m.ratesFor}`] : []),
@@ -528,13 +567,14 @@ export function Coverage({ r }: { r: Rules }) {
               ]}
             />
           </div>
-        </div>
-        <div className="rounded-lg border border-deep-600 bg-deep-850 p-5">
-          <div className="eyebrow">{REACH_LABEL.none}</div>
-          <p className="mt-2 text-[13px] leading-relaxed text-chalk-400">Any one of these:</p>
-          <div className="mt-3">
+        </Tile>
+        <Tile tint="sand" pad="none" className="p-5">
+          <ReachHead tint="sand" icon={<CrossIcon size={15} />} title={REACH_LABEL.none} sub="Any one of these:" />
+          <div className="mt-4">
             <Bullets
               mark="no"
+              size="sm"
+              onTint
               items={[
                 `A wallet below ${lowest}`,
                 'A wallet whose cover is suspended',
@@ -544,7 +584,7 @@ export function Coverage({ r }: { r: Rules }) {
               ]}
             />
           </div>
-        </div>
+        </Tile>
       </div>
       <Small>
         Refund only means nothing is sent before a liquidation, and the loss joins the{' '}
@@ -561,7 +601,7 @@ export function Coverage({ r }: { r: Rules }) {
               <li key={c}>
                 <Link
                   href={`/trade/${c}`}
-                  className="num inline-flex h-8 items-center rounded-sm border border-deep-600 bg-deep-850 px-3 text-[13px] text-chalk-100 transition-colors hover:border-signal/50 hover:text-signal"
+                  className="num inline-flex h-9 items-center rounded-full border border-paper-700/80 bg-paper-850 px-4 text-[13.5px] font-medium text-ink-100 shadow-soft transition-colors hover:border-paper-600 hover:bg-paper-800"
                 >
                   {c}
                 </Link>
@@ -582,7 +622,7 @@ export function Coverage({ r }: { r: Rules }) {
 
       {m.everyMarket && (
         <>
-          <H3>Every market, with one warning</H3>
+          <H3>Every market is covered</H3>
           <P>
             Every market on the terminal is covered: coins, stocks, indexes, metals, oil and currencies.
             {m.hasRefundOnly && (
@@ -659,7 +699,6 @@ export function Limits({ r }: { r: Rules }) {
   return (
     <DocSection
       id="limits"
-      kicker="Cover"
       title="Pool limits"
       lead={
         unpaced
@@ -738,16 +777,16 @@ export function Limits({ r }: { r: Rules }) {
         ]}
       />
 
-      <H3>Generously or not at all</H3>
+      <H3>A cut-down rescue must still help</H3>
       <P>
         When a limit trims a rescue, the keeper checks whether what is left is still worth sending.{' '}
         <B>Nothing is sent</B> if it is{' '}
         {halfRule && <>less than {shareWords(cfg.minRescueSharePct)} of the full top-up, or if it is </>}so small that
-        the account would still be on the {BRAND.name} line afterwards. That money would buy a few seconds and then
+        the account would still be on the lift line afterwards. That money would buy a few seconds and then
         be gone. The position is left to the refund queue, and its status says so.
       </P>
 
-      <H3>Large positions wait for the pool</H3>
+      <H3>Large positions wait for a bigger pool</H3>
       <P>
         {halfRule ? (
           <>
@@ -793,7 +832,6 @@ export function Withdrawals({ r }: { r: Rules }) {
   return (
     <DocSection
       id="withdrawals"
-      kicker="Cover"
       title="Withdrawals and leverage"
       lead="The pool replaces margin the market took. It does not replace margin you took out yourself, and it does not pay for a top-up to be taken out."
     >
@@ -839,7 +877,7 @@ export function Withdrawals({ r }: { r: Rules }) {
         neither is anything coming in. Money moved inside Orderly, from one account to another, cannot be seen from
         outside.
       </P>
-      <Callout title="If you need the money">
+      <Callout tone="note" title="If you need the money">
         Close or reduce the position first. An account with no position at risk is not being rescued, so there is
         nothing for a withdrawal to offset.
       </Callout>
@@ -894,7 +932,6 @@ export function Statuses() {
   return (
     <DocSection
       id="statuses"
-      kicker="Cover"
       title="Status messages"
       lead={
         <>
@@ -906,25 +943,27 @@ export function Statuses() {
         </>
       }
     >
-      <ul className="divide-y divide-deep-700/70 border-y border-deep-700/70">
+      <Tile as="ul" pad="none" className="divide-y divide-paper-700/60 px-1.5">
         {STATUS_CODES.map((code) => (
-          <li key={code} className="grid gap-x-6 gap-y-1.5 py-4 md:grid-cols-[13rem_1fr]">
-            <div>
-              <div className="text-[15px] font-medium text-chalk-100">{STATUS[code].name}</div>
-              <code className="num text-[11px] tracking-wide text-chalk-500">{code}</code>
+          <li key={code} className="grid gap-x-5 gap-y-2 px-3.5 py-4 md:grid-cols-[12rem_1fr]">
+            <div className="flex flex-wrap items-center gap-2 md:block">
+              <div className="text-[14.5px] font-medium text-ink-100">{STATUS[code].name}</div>
+              <code className="mono inline-block rounded-[6px] bg-paper-750 px-1.5 py-0.5 text-[11px] text-ink-400 md:mt-1.5">
+                {code}
+              </code>
             </div>
             <div>
-              <p className="text-sm leading-relaxed text-chalk-300">{REASON_TEXT[code]}</p>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-chalk-500">
-                <span className="text-chalk-400">What to do:</span> {STATUS[code].todo}
+              <p className="text-[14px] leading-relaxed text-ink-300">{REASON_TEXT[code]}</p>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink-400">
+                <span className="font-medium text-ink-200">What to do:</span> {STATUS[code].todo}
               </p>
             </div>
           </li>
         ))}
-      </ul>
+      </Tile>
       <Small>
-        The code under each name is what the <Jump to="api">public API</Jump> returns in a wallet’s{' '}
-        <span className="num">reason</span> field.
+        The code beside each name is what the <Jump to="api">public API</Jump> returns in a wallet’s{' '}
+        <InlineCode>reason</InlineCode> field.
       </Small>
     </DocSection>
   );

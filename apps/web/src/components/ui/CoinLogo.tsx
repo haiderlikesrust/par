@@ -52,7 +52,7 @@ export function CoinLogo({ coin, size = 24 }: { coin: string | undefined; size?:
   return (
     <span
       aria-hidden="true"
-      className={cx('block shrink-0 overflow-hidden rounded-full', !loaded && 'bg-deep-700')}
+      className={cx('block shrink-0 overflow-hidden rounded-full', !loaded && 'bg-paper-700')}
       style={{ width: size, height: size }}
     >
       {coin && mounted && (

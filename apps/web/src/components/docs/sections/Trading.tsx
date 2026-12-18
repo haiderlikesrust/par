@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { BRAND } from '@app/shared';
+import { WalletIcon } from '@/components/ui/icons';
 import { IS_TESTNET, ORDERLY_URL } from '@/lib/env';
 import { usePublicMarkets } from '@/lib/venue/public';
 import { fracPct, useDocMarket } from '../market';
@@ -49,7 +50,6 @@ export function Terminal({ r }: { r: Rules }) {
   return (
     <DocSection
       id="terminal"
-      kicker="Trading"
       title="The terminal"
       lead="The terminal is a front end to Orderly, an order book shared by many front ends. An order placed here is an ordinary Orderly order, matched against orders from all of them. Collateral is USDC and stays in your own Orderly account."
     >
@@ -84,11 +84,11 @@ export function Terminal({ r }: { r: Rules }) {
           ],
           [
             'Your cover',
-            `A health meter that marks the ${BRAND.name} line, the room before liquidation, what a rescue could restore, and the rescues the position has left.`,
+            `A health meter that marks the lift line, the room before liquidation, what a rescue could restore, and the rescues the position has left.`,
           ],
           [
             'Positions',
-            `Size, value, entry, mark, liquidation price, the ${BRAND.name} line and profit or loss. Close asks for a second click, then closes the whole position at market.`,
+            `Size, value, entry, mark, liquidation price, the lift line and profit or loss. Close asks for a second click, then closes the whole position at market.`,
           ],
           [
             'Orders and history',
@@ -96,7 +96,7 @@ export function Terminal({ r }: { r: Rules }) {
           ],
           [
             'Chart',
-            `Candles from one minute to one day, with lines for your entry and your liquidation price. On a cross position that a rescue can reach, a dashed line marks the ${BRAND.name} line.`,
+            `Candles from one minute to one day, with lines for your entry and your liquidation price. On a cross position that a rescue can reach, a dashed line marks the lift line.`,
           ],
         ]}
       />
@@ -107,7 +107,7 @@ export function Terminal({ r }: { r: Rules }) {
         it by hand or rest a reduce-only limit order.
       </P>
 
-      <H3>Everything for this account happens here</H3>
+      <H3>Use this site for this account</H3>
       <P>
         An account opened on {BRAND.name} belongs to {BRAND.name}. Another front end on{' '}
         <Ext href={ORDERLY_URL}>Orderly</Ext> shows the same wallet a different account, so deposits, withdrawals and
@@ -119,7 +119,7 @@ export function Terminal({ r }: { r: Rules }) {
       <P>
         Orderly publishes every open position. The{' '}
         <Link href="/radar" className={docLinkClass}>
-          Radar page
+          Live positions page
         </Link>{' '}
         lists the ones on {BRAND.name} by how close each is to liquidation, holders and everyone else alike. The{' '}
         <Link href="/rescue" className={docLinkClass}>
@@ -137,12 +137,13 @@ export function Account() {
   return (
     <DocSection
       id="account"
-      kicker="Trading"
       title="Your trading account"
       lead="Trading needs an account on Orderly and a trading key. Your Solana wallet creates both with two signatures, and it stays the only thing that can withdraw."
     >
-      <H3>Enable trading</H3>
       <Steps
+        title="Enable trading"
+        tint="sky"
+        icon={<WalletIcon size={15} />}
         items={[
           {
             title: 'Connect a Solana wallet',
@@ -188,12 +189,12 @@ export function Account() {
         ]}
       />
 
-      <Callout title="One front end, one account">
+      <Callout tone="rule" title="One front end, one account">
         An Orderly account belongs to one front end: its id is made from your wallet address and the front end’s id.
         The account you open here is not the account the same wallet may have on another Orderly front end. Money and
         positions there do not show here, and <Jump to="coverage">cover</Jump> applies only to this one.
       </Callout>
-      <Callout title="Treat the browser like a logged-in session">
+      <Callout tone="warn" title="Treat the browser like a logged-in session">
         Anyone who can use this browser profile can trade with the key while it is stored there. They cannot
         withdraw, but they can open and close positions. On a shared computer, clear this site’s data when you are
         done.
@@ -213,7 +214,6 @@ export function Funds({ r }: { r: Rules }) {
   return (
     <DocSection
       id="funds"
-      kicker="Trading"
       title="Deposits and withdrawals"
       lead="Collateral is USDC. It moves between your Solana wallet and your trading account through the terminal, in both directions."
     >
@@ -293,7 +293,7 @@ export function Fees({ r }: { r: Rules }) {
   const fundingHours = m.rules?.fundingHours;
 
   return (
-    <DocSection id="fees" kicker="Trading" title="Fees" lead="What you pay, and to whom.">
+    <DocSection id="fees" title="Fees" lead="What you pay, and to whom.">
       <DocTable
         caption="Fees"
         minWidth="30rem"
@@ -336,8 +336,8 @@ export function Fees({ r }: { r: Rules }) {
           [
             `Buying or selling ${BRAND.cashtag}`,
             <>
-              The <N>{pct(r.feePct)}</N> pool fee, taken in SOL, plus Solana’s network fee. This is what funds the
-              pool.
+              pump.fun’s fees, including the <N>{pct(r.feePct)}</N> creator fee that funds the pool, plus Solana’s network
+              fee.
             </>,
           ],
         ]}

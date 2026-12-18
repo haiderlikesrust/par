@@ -12,6 +12,7 @@ import {
   ChevronIcon,
   CollapseIcon,
   CursorIcon,
+  BlipsIcon,
   ExpandIcon,
   HeikinIcon,
   HLineIcon,
@@ -31,9 +32,9 @@ import { useChartPrefs } from './prefs';
 import { CHART_TYPES, INTERVALS, SCALE_MODES, intervalOf, isDaily, type ChartType, type IntervalId } from './types';
 
 /**
- * One row above the chart: candle size, chart type, indicators and drawing
- * tools on the left; price scale, time zone, reset, picture and full window
- * on the right.
+ * One row above the chart: candle size, chart type, indicators, drawing
+ * tools and other traders' trades on the left; price scale, time zone, reset,
+ * picture and full window on the right.
  *
  * The chart's column can be narrow even on a wide screen (it sits between two
  * side panels), so the row adapts to its own width, not the window's: with
@@ -80,16 +81,24 @@ function ToolIcon({ tool, ...rest }: IconProps & { tool: Tool }): ReactNode {
 /** The sizes offered as buttons when there is room. The menu beside them has all ten. */
 const QUICK: readonly IntervalId[] = ['1m', '5m', '15m', '1h', '4h', '1D'];
 
+/** A soft pill button on the tile. */
 const BUTTON =
-  'flex h-7 shrink-0 items-center justify-center gap-1 rounded-xs px-1.5 text-[12px] font-medium whitespace-nowrap transition-colors pointer-coarse:h-9 pointer-coarse:min-w-9';
-const IDLE = 'text-chalk-400 hover:bg-deep-800 hover:text-chalk-100';
-const ACTIVE = 'bg-deep-700 text-chalk-100';
-/** Active where the row is narrow, idle where it is wide: for the size menu when the buttons beside it show the size. */
-const ACTIVE_WHEN_NARROW =
-  'bg-deep-700 text-chalk-100 @xl:bg-transparent @xl:text-chalk-400 @xl:hover:bg-deep-800 @xl:hover:text-chalk-100';
+  'flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors pointer-coarse:h-9 pointer-coarse:min-w-9';
+const IDLE = 'text-ink-400 hover:bg-paper-750 hover:text-ink-100';
+const ACTIVE = 'bg-paper-750 text-ink-100';
 
-function Rule() {
-  return <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-deep-700" />;
+/** The candle sizes sit in a soft track of their own; the chosen one is a white pill inside it. */
+const SEG =
+  'flex h-7 shrink-0 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-colors pointer-coarse:h-8 pointer-coarse:min-w-8';
+const SEG_IDLE = 'text-ink-500 hover:text-ink-100';
+const SEG_ACTIVE = 'bg-paper-850 text-ink-100 shadow-soft';
+/** Active where the row is narrow, idle where it is wide: for the size menu when the buttons beside it show the size. */
+const SEG_ACTIVE_WHEN_NARROW =
+  'bg-paper-850 text-ink-100 shadow-soft @xl:bg-transparent @xl:text-ink-500 @xl:shadow-none @xl:hover:text-ink-100';
+
+/** Room between groups, in place of a rule. */
+function Gap() {
+  return <span aria-hidden className="w-1.5 shrink-0" />;
 }
 
 export function Toolbar({
@@ -119,6 +128,8 @@ export function Toolbar({
   const setType = useChartPrefs((s) => s.setType);
   const setScale = useChartPrefs((s) => s.setScale);
   const setTz = useChartPrefs((s) => s.setTz);
+  const others = useChartPrefs((s) => s.others);
+  const setOthers = useChartPrefs((s) => s.setOthers);
 
   const quick = QUICK.includes(interval);
   const scaleShort = SCALE_MODES.find((m) => m.id === scale)?.short ?? 'Auto';
@@ -131,45 +142,47 @@ export function Toolbar({
   ));
 
   return (
-    <div className="@container shrink-0 border-b border-deep-700">
-      <div className="no-scrollbar flex h-10 items-center gap-0.5 overflow-x-auto px-2">
+    <div className="@container shrink-0">
+      <div className="no-scrollbar flex h-12 items-center gap-0.5 overflow-x-auto px-2.5 pt-1">
         {/* Candle size */}
-        <div className="hidden items-center gap-0.5 @xl:flex">
-          {QUICK.map((id) => (
-            <button
-              key={id}
-              type="button"
-              title={intervalOf(id).words}
-              aria-pressed={id === interval}
-              onClick={() => setInterval(id)}
-              className={cx(BUTTON, 'num min-w-7', id === interval ? ACTIVE : IDLE)}
-            >
-              {id}
-            </button>
-          ))}
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-paper-750 p-0.5">
+          <div className="hidden items-center gap-0.5 @xl:flex">
+            {QUICK.map((id) => (
+              <button
+                key={id}
+                type="button"
+                title={intervalOf(id).words}
+                aria-pressed={id === interval}
+                onClick={() => setInterval(id)}
+                className={cx(SEG, 'num min-w-8', id === interval ? SEG_ACTIVE : SEG_IDLE)}
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+          <Popover
+            title="Candle size"
+            width={200}
+            className={cx(SEG, 'num', quick ? SEG_ACTIVE_WHEN_NARROW : SEG_ACTIVE)}
+            label={
+              <>
+                {/* With the buttons on show, the menu only names the size when it is one they do not offer. */}
+                <span className={cx(quick && '@xl:hidden')}>{interval}</span>
+                <ChevronIcon size={12} />
+              </>
+            }
+          >
+            <MenuHeading>Candle size</MenuHeading>
+            {INTERVALS.map((i) => (
+              <MenuItem key={i.id} checked={i.id === interval} onSelect={() => setInterval(i.id)}>
+                <span className="num inline-block w-9">{i.id}</span>
+                <span className="text-ink-500">{i.words}</span>
+              </MenuItem>
+            ))}
+          </Popover>
         </div>
-        <Popover
-          title="Candle size"
-          width={200}
-          className={cx(BUTTON, 'num', quick ? ACTIVE_WHEN_NARROW : ACTIVE)}
-          label={
-            <>
-              {/* With the buttons on show, the menu only names the size when it is one they do not offer. */}
-              <span className={cx(quick && '@xl:hidden')}>{interval}</span>
-              <ChevronIcon size={12} />
-            </>
-          }
-        >
-          <MenuHeading>Candle size</MenuHeading>
-          {INTERVALS.map((i) => (
-            <MenuItem key={i.id} checked={i.id === interval} onSelect={() => setInterval(i.id)}>
-              <span className="num inline-block w-9">{i.id}</span>
-              <span className="text-chalk-500">{i.words}</span>
-            </MenuItem>
-          ))}
-        </Popover>
 
-        <Rule />
+        <Gap />
 
         {/* Chart type */}
         <Popover
@@ -200,7 +213,7 @@ export function Toolbar({
           label={
             <>
               <IndicatorsIcon />
-              <span className="hidden @md:inline">Indicators</span>
+              <span className="hidden @2xl:inline">Indicators</span>
             </>
           }
         >
@@ -236,10 +249,23 @@ export function Toolbar({
           </MenuItem>
         </Popover>
 
+        {/* Other traders' trades: a pill washed in a tint while it is on. Where the row is narrow it is in the menu at the end instead. */}
+        <button
+          type="button"
+          title={others ? 'Hide other traders’ trades' : 'Show other traders’ trades on the chart'}
+          aria-label="Show other traders’ trades"
+          aria-pressed={others}
+          onClick={() => setOthers(!others)}
+          className={cx(BUTTON, 'hidden @xl:flex', others ? 'bg-sky text-sky-ink hover:bg-sky' : IDLE)}
+        >
+          <BlipsIcon />
+          <span className="hidden @2xl:inline">Others</span>
+        </button>
+
         <span className="min-w-2 flex-1" />
 
         {/* With room: scale, time zone, reset and picture as buttons. */}
-        <div className="hidden items-center gap-0.5 @lg:flex">
+        <div className="hidden items-center gap-0.5 @3xl:flex">
           <Popover
             title="Price scale"
             align="end"
@@ -279,15 +305,19 @@ export function Toolbar({
           </button>
         </div>
 
-        {/* Without room: the same four in one menu. */}
-        <div className="flex items-center @lg:hidden">
+        {/* Without room: the same four in one menu, with other traders' trades on top. */}
+        <div className="flex items-center @3xl:hidden">
           <Popover
             title="More chart options"
             align="end"
             width={216}
-            className={cx(BUTTON, scale !== 'auto' || utc ? ACTIVE : IDLE)}
+            className={cx(BUTTON, scale !== 'auto' || utc || others ? ACTIVE : IDLE)}
             label={<MoreIcon />}
           >
+            <MenuItem icon={<BlipsIcon />} checked={others} toggle onSelect={() => setOthers(!others)}>
+              Other traders’ trades
+            </MenuItem>
+            <MenuDivider />
             <MenuHeading>Price scale</MenuHeading>
             {scaleItems}
             <MenuDivider />

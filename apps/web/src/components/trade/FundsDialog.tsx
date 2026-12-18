@@ -70,11 +70,11 @@ function AmountField({
 }) {
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="eyebrow !text-[9.5px]">Amount</span>
-        <span className="num text-[11px] text-chalk-500">{aside}</span>
+      <div className="mb-1.5 flex items-center justify-between gap-3 px-1">
+        <span className="text-[12px] font-medium text-ink-500">Amount</span>
+        <span className="num truncate text-[11.5px] text-ink-500">{aside}</span>
       </div>
-      <div className="flex h-12 items-center rounded-sm border border-deep-600 bg-deep-900 pr-1.5 pl-3 transition-colors focus-within:border-signal">
+      <div className="flex h-14 items-center rounded-[16px] bg-paper-750 pr-2 pl-4 transition-[background-color,box-shadow] focus-within:bg-paper-850 focus-within:ring-2 focus-within:ring-brand/30">
         <input
           inputMode="decimal"
           autoComplete="off"
@@ -83,13 +83,13 @@ function AmountField({
           placeholder="0.00"
           value={value}
           onChange={(e) => onChange(cleanUsd(e.target.value))}
-          className="num min-w-0 flex-1 bg-transparent text-lg text-chalk-100 placeholder:text-chalk-500 focus:outline-none"
+          className="num min-w-0 flex-1 bg-transparent text-xl font-semibold text-ink-100 placeholder:font-medium placeholder:text-ink-500 focus:outline-none"
         />
-        <span className="mr-2 text-xs font-medium text-chalk-400">USDC</span>
+        <span className="mr-2.5 text-[12.5px] font-medium text-ink-400">USDC</span>
         <button
           type="button"
           onClick={onMax}
-          className="h-8 rounded-xs border border-deep-600 px-2 text-xs font-medium text-chalk-300 hover:border-deep-500 hover:text-chalk-100"
+          className="h-9 rounded-full bg-paper-850 px-3.5 text-[12px] font-medium text-ink-300 shadow-soft transition-colors hover:text-ink-100"
         >
           Max
         </button>
@@ -100,24 +100,24 @@ function AmountField({
 
 function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-xs">
-      <span className="text-chalk-500">{label}</span>
-      <span className="num text-chalk-200">{children}</span>
+    <div className="flex items-center justify-between gap-3 text-[12.5px]">
+      <span className="text-ink-500">{label}</span>
+      <span className="num text-ink-200">{children}</span>
     </div>
   );
 }
 
 function Done({ title, children, sig }: { title: string; children: ReactNode; sig?: string }) {
   return (
-    <div className="border-l-2 border-up py-0.5 pl-3">
-      <p className="text-[13px] font-medium text-chalk-100">{title}</p>
-      <p className="mt-1 text-xs leading-relaxed text-chalk-400">{children}</p>
+    <div className="rounded-[16px] bg-mint px-4 py-3.5">
+      <p className="text-[13.5px] font-semibold text-mint-ink">{title}</p>
+      <p className="mt-1 text-[12.5px] leading-relaxed text-ink-300">{children}</p>
       {sig && (
         <a
           href={explorerTx(sig)}
           target="_blank"
           rel="noreferrer"
-          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-chalk-300 underline decoration-deep-500 underline-offset-4 hover:decoration-signal"
+          className="mt-2.5 inline-flex h-8 items-center gap-1 rounded-full bg-paper-850 px-3 text-[12px] font-medium text-ink-200 shadow-soft transition-colors hover:text-ink-100"
         >
           View transaction
           <ArrowUpRight size={11} />
@@ -215,13 +215,13 @@ function Deposit({ address, usdc, suggestion }: { address: string; usdc: UsdcOnS
           counts as margin.
         </Done>
       ) : (
-        <p className="text-[13px] leading-relaxed text-chalk-400">
+        <p className="text-[13px] leading-relaxed text-ink-400">
           Moves USDC from your Solana wallet into your trading account on Orderly. You can withdraw it again at any time.
         </p>
       )}
 
       {suggestion && !done && (
-        <p className="mt-3 border-l-2 border-warn/60 py-0.5 pl-3 text-xs leading-relaxed text-chalk-300">{suggestion.why}</p>
+        <p className="mt-3 rounded-[16px] bg-butter px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-200">{suggestion.why}</p>
       )}
 
       <div className="mt-4">
@@ -237,7 +237,7 @@ function Deposit({ address, usdc, suggestion }: { address: string; usdc: UsdcOnS
         />
       </div>
 
-      <div className="mt-4 space-y-2">
+      <div className="mt-4 space-y-2 px-1">
         <Line label="Network and bridge fee">
           {depositFee > 0n ? `≈ ${feeSol.toFixed(5)} SOL` : amount > 0 ? 'Working it out…' : '—'}
         </Line>
@@ -263,8 +263,8 @@ function Deposit({ address, usdc, suggestion }: { address: string; usdc: UsdcOnS
       </Button>
 
       {IS_TESTNET && (
-        <div className="mt-4 border-t border-deep-700 pt-3.5 text-xs leading-relaxed text-chalk-500">
-          <span className="font-medium text-warn">Test network.</span> Nothing here is real
+        <div className="mt-4 rounded-[16px] bg-butter/70 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-400">
+          <span className="font-semibold text-butter-ink">Test network.</span> Nothing here is real
           money.{' '}
           {tap === 'ok' ? (
             <span className="text-up">Test USDC requested. It lands in your trading balance in about a minute.</span>
@@ -273,7 +273,7 @@ function Deposit({ address, usdc, suggestion }: { address: string; usdc: UsdcOnS
               type="button"
               disabled={tap === 'busy'}
               onClick={() => void drip()}
-              className="text-chalk-200 underline decoration-deep-500 underline-offset-4 hover:decoration-signal disabled:opacity-50"
+              className="text-ink-200 underline decoration-paper-500 underline-offset-4 hover:decoration-brand disabled:opacity-50"
             >
               {tap === 'busy' ? 'Asking…' : 'Get test USDC from Orderly'}
             </button>
@@ -346,8 +346,8 @@ function Withdraw({ address, usdc, book }: { address: string; usdc: UsdcOnSolana
           fee.
         </Done>
       ) : (
-        <p className="text-[13px] leading-relaxed text-chalk-400">
-          Sends USDC from your trading account back to <span className="num text-chalk-200">{shortAddr(address, 4, 4)}</span>.
+        <p className="text-[13px] leading-relaxed text-ink-400">
+          Sends USDC from your trading account back to <span className="num text-ink-200">{shortAddr(address, 4, 4)}</span>.
           Your wallet signs the request; no trading key can do this.
         </p>
       )}
@@ -365,7 +365,7 @@ function Withdraw({ address, usdc, book }: { address: string; usdc: UsdcOnSolana
         />
       </div>
 
-      <div className="mt-4 space-y-2">
+      <div className="mt-4 space-y-2 px-1">
         <Line label="Orderly’s fee">{usdc.withdrawFee} USDC</Line>
         <Line label="You receive">{amount > 0 ? `${receive.toLocaleString('en-US', { maximumFractionDigits: 6 })} USDC` : '—'}</Line>
         {Math.abs(unsettledPnL) >= 0.01 && (
@@ -375,7 +375,7 @@ function Withdraw({ address, usdc, book }: { address: string; usdc: UsdcOnSolana
               type="button"
               disabled={settling}
               onClick={() => void settle()}
-              className="ml-2 font-sans text-chalk-200 underline decoration-deep-500 underline-offset-4 hover:decoration-signal disabled:opacity-50"
+              className="ml-2 font-sans text-ink-200 underline decoration-paper-500 underline-offset-4 hover:decoration-brand disabled:opacity-50"
             >
               {settling ? 'Settling…' : 'Settle'}
             </button>
@@ -383,7 +383,7 @@ function Withdraw({ address, usdc, book }: { address: string; usdc: UsdcOnSolana
         )}
       </div>
 
-      <p className="mt-4 border-l-2 border-signal py-0.5 pl-3 text-xs leading-relaxed text-chalk-300">
+      <p className="mt-4 rounded-[16px] bg-iris px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-300">
         Withdrawing within {plural(book.cfg.postRescueWatchHours, 'hour')} of a rescue suspends cover for{' '}
         {plural(book.cfg.suspensionDays, 'day')}. A rescue is margin for the position, not money to take out.
       </p>
@@ -451,7 +451,7 @@ export function FundsDialog({
           <Withdraw key="withdraw" address={address} usdc={usdc} book={book} />
         )
       ) : (
-        <p className="text-[13px] text-chalk-400">Connect a wallet first.</p>
+        <p className="text-[13px] text-ink-400">Connect a wallet first.</p>
       )}
     </Modal>
   );

@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { BRAND } from '@app/shared';
-import { buttonClass } from '@/components/ui/Button';
-import { ArrowUpRight, ChevronDown } from '@/components/ui/icons';
+import { ArrowUpRight, ChevronDown, RescueIcon } from '@/components/ui/icons';
+import { Pill } from '@/components/ui/primitives';
+import { IconBadge, Page, PageHeader, Tile, type Tint } from '@/components/ui/tiles';
 import { cx } from '@/lib/format';
+import { CalcIcon, WarnIcon } from './icons';
 import { DOC_GROUPS, DOC_LINKS } from './nav';
-import { RulesCard } from './RulesCard';
+import { TileBadge } from './parts';
 import { useRules, type Rules } from './rules';
 import { Pool, Queue, Token, Verify } from './sections/Money';
 import { Api, FaqSection, Glossary, Risks } from './sections/Reference';
@@ -26,7 +28,8 @@ function useActiveSection(): string {
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const line = window.innerWidth >= 1024 ? 130 : 160;
+      // The top bar alone on the widest screens; the top bar and the contents bar under it below that.
+      const line = window.innerWidth >= 1280 ? 110 : 150;
       let current = FIRST;
       for (const { id } of DOC_LINKS) {
         const el = document.getElementById(id);
@@ -54,9 +57,51 @@ function useActiveSection(): string {
   return active;
 }
 
-/* --------------------------------- sidebar -------------------------------- */
+/* ---------------------------- table of contents --------------------------- */
 
-function Sidebar({ active }: { active: string }) {
+/** The groups and their links, shared by the side contents and the drop-down. */
+function ContentsList({ active, onPick, dense }: { active: string; onPick?: () => void; dense?: boolean }) {
+  return (
+    <>
+      {DOC_GROUPS.map((group) => (
+        <div key={group.title} className={dense ? 'mb-4 last:mb-0' : 'mb-5 last:mb-0'}>
+          <div className="px-3 pb-1 text-[12px] font-medium text-ink-500">{group.title}</div>
+          <ul>
+            {group.items.map((item) => {
+              const on = item.id === active;
+              return (
+                <li key={item.id}>
+                  <a
+                    href={`#${item.id}`}
+                    data-section={item.id}
+                    aria-current={on ? 'location' : undefined}
+                    onClick={onPick}
+                    className={cx(
+                      'block rounded-full px-3 transition-colors',
+                      dense ? 'py-1.5 text-[13px]' : 'py-2 text-[14px]',
+                      on ? 'bg-iris font-medium text-iris-ink' : 'text-ink-400 hover:bg-paper-750 hover:text-ink-100',
+                    )}
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
+const SHORTCUTS: { href: string; label: string }[] = [
+  { href: '/trade', label: 'Trade' },
+  { href: '/rescue', label: 'Check a wallet’s cover' },
+  { href: '/queue', label: 'Refunds' },
+];
+
+/** On the widest screens: the contents, pinned beside the reading column. */
+function SideContents({ active }: { active: string }) {
   const ref = useRef<HTMLElement>(null);
 
   // Keep the current link in view when the list is taller than the window.
@@ -74,45 +119,36 @@ function Sidebar({ active }: { active: string }) {
     <nav
       ref={ref}
       aria-label="Docs sections"
-      className="sticky top-15 hidden max-h-[calc(100dvh-3.75rem)] self-start overflow-y-auto py-12 pr-2 [scrollbar-width:none] lg:block [&::-webkit-scrollbar]:hidden"
+      className="no-scrollbar sticky top-21 hidden max-h-[calc(100dvh-6.5rem)] self-start overflow-y-auto pb-6 xl:block"
     >
-      {DOC_GROUPS.map((group) => (
-        <div key={group.title} className="mb-6 last:mb-0">
-          <div className="eyebrow mb-2 pl-4">{group.title}</div>
-          <ul className="border-l border-deep-700">
-            {group.items.map((item) => {
-              const on = item.id === active;
-              return (
-                <li key={item.id}>
-                  <a
-                    href={`#${item.id}`}
-                    data-section={item.id}
-                    aria-current={on ? 'location' : undefined}
-                    className={cx(
-                      '-ml-px block border-l py-1.5 pl-4 text-[13.5px] transition-colors',
-                      on
-                        ? 'border-signal font-medium text-chalk-100'
-                        : 'border-transparent text-chalk-400 hover:border-deep-500 hover:text-chalk-100',
-                    )}
-                  >
-                    {item.label}
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+      <div className="px-3 pb-3 text-[13px] font-semibold text-ink-100">On this page</div>
+      <ContentsList active={active} dense />
+      <div className="mt-6 border-t border-paper-700/70 pt-4">
+        <div className="px-3 pb-1 text-[12px] font-medium text-ink-500">Go to</div>
+        <ul>
+          {SHORTCUTS.map((s) => (
+            <li key={s.href}>
+              <Link
+                href={s.href}
+                className="group flex items-center justify-between rounded-full px-3 py-1.5 text-[13px] text-ink-400 transition-colors hover:bg-paper-750 hover:text-ink-100"
+              >
+                {s.label}
+                <ArrowUpRight size={13} className="text-ink-500 transition-colors group-hover:text-ink-100" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
     </nav>
   );
 }
 
 /**
- * On phones and tablets the table of contents is a bar pinned under the header
- * that opens into the same list the sidebar shows. It is our own menu, not the
- * browser's picker: that one draws its list in colours of its own.
+ * Below the widest screens the contents are a soft bar pinned under the top
+ * bar that opens into the same list. It is our own menu, not the browser's
+ * picker: that one draws its list in colours of its own.
  */
-function SectionPicker({ active }: { active: string }) {
+function ContentsMenu({ active }: { active: string }) {
   const [open, setOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
@@ -141,17 +177,22 @@ function SectionPicker({ active }: { active: string }) {
   }, [open]);
 
   return (
-    <div ref={bar} className="sticky top-15 z-20 border-b border-deep-700 bg-deep-900/90 backdrop-blur-xl lg:hidden">
+    <div
+      ref={bar}
+      className="sticky top-15 z-20 -mx-4 mb-4 bg-paper-900/80 px-4 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 xl:hidden"
+    >
       <button
         type="button"
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((o) => !o)}
-        className="mx-auto flex h-12 w-full max-w-[86rem] items-center gap-3 px-5 text-left"
+        className="flex h-11 w-full items-center gap-3 rounded-full border border-paper-700/80 bg-paper-850 pr-2 pl-4 text-left shadow-surface transition-colors hover:border-paper-600"
       >
-        <span className="eyebrow shrink-0">On this page</span>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-chalk-100">{label}</span>
-        <ChevronDown className={cx('shrink-0 text-chalk-400 transition-transform', open && 'rotate-180')} />
+        <span className="shrink-0 text-[12.5px] font-medium text-ink-500">Contents</span>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-100">{label}</span>
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-paper-750 text-ink-400">
+          <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} />
+        </span>
       </button>
 
       {open && (
@@ -159,138 +200,131 @@ function SectionPicker({ active }: { active: string }) {
           ref={list}
           id={listId}
           aria-label="Docs sections"
-          className="absolute inset-x-0 top-full max-h-[min(70dvh,34rem)] overflow-y-auto overscroll-contain border-b border-deep-700 bg-deep-900 shadow-pop"
+          className="absolute inset-x-4 top-full max-h-[min(70dvh,34rem)] overflow-y-auto overscroll-contain rounded-[22px] border border-paper-700/80 bg-paper-850 p-3 shadow-pop sm:inset-x-6 lg:inset-x-8"
         >
-          <div className="mx-auto max-w-[86rem] px-5 py-5">
-            {DOC_GROUPS.map((group) => (
-              <div key={group.title} className="mb-5 last:mb-0">
-                <div className="eyebrow mb-1.5 pl-4">{group.title}</div>
-                <ul className="border-l border-deep-700">
-                  {group.items.map((item) => {
-                    const on = item.id === active;
-                    return (
-                      <li key={item.id}>
-                        <a
-                          href={`#${item.id}`}
-                          aria-current={on ? 'location' : undefined}
-                          onClick={() => setOpen(false)}
-                          className={cx(
-                            '-ml-px block border-l py-2 pl-4 text-sm transition-colors',
-                            on
-                              ? 'border-signal font-medium text-chalk-100'
-                              : 'border-transparent text-chalk-400 hover:border-deep-500 hover:text-chalk-100',
-                          )}
-                        >
-                          {item.label}
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
+          <ContentsList active={active} onPick={() => setOpen(false)} />
         </nav>
       )}
     </div>
   );
 }
 
-/* ----------------------------------- hero --------------------------------- */
+/* ---------------------------------- opening -------------------------------- */
 
-function RulesStatus({ r }: { r: Rules }) {
+/** Where the rules on this page come from, in a word, beside the title. */
+function RulesPill({ r }: { r: Rules }) {
+  return (
+    <span role="status">
+      {r.status === 'live' ? (
+        <Pill tone="ok" dot>
+          Rules read live
+        </Pill>
+      ) : r.status === 'offline' ? (
+        <Pill tone="warn" dot>
+          Built-in rules
+        </Pill>
+      ) : (
+        <Pill dot className="animate-pulse-soft">
+          Checking the keeper…
+        </Pill>
+      )}
+    </span>
+  );
+}
+
+/** What a reader should know about the figures before trusting them, if anything. */
+function notesFor(r: Rules): string[] {
+  const notes: string[] = [];
   if (r.status === 'offline') {
-    return (
-      <p role="status" className="max-w-2xl text-[13px] leading-relaxed text-warn">
-        The keeper is unreachable, so this page is showing the built-in rule set. The rules in force may differ.
-      </p>
-    );
+    notes.push('The keeper is unreachable, so this page is showing the built-in rule set. The rules in force may differ.');
   }
+  if (r.mode === 'demo') notes.push('Demo data: pool figures are samples, and no real funds are involved yet.');
+  if (r.prelaunch) notes.push(`${BRAND.cashtag} has not launched yet: these are the rules it starts with.`);
+  if (r.mode === 'dry-run') notes.push('Dry run: the keeper is watching but not sending.');
+  return notes;
+}
+
+function Shortcut({
+  to,
+  tint,
+  icon,
+  title,
+  sub,
+}: {
+  to: string;
+  tint: Tint;
+  icon: ReactNode;
+  title: string;
+  sub: string;
+}) {
   return (
-    <p role="status" className="flex max-w-2xl flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-chalk-400">
-      <span
-        aria-hidden="true"
-        className={cx('h-1.5 w-1.5 rounded-full', r.status === 'live' ? 'bg-up' : 'animate-pulse-soft bg-chalk-500')}
-      />
-      {r.status === 'live' ? 'Rules read live from the keeper.' : 'Checking the keeper…'}
-      {r.mode === 'demo' && (
-        <span className="text-warn">Demo data: pool figures are samples, and no real funds are involved yet.</span>
-      )}
-      {r.prelaunch && (
-        <span className="text-warn">{BRAND.cashtag} has not launched yet: these are the rules it starts with.</span>
-      )}
-      {r.mode === 'dry-run' && <span className="text-warn">Dry run: the keeper is watching but not sending.</span>}
-    </p>
+    <Tile as="a" href={`#${to}`} interactive pad="none" className="flex items-center gap-3.5 p-4 sm:col-span-5">
+      <IconBadge tint={tint}>{icon}</IconBadge>
+      <span className="min-w-0">
+        <span className="block text-[14.5px] font-semibold text-ink-100">{title}</span>
+        <span className="mt-0.5 block text-[13px] leading-snug text-ink-400">{sub}</span>
+      </span>
+    </Tile>
   );
 }
 
-function Hero({ r }: { r: Rules }) {
+function Opening({ r }: { r: Rules }) {
+  const notes = notesFor(r);
   return (
-    <header className="relative overflow-hidden border-b border-deep-700/70">
-      <div
-        className="pointer-events-none absolute -top-48 left-[-8%] h-[420px] w-[620px] rounded-full opacity-50 blur-3xl"
-        style={{ background: 'radial-gradient(closest-side, rgb(255 90 31 / 0.1), transparent)' }}
-      />
-      <div className="relative mx-auto max-w-[86rem] px-5 pt-14 pb-12 lg:pt-20 lg:pb-14">
-        <div className="eyebrow flex items-center gap-2 text-chalk-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-signal" />
-          Documentation
-        </div>
-        <h1 className="display mt-5 text-4xl text-chalk-100 sm:text-5xl lg:text-6xl">
-          How {BRAND.name} <span className="text-signal">works.</span>
-        </h1>
-        <p className="mt-6 max-w-2xl text-lg leading-relaxed text-chalk-300">
-          Who is covered, when a rescue is sent and when it is not, what a refund pays, where the money comes from,
-          and where the limits are. The rules shown are the ones in force, read from the keeper.
-        </p>
-        <div className="mt-8 flex flex-wrap gap-3">
-          <a href="#quick-start" className={buttonClass('primary', 'md')}>
+    <div className="space-y-3">
+      {notes.length > 0 && (
+        <Tile tint="butter" pad="none" className="flex gap-3.5 px-5 py-4">
+          <TileBadge tint="butter">
+            <WarnIcon size={15} />
+          </TileBadge>
+          <ul className="min-w-0 space-y-1 pt-1 text-[13.5px] leading-relaxed text-ink-300">
+            {notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </Tile>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-12">
+        <Tile
+          as="a"
+          href="#quick-start"
+          tint="iris"
+          interactive
+          pad="none"
+          className="flex flex-col p-5 sm:col-span-7 sm:row-span-2 sm:p-6"
+        >
+          <TileBadge tint="iris" className="h-9 w-9">
+            <RescueIcon size={17} />
+          </TileBadge>
+          <span className="mt-4 block text-[17px] font-semibold tracking-[-0.01em] text-ink-100">
+            New here? Start with the quick start
+          </span>
+          <span className="mt-1.5 block text-[14px] leading-relaxed text-ink-300">
+            Connect a wallet, deposit USDC and place an order. Then hold {BRAND.cashtag} in the same wallet to be
+            covered.
+          </span>
+          <span className="mt-auto inline-flex items-center gap-1 pt-5 text-[13.5px] font-semibold text-iris-ink">
             Quick start
-          </a>
-          <a href="#calculator" className={buttonClass('secondary', 'md')}>
-            Rescue calculator
-          </a>
-          <a href="#risks" className={buttonClass('ghost', 'md')}>
-            Risks and limits
-          </a>
-        </div>
-        <div className="mt-7">
-          <RulesStatus r={r} />
-        </div>
+            <span aria-hidden="true">→</span>
+          </span>
+        </Tile>
+        <Shortcut
+          to="calculator"
+          tint="mint"
+          icon={<CalcIcon size={16} />}
+          title="Rescue calculator"
+          sub="Try a position and see what a rescue would send."
+        />
+        <Shortcut
+          to="risks"
+          tint="butter"
+          icon={<WarnIcon size={16} />}
+          title="Risks and limits"
+          sub="What the pool cannot do, stated up front."
+        />
       </div>
-    </header>
-  );
-}
-
-/* ----------------------------------- rail --------------------------------- */
-
-const SHORTCUTS: { href: string; label: string }[] = [
-  { href: '/trade', label: 'Open the terminal' },
-  { href: '/rescue', label: 'Check a wallet’s cover' },
-  { href: '/queue', label: 'View the refund queue' },
-];
-
-function Rail({ r }: { r: Rules }) {
-  return (
-    <aside aria-label="Rules and shortcuts" className="sticky top-15 hidden self-start py-12 xl:block">
-      <RulesCard r={r} />
-      <div className="mt-4 rounded-lg border border-deep-700 bg-deep-850 px-4 py-3.5">
-        <div className="eyebrow">Go to</div>
-        <ul className="mt-2">
-          {SHORTCUTS.map((s) => (
-            <li key={s.href}>
-              <Link
-                href={s.href}
-                className="group flex items-center justify-between py-1.5 text-[13px] text-chalk-300 transition-colors hover:text-signal"
-              >
-                {s.label}
-                <ArrowUpRight size={13} className="text-chalk-500 transition-colors group-hover:text-signal" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </aside>
+    </div>
   );
 }
 
@@ -301,37 +335,39 @@ export function DocsView() {
   const active = useActiveSection();
 
   return (
-    <main>
-      <Hero r={r} />
-      <SectionPicker active={active} />
-      <div className="mx-auto w-full max-w-[86rem] px-5 lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-12 xl:grid-cols-[13.5rem_minmax(0,1fr)_17rem]">
-        <Sidebar active={active} />
-        <article className="min-w-0 pt-10 pb-24 lg:pt-12">
-          <Overview r={r} />
-          <QuickStart r={r} />
-          <Rescues r={r} />
-          <Leverage r={r} />
-          <CalculatorSection r={r} />
-          <Tiers r={r} />
-          <Coverage r={r} />
-          <Limits r={r} />
-          <Withdrawals r={r} />
-          <Statuses />
-          <Queue r={r} />
-          <Pool r={r} />
-          <Verify r={r} />
-          <Token r={r} />
-          <Terminal r={r} />
-          <Account />
-          <Funds r={r} />
-          <Fees r={r} />
-          <Api r={r} />
-          <Glossary r={r} />
-          <Risks r={r} />
-          <FaqSection r={r} />
-        </article>
-        <Rail r={r} />
+    <Page>
+      <PageHeader title="Docs" description={`How ${BRAND.name} works, in plain words.`} actions={<RulesPill r={r} />} />
+      <div className="xl:grid xl:grid-cols-[minmax(0,45rem)_15rem] xl:gap-16">
+        <div className="min-w-0 max-w-[45rem]">
+          <ContentsMenu active={active} />
+          <Opening r={r} />
+          <article className="pt-14 pb-8">
+            <Overview r={r} />
+            <QuickStart r={r} />
+            <Rescues r={r} />
+            <Leverage r={r} />
+            <CalculatorSection r={r} />
+            <Tiers r={r} />
+            <Coverage r={r} />
+            <Limits r={r} />
+            <Withdrawals r={r} />
+            <Statuses />
+            <Queue r={r} />
+            <Pool r={r} />
+            <Verify r={r} />
+            <Token r={r} />
+            <Terminal r={r} />
+            <Account />
+            <Funds r={r} />
+            <Fees r={r} />
+            <Api r={r} />
+            <Glossary r={r} />
+            <Risks r={r} />
+            <FaqSection r={r} />
+          </article>
+        </div>
+        <SideContents active={active} />
       </div>
-    </main>
+    </Page>
   );
 }

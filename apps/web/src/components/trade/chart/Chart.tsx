@@ -1,5 +1,6 @@
 'use client';
 
+import { BRAND } from '@app/shared';
 import { useOrderStream, useWS } from '@orderly.network/hooks';
 import { OrderStatus } from '@orderly.network/types';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -8,21 +9,26 @@ import { ORDERLY_API } from '@/lib/env';
 import { cx, fmtDuration, fmtPct, fmtPx, fmtSize } from '@/lib/format';
 import { useMounted } from '@/lib/hooks';
 import { useTradingAccount } from '@/lib/venue/account';
+import { useWallet } from '@/lib/wallet';
 import { NO_DRAWINGS, clicksFor, toolLabel, useDrawings, type Drawing, type Measurement, type Tool } from './drawings';
 import { ChartEngine, createView } from './engine';
 import { CandleFeed, type FeedStatus, type HistoryQuery } from './feed';
 import { TrashIcon } from './icons';
 import { Legend } from './Legend';
 import { orderLines } from './orders';
+import { OthersLayer } from './OthersLayer';
+import { blipsOf, type Blip } from './others';
 import { FALLBACK } from './palette';
 import { captionDate, composePicture, fileStamp, savePicture } from './picture';
 import { useChartPrefs } from './prefs';
 import { Toolbar } from './Toolbar';
 import { intervalOf, type ChartLine } from './types';
+import { useOthersTrades } from './useOthers';
 
 /**
  * The terminal's chart: candles for one market, with a toolbar, a legend,
- * indicators, drawings and the terminal's own price levels on top.
+ * indicators, drawings, the terminal's own price levels and, when asked for,
+ * other traders' trades on top.
  *
  * This file only joins the parts. The candles come from `feed`, the picture
  * is `engine`, the choices are kept in `prefs` and `drawings`, and the
@@ -34,11 +40,12 @@ export interface ChartProps {
   symbol: string;
   /** Decimals to show on the price axis. */
   precision: number;
-  /** Price levels to mark: entry, liquidation, the Mayday line. */
+  /** Price levels to mark: entry, liquidation, the lift line. */
   lines: ChartLine[];
 }
 
 const NO_LINES: readonly ChartLine[] = [];
+const NO_BLIPS: readonly Blip[] = [];
 
 /** Open orders are drawn in the colours of their side. A canvas cannot read the stylesheet, so they are spelt out. */
 const ORDER_LOOK = { buy: FALLBACK.up, sell: FALLBACK.down, size: (q: number) => fmtSize(q) };
@@ -120,6 +127,15 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
     [ready, openOrders, symbol],
   );
 
+  // Other traders' trades, asked for only while the visitor has them switched on. The wallet's own are left out.
+  const othersOn = useChartPrefs((s) => s.others);
+  const me = useWallet().address;
+  const othersFeed = useOthersTrades(othersOn).data;
+  const others = useMemo(
+    () => (othersOn && othersFeed ? blipsOf(othersFeed.items, coin, me) : NO_BLIPS),
+    [othersOn, othersFeed, coin, me],
+  );
+
   const [view] = useState(createView);
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<ChartEngine | null>(null);
@@ -170,8 +186,9 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
       drawings,
       selected: selectedId,
       tool,
+      others,
     });
-  }, [spec, type, scale, tz, precision, indicators, lines, orders, drawings, selectedId, tool]);
+  }, [spec, type, scale, tz, precision, indicators, lines, orders, drawings, selectedId, tool, others]);
 
   // Candles: history, then the live stream.
   useEffect(() => {
@@ -252,16 +269,16 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
     const shot = engine.current?.screenshot();
     if (!el || !shot) return;
     const now = Date.now();
-    const sans = getComputedStyle(el).getPropertyValue('--font-plex-sans').trim();
+    const sans = getComputedStyle(el).getPropertyValue('--font-jakarta').trim();
     const caption = `${coin} perpetual · ${spec.id} · ${captionDate(now, tz === 'utc')}`;
     const picture = composePicture(shot, el.clientWidth, caption, `${sans ? `${sans}, ` : ''}system-ui, sans-serif`);
-    savePicture(picture, `mayday-${coin}-${spec.id}-${fileStamp(now)}.png`);
+    savePicture(picture, `${BRAND.name.toLowerCase()}-${coin}-${spec.id}-${fileStamp(now)}.png`);
   };
 
   return (
     <div
       data-chart={expanded ? 'expanded' : 'docked'}
-      className={cx('flex min-h-0 flex-col bg-deep-900', expanded ? 'fixed inset-0 z-[45]' : 'h-full')}
+      className={cx('flex min-h-0 flex-col bg-paper-850', expanded ? 'fixed inset-0 z-[45] p-2' : 'h-full')}
     >
       <Toolbar
         tool={tool}
@@ -276,26 +293,28 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
         onReset={() => engine.current?.resetView()}
         onPicture={takePicture}
       />
-      <div className="relative min-h-0 flex-1">
+      {/* Set in from the tile's rounded corners, so the axes are never clipped by them. */}
+      <div className="relative mx-2 mb-2 min-h-0 flex-1">
         <div ref={host} className="absolute inset-0 isolate" />
         <Legend view={view} coin={coin} spec={spec} precision={precision} />
+        <OthersLayer view={view} coin={coin} precision={precision} interactive={tool === 'cursor'} />
 
         {(tool !== 'cursor' || selected) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-9 z-20 flex justify-center px-2">
             {tool !== 'cursor' ? (
-              <div className="rounded-sm border border-deep-600 bg-deep-850 px-2.5 py-1 text-center text-[12px] text-chalk-300">
+              <div className="rounded-full border border-paper-700/80 bg-paper-850 px-3.5 py-1.5 text-center text-[12px] text-ink-300 shadow-surface">
                 {toolLabel(tool)}: {clicksFor(tool) === 1 ? 'click where it goes' : 'click its two points'}.{' '}
-                <span className="text-chalk-500">Esc to cancel.</span>
+                <span className="text-ink-500">Esc to cancel.</span>
               </div>
             ) : selected ? (
-              <div className="pointer-events-auto flex h-7 items-center gap-1 rounded-sm border border-deep-600 bg-deep-850 pr-1 pl-2.5 text-[12px] text-chalk-200">
+              <div className="pointer-events-auto flex h-8 items-center gap-1 rounded-full border border-paper-700/80 bg-paper-850 pr-1 pl-3.5 text-[12px] font-medium text-ink-200 shadow-surface">
                 {toolLabel(selected.kind)}
                 <button
                   type="button"
                   title="Remove this drawing (Delete)"
                   aria-label="Remove this drawing"
                   onClick={removeSelected}
-                  className="flex h-5 w-5 items-center justify-center rounded-xs text-chalk-400 transition-colors hover:bg-deep-700 hover:text-chalk-100 pointer-coarse:h-7 pointer-coarse:w-7"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-ink-400 transition-colors hover:bg-paper-750 hover:text-ink-100 pointer-coarse:h-7 pointer-coarse:w-7"
                 >
                   <TrashIcon size={13} />
                 </button>
@@ -305,16 +324,16 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
         )}
 
         {current?.loadingOlder && (
-          <div className="pointer-events-none absolute bottom-9 left-2 z-20 flex items-center gap-1.5 text-[11px] text-chalk-500">
-            <Spinner className="text-chalk-500" />
+          <div className="pointer-events-none absolute bottom-9 left-2 z-20 flex items-center gap-1.5 text-[11px] text-ink-500">
+            <Spinner className="text-ink-500" />
             Older candles
           </div>
         )}
 
         {status !== 'ready' && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 px-6 text-center text-xs text-chalk-500">
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 px-6 text-center text-[12.5px] text-ink-500">
             {status === 'loading' ? (
-              <Spinner className="text-chalk-500" />
+              <Spinner className="text-ink-500" />
             ) : status === 'empty' ? (
               'No trades in this market yet at this candle size.'
             ) : (
@@ -323,7 +342,7 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
                 <button
                   type="button"
                   onClick={() => feed.current?.retry()}
-                  className="pointer-events-auto h-7 rounded-xs border border-deep-600 px-2.5 text-[12px] text-chalk-200 transition-colors hover:border-deep-500 hover:text-chalk-100"
+                  className="pointer-events-auto h-8 rounded-full bg-paper-750 px-3.5 text-[12px] font-medium text-ink-200 transition-colors hover:bg-paper-700 hover:text-ink-100"
                 >
                   Try again
                 </button>

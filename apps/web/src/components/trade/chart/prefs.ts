@@ -13,7 +13,8 @@ import {
 
 /**
  * How the visitor likes the chart: candle size, chart type, price scale, time
- * zone, and which indicators are on with what settings. Kept in the browser,
+ * zone, which indicators are on with what settings, and whether other
+ * traders' trades are marked. Kept in the browser,
  * so it is the same for every market and comes back after a reload.
  *
  * Whatever is read back from storage is checked field by field: a value that
@@ -49,6 +50,8 @@ export interface ChartPrefs {
   macd: Toggle;
   /** Whether the legend lists the indicators or only the price line. */
   legend: boolean;
+  /** Whether other Liftd traders' trades are marked on the chart as small blips. Off unless asked for. */
+  others: boolean;
 }
 
 export interface Bound {
@@ -84,6 +87,7 @@ export const DEFAULT_PREFS: ChartPrefs = {
   rsi: { on: false, hidden: false, length: 14 },
   macd: { on: false, hidden: false },
   legend: true,
+  others: false,
 };
 
 /** A number brought inside its bounds and onto its step; the fallback when it is not a number at all. */
@@ -157,6 +161,8 @@ export function sanitizePrefs(raw: unknown): ChartPrefs {
     rsi: { ...toggle(r.rsi, d.rsi), length: clampTo(rsi.length, LIMITS.rsiLength, d.rsi.length) },
     macd: toggle(r.macd, d.macd),
     legend: flag(r.legend, d.legend),
+    // Saved before the blips existed: no such field, so they stay off.
+    others: flag(r.others, d.others),
   };
 }
 
@@ -218,6 +224,7 @@ interface Actions {
   setScale: (scale: ScaleMode) => void;
   setTz: (tz: TimeZoneMode) => void;
   setLegend: (open: boolean) => void;
+  setOthers: (on: boolean) => void;
   /** Change some fields of one indicator: `{ on }`, `{ hidden }`, `{ length }`, `{ kind }`, `{ mult }`. */
   setIndicator: (id: IndicatorId, patch: Record<string, unknown>) => void;
 }
@@ -238,6 +245,7 @@ export function prefsOf(s: ChartPrefs): ChartPrefs {
     rsi: s.rsi,
     macd: s.macd,
     legend: s.legend,
+    others: s.others,
   };
 }
 
@@ -281,6 +289,7 @@ export const useChartPrefs = create<PrefsStore>()(
       setScale: (scale) => set((s) => sanitizePrefs({ ...prefsOf(s), scale })),
       setTz: (tz) => set((s) => sanitizePrefs({ ...prefsOf(s), tz })),
       setLegend: (legend) => set((s) => sanitizePrefs({ ...prefsOf(s), legend })),
+      setOthers: (others) => set((s) => sanitizePrefs({ ...prefsOf(s), others })),
       setIndicator: (id, patch) => set((s) => patchIndicator(prefsOf(s), id, patch)),
     }),
     {

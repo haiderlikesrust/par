@@ -123,7 +123,7 @@ export interface LeverageRoom {
   reach: Exclude<Reach, 'none'>;
   /** How far from liquidation the pool steps in at this setting. Closer than the rule's own figure where a top-up has little to restore. */
   line: number;
-  /** True when a position opened with only its required margin is already inside the Mayday line. */
+  /** True when a position opened with only its required margin is already inside the lift line. */
   opensPastLine: boolean;
 }
 

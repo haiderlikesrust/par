@@ -5,21 +5,21 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'long' | 'short' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 const VARIANT: Record<Variant, string> = {
-  // Flat fills. A button answers the pointer by changing tone, not by glowing or moving.
+  // Soft fills and round ends. A button answers the pointer by changing tone, not by glowing or moving.
   primary:
-    'bg-signal text-signal-ink font-semibold hover:bg-signal-400 active:bg-signal-600 disabled:bg-deep-700 disabled:text-chalk-500',
+    'bg-brand text-brand-ink font-semibold shadow-[0_1px_2px_rgb(64_64_182/0.25)] hover:bg-brand-400 active:bg-brand-600 disabled:bg-paper-750 disabled:text-ink-500 disabled:shadow-none',
   secondary:
-    'bg-deep-800 text-chalk-100 border border-deep-700 hover:bg-deep-750 hover:border-deep-600 disabled:text-chalk-500 disabled:hover:bg-deep-800 disabled:hover:border-deep-700',
-  ghost: 'text-chalk-300 hover:text-chalk-100 hover:bg-deep-800 disabled:text-chalk-500',
-  long: 'bg-up text-up-ink font-semibold hover:brightness-110 disabled:bg-deep-700 disabled:text-chalk-500',
-  short: 'bg-down text-white font-semibold hover:brightness-110 disabled:bg-deep-700 disabled:text-chalk-500',
-  danger: 'bg-down/12 text-down hover:bg-down/20 disabled:bg-deep-800 disabled:text-chalk-500',
+    'bg-paper-850 text-ink-100 font-medium border border-paper-700 shadow-soft hover:bg-paper-800 hover:border-paper-600 disabled:text-ink-500 disabled:hover:bg-paper-850 disabled:hover:border-paper-700',
+  ghost: 'text-ink-300 font-medium hover:text-ink-100 hover:bg-paper-750 disabled:text-ink-500',
+  long: 'bg-up text-up-ink font-semibold hover:brightness-110 disabled:bg-paper-750 disabled:text-ink-500',
+  short: 'bg-down text-white font-semibold hover:brightness-110 disabled:bg-paper-750 disabled:text-ink-500',
+  danger: 'bg-down-900 text-down font-medium hover:bg-down/15 disabled:bg-paper-750 disabled:text-ink-500',
 };
 
 const SIZE: Record<Size, string> = {
-  sm: 'h-9 px-4 text-[13px] rounded-md gap-2',
-  md: 'h-10 px-4.5 text-sm rounded-md gap-2',
-  lg: 'h-12 px-6 text-[15px] rounded-lg gap-2.5',
+  sm: 'h-9 px-4 text-[13px] rounded-full gap-2',
+  md: 'h-10 px-5 text-sm rounded-full gap-2',
+  lg: 'h-12 px-7 text-[15px] rounded-full gap-2.5',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

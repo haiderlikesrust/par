@@ -266,3 +266,14 @@ export function CloseIcon(p: IconProps) {
     </Base>
   );
 }
+
+/** Three blips of different sizes: other traders' trades. */
+export function BlipsIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="4.5" cy="10.5" r="2.25" />
+      <circle cx="11" cy="5" r="2.75" />
+      <circle cx="12" cy="12.25" r="1.25" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}

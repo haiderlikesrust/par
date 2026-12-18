@@ -3,22 +3,25 @@ import { BRAND } from '@app/shared';
 import { cx } from '@/lib/format';
 
 /**
- * The Mayday mark: a square above a ball.
+ * The Liftd mark: a ball held up above a soft curve.
  *
- * It is one of the oldest distress signals at sea: a square flag with a ball
- * hung below it means "I need help", in any language, with no radio. Stood on
- * end it also reads as an exclamation mark. The same two shapes mark the point
- * on a health meter where the pool steps in.
+ * The ball is a position; the curve is the pool under it. They never touch:
+ * the position is lifted, not caught. Drawn on a 32-unit square so it sits
+ * well in a tile, a tab icon and beside the wordmark alike.
  */
-const SQUARE = { x: 0, y: 0, size: 17 };
-const BALL = { cx: 8.5, cy: 26.5, r: 5.5 };
-const VIEWBOX = '0 0 17 32';
+export const MARK = {
+  viewBox: '0 0 32 32',
+  ball: { cx: 16, cy: 10.5, r: 5.25 },
+  /** A half circle opening upward, drawn as a thick round-capped stroke. */
+  cup: 'M6.25 15.5a9.75 9.75 0 0 0 19.5 0',
+  stroke: 4.5,
+} as const;
 
-function Shapes() {
+function Shapes({ ink = 'currentColor' }: { ink?: string }) {
   return (
     <>
-      <rect x={SQUARE.x} y={SQUARE.y} width={SQUARE.size} height={SQUARE.size} />
-      <circle cx={BALL.cx} cy={BALL.cy} r={BALL.r} />
+      <circle cx={MARK.ball.cx} cy={MARK.ball.cy} r={MARK.ball.r} fill={ink} />
+      <path d={MARK.cup} fill="none" stroke={ink} strokeWidth={MARK.stroke} strokeLinecap="round" />
     </>
   );
 }
@@ -35,8 +38,7 @@ export function LogoGlyph({
 }) {
   return (
     <svg
-      viewBox={VIEWBOX}
-      fill="currentColor"
+      viewBox={MARK.viewBox}
       className={className}
       style={style}
       role={title ? 'img' : undefined}
@@ -48,21 +50,22 @@ export function LogoGlyph({
   );
 }
 
-/** The mark on a signal tile, for app icons and other places that need a solid shape. */
+/** The mark on a soft iris tile, for app icons and other places that need a solid shape. */
 export function LogoMark({ size = 28, className }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className={className}>
-      <rect width="48" height="48" rx="6" fill="var(--color-signal)" />
-      <g transform="translate(15.5 8)" fill="var(--color-signal-ink)">
-        <Shapes />
+      <rect width="48" height="48" rx="14" fill="var(--color-brand)" />
+      <g transform="translate(9 9.5) scale(0.9375)">
+        <Shapes ink="var(--color-brand-ink)" />
       </g>
     </svg>
   );
 }
 
 /**
- * The lockup. `size` sets the scale; the mark is as tall as the wordmark's
- * capital, and the two share a middle, so they always stand on the same line.
+ * The lockup: the mark on its own, in iris, on nothing, and the name in lower
+ * case beside it. `size` sets the scale; the mark is a little taller than the
+ * name's letters, and the two share a middle, so they stand on the same line.
  */
 export function Logo({
   size = 22,
@@ -77,15 +80,14 @@ export function Logo({
   return (
     <span
       className={cx('inline-flex items-center leading-none select-none', className)}
-      style={{ fontSize: size, gap: '0.34em' }}
+      style={{ fontSize: size, gap: '0.3em' }}
     >
-      <LogoGlyph className="shrink-0 text-signal" style={{ height: '0.8em', width: 'auto' }} />
+      <LogoGlyph className="shrink-0 text-brand" style={{ height: '1.45em', width: '1.45em', marginRight: '-0.08em' }} />
       <span
-        className={cx('display text-chalk-100', compact && 'hidden min-[440px]:inline')}
-        // In this face the middle of a line is the middle of a capital, which is what the mark is centred on.
-        style={{ fontSize: '1.14em', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1 }}
+        className={cx('display text-ink-100', compact && 'hidden min-[440px]:inline')}
+        style={{ fontSize: '1.08em', fontWeight: 700, letterSpacing: '-0.045em', lineHeight: 1 }}
       >
-        {BRAND.name}
+        {BRAND.name.toLowerCase()}
       </span>
     </span>
   );

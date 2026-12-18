@@ -13,12 +13,14 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { gripAt, indexOfTime, measure, type Drawing, type Measurement, type Pt } from './drawings';
+import type { PlacedBlip } from './others';
 import type { Bar, Series } from './types';
 
 /**
- * The two things the chart draws itself on top of the price series, as
+ * The things the chart draws itself on top of the price series, as
  * lightweight-charts "primitives": the indicator lines that share the price
- * axis (moving averages, Bollinger Bands, VWAP) and the visitor's drawings.
+ * axis (moving averages, Bollinger Bands, VWAP), the visitor's drawings, and
+ * other traders' trades as blips.
  *
  * Both hang on the price series and place every point through that series'
  * own price-to-pixel conversion, so they stay on the candles in every price
@@ -415,5 +417,105 @@ export class Sketch extends Attached {
     ctx.fillStyle = s.labelText;
     lines.forEach((text, i) => ctx.fillText(text, x + w / 2, y + 4 + lineH * i + lineH / 2));
     ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Other traders' trades
+// ---------------------------------------------------------------------------
+
+/** A blip where it is drawn: the middle of its dot, in pixels from the chart's top left corner. */
+export interface BlipSpot {
+  blip: PlacedBlip;
+  x: number;
+  y: number;
+}
+
+export interface BlipsState {
+  blips: readonly PlacedBlip[];
+  up: string;
+  down: string;
+  /** The thin ring round each dot, so dots stand apart from the candles and from each other. */
+  edge: string;
+}
+
+function sameSpots(a: readonly BlipSpot[], b: readonly BlipSpot[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.blip.id !== y.blip.id || x.x !== y.x || x.y !== y.y || x.blip.d !== y.blip.d) return false;
+  }
+  return true;
+}
+
+/**
+ * Other traders' trades, as dots at their candle and price. They are drawn on
+ * the canvas, so they move with the candles in every frame; and where each
+ * one landed is handed back (`onSpots`), only when that changes, so the page
+ * can lay something to hover, focus and click over each dot.
+ */
+export class Blips extends Attached {
+  private state: BlipsState | null = null;
+  private last: readonly BlipSpot[] = [];
+  private readonly views: readonly IPrimitivePaneView[] = [
+    { zOrder: () => 'top', renderer: () => ({ draw: (target) => this.draw(target) }) },
+  ];
+
+  constructor(private readonly onSpots: (spots: readonly BlipSpot[]) => void) {
+    super();
+  }
+
+  set(state: BlipsState | null): void {
+    this.state = state && state.blips.length > 0 ? state : null;
+    if (!this.state) this.publish([]);
+    this.redraw();
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  private publish(spots: readonly BlipSpot[]): void {
+    if (sameSpots(spots, this.last)) return;
+    this.last = spots;
+    this.onSpots(spots);
+  }
+
+  private draw(target: Target): void {
+    const s = this.state;
+    const series = this.series;
+    const axis = this.axis();
+    if (!s || !series || !axis) {
+      this.publish([]);
+      return;
+    }
+    // The pane's canvas starts where the left price axis ends; that axis is hidden, but it is asked anyway.
+    const left = this.chart?.priceScale('left').width() ?? 0;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const spots: BlipSpot[] = [];
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = s.edge;
+      // The list is newest first: drawn from the far end, the newest lands on top.
+      for (let i = s.blips.length - 1; i >= 0; i--) {
+        const b = s.blips[i]!;
+        const r = b.d / 2;
+        const x = axis.x0 + b.index * axis.step;
+        const y = series.priceToCoordinate(b.px);
+        if (y == null || x < -r || x > mediaSize.width + r || y < -r || y > mediaSize.height + r) continue;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = b.tone === 'up' ? s.up : s.down;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.stroke();
+        spots.push({ blip: b, x: Math.round(x + left), y: Math.round(y) });
+      }
+      ctx.restore();
+      this.publish(spots);
+    });
   }
 }

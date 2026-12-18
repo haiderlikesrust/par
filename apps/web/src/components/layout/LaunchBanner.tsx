@@ -20,14 +20,14 @@ export function LaunchBanner() {
   const terminal = path.startsWith('/trade');
 
   return (
-    <div role="status" className={cx('border-b border-warn/25 bg-warn-900', terminal && 'lg:hidden')}>
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-[13px] leading-relaxed">
-        <span className="inline-flex items-center gap-2 font-semibold text-warn">
-          <span aria-hidden="true" className="h-1.5 w-1.5 animate-blink bg-warn" />
+    <div role="status" className={cx('px-3 pt-2 sm:px-5 lg:px-6', terminal && 'lg:hidden')}>
+      <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-3 gap-y-1 rounded-[18px] bg-butter px-4 py-2.5 text-[13px] leading-relaxed sm:px-5">
+        <span className="inline-flex items-center gap-2 font-semibold text-butter-ink">
+          <span aria-hidden="true" className="h-2 w-2 animate-pulse-soft rounded-full bg-butter-ink" />
           {BRAND.cashtag} has not launched yet
         </span>
         {/* On a phone the link sits beside the heading and the sentence takes the row below. */}
-        <span className="order-last w-full text-chalk-300 sm:order-none sm:w-auto">
+        <span className="order-last w-full text-ink-300 sm:order-none sm:w-auto">
           There is no token to buy and no cover yet. The pool, the tiers and refunds start when it goes live.
         </span>
         {X_URL && X_HANDLE && (
@@ -36,7 +36,7 @@ export function LaunchBanner() {
             target="_blank"
             rel="noreferrer"
             aria-label={`Launch news on X, ${X_HANDLE}`}
-            className="ml-auto inline-flex items-center gap-1.5 text-chalk-100 underline decoration-chalk-500 underline-offset-4 hover:text-signal-400 hover:decoration-signal sm:ml-0"
+            className="ml-auto inline-flex items-center gap-1.5 text-ink-100 underline decoration-ink-500 underline-offset-4 hover:text-brand-400 hover:decoration-brand sm:ml-0"
           >
             <XIcon size={11} />
             <span className="hidden sm:inline">Launch news on</span>

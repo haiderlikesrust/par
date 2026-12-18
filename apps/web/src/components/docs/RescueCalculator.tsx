@@ -1,8 +1,7 @@
 'use client';
 
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
-  BRAND,
   afterTopUp,
   crossSnapshot,
   imrFor,
@@ -21,12 +20,17 @@ import {
   type Reach,
   type RescueDecision,
 } from '@app/shared';
-import { Segmented } from '@/components/ui/primitives';
+import { HealthMeter } from '@/components/rescue/HealthMeter';
+import { ChevronDown } from '@/components/ui/icons';
+import { Pill, Segmented } from '@/components/ui/primitives';
+import { Figure, IconBadge, TINT_INK, Tile, type Tint } from '@/components/ui/tiles';
 import { REACH_LABEL, REACH_TEXT } from '@/lib/cover';
 import { cx, fmtPx, fmtUsd, fmtUsdCompact } from '@/lib/format';
 import { usePool } from '@/lib/keeper';
 import { usePublicMarkets, usePublicRules } from '@/lib/venue/public';
+import { CalcIcon, CheckIcon, InfoIcon, WarnIcon } from './icons';
 import { EXAMPLE_SPEC, fracPct } from './market';
+import { TileBadge } from './parts';
 import { coversEveryMarket, noDollarCap, pct, plural, shareWords, type Rules } from './rules';
 
 const SIZE_PRESETS = [10_000, 50_000, 250_000, 1_000_000];
@@ -124,17 +128,8 @@ interface Verdict {
   body: string;
 }
 
-const VERDICT_BOX: Record<Tone, string> = {
-  ok: 'border-up/30 bg-up-900/50',
-  warn: 'border-warn/30 bg-warn-900/50',
-  neutral: 'border-deep-600 bg-deep-900',
-};
-
-const VERDICT_TITLE: Record<Tone, string> = {
-  ok: 'text-up',
-  warn: 'text-warn',
-  neutral: 'text-chalk-100',
-};
+/** Good news is mint, a warning is butter, anything else a plain soft fill. */
+const VERDICT_TINT: Record<Tone, Tint> = { ok: 'mint', warn: 'butter', neutral: 'sand' };
 
 /**
  * Works one position through the margin formulas and the sizing function the
@@ -151,6 +146,7 @@ export function RescueCalculator({ r }: { r: Rules }) {
   const levId = useId();
   const extraId = useId();
   const poolId = useId();
+  const sideId = useId();
 
   const everyMarket = coversEveryMarket(r);
   /** True until Orderly's market list has loaded, and when it cannot be reached. */
@@ -366,7 +362,7 @@ export function RescueCalculator({ r }: { r: Rules }) {
         body: `The most the pool could send is ${most}, ${
           underShare
             ? `less than ${shareWords(cfg.minRescueSharePct)} of the ${fmtUsd(decision.wantedUsd)} this position needs`
-            : `which would leave the account still on the ${BRAND.name} line`
+            : `which would leave the account still on the lift line`
         }. ${leftToQueue}`,
       };
     }
@@ -394,16 +390,6 @@ export function RescueCalculator({ r }: { r: Rules }) {
     };
   })();
 
-  const field =
-    'h-11 w-full rounded-md border border-deep-600 bg-deep-900 text-chalk-100 outline-none transition-colors hover:border-deep-500 focus:border-signal';
-  const chip = (on: boolean): string =>
-    cx(
-      'num h-7 rounded-sm border px-2 text-xs transition-colors',
-      on
-        ? 'border-signal/40 bg-signal-900 text-signal'
-        : 'border-deep-600 text-chalk-400 hover:border-deep-500 hover:text-chalk-100',
-    );
-
   const covered = options.filter((o) => o.covered);
   const others = options.filter((o) => !o.covered);
   const optionLabel = (o: MarketOption): string =>
@@ -416,94 +402,85 @@ export function RescueCalculator({ r }: { r: Rules }) {
   const refundUsd = calc && calc.lossUsd != null && calc.feeUsd != null ? calc.lossUsd + calc.feeUsd : null;
   /** True when the sums end in a top-up: a covered market, and no rule or limit in the way. */
   const sent = !!calc && market.covered && calc.decision.skip === null;
+  /** The safe end of the meters: a quarter past the room a rescue aims for, or past the line where that is further out. */
+  const top = calc ? (Math.max(cfg.targetBufferPct / 100, calc.trigger) * 5) / 4 : 1;
+  const verdictTint = verdict ? VERDICT_TINT[verdict.tone] : 'sand';
 
   return (
-    <div className="overflow-hidden rounded-xl border border-deep-600 bg-deep-850">
-      <div className="grid lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        {/* ------------------------------- inputs ------------------------------- */}
-        <div className="space-y-5 border-b border-deep-700 p-5 lg:border-r lg:border-b-0">
-          <div>
-            <label htmlFor={marketId} className="eyebrow">
-              Market
-            </label>
-            <select
-              id={marketId}
-              value={market.coin}
-              onChange={(e) => setChoice(e.target.value)}
-              className={cx(field, 'mt-2 cursor-pointer px-3 text-sm')}
-            >
-              {others.length === 0 ? (
-                covered.map((o) => (
-                  <option key={o.coin} value={o.coin}>
-                    {optionLabel(o)}
-                  </option>
-                ))
-              ) : (
-                <>
-                  <optgroup label="Covered">
-                    {covered.map((o) => (
-                      <option key={o.coin} value={o.coin}>
-                        {optionLabel(o)}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Not covered">
-                    {others.map((o) => (
-                      <option key={o.coin} value={o.coin}>
-                        {optionLabel(o)}
-                      </option>
-                    ))}
-                  </optgroup>
-                </>
-              )}
-            </select>
-            <Segmented
-              className="mt-2"
-              value={side}
-              onChange={setSide}
-              options={[
-                { id: 'long', label: 'Long', tone: 'up' },
-                { id: 'short', label: 'Short', tone: 'down' },
-              ]}
-            />
+    <Tile pad="none" className="overflow-hidden">
+      {/* -------------------------------- inputs -------------------------------- */}
+      <div className="p-5 sm:p-6">
+        <div className="flex items-center gap-2.5">
+          <IconBadge tint="mint" size="sm">
+            <CalcIcon size={14} />
+          </IconBadge>
+          <div className="min-w-0">
+            <h3 className="text-[14.5px] font-semibold text-ink-100">Your position</h3>
+            <p className="mt-0.5 text-[12.5px] text-ink-500">Change any figure and the numbers below follow.</p>
           </div>
+        </div>
 
-          <div>
-            <label htmlFor={sizeId} className="eyebrow">
-              Position size
-            </label>
-            <div className="relative mt-2">
-              <span className="num pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-chalk-500">$</span>
-              <input
-                id={sizeId}
-                inputMode="decimal"
-                autoComplete="off"
-                value={sizeText}
-                onChange={(e) => setSizeText(e.target.value)}
-                className={cx(field, 'num pr-3 pl-7')}
+        <div className="mt-5 grid gap-x-4 gap-y-5 sm:grid-cols-2">
+          <Field label="Market" htmlFor={marketId}>
+            <div className="relative">
+              <select
+                id={marketId}
+                value={market.coin}
+                onChange={(e) => setChoice(e.target.value)}
+                className={cx(FIELD, 'cursor-pointer appearance-none pr-10 pl-3.5 text-[14px]')}
+              >
+                {others.length === 0 ? (
+                  covered.map((o) => (
+                    <option key={o.coin} value={o.coin}>
+                      {optionLabel(o)}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <optgroup label="Covered">
+                      {covered.map((o) => (
+                        <option key={o.coin} value={o.coin}>
+                          {optionLabel(o)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Not covered">
+                      {others.map((o) => (
+                        <option key={o.coin} value={o.coin}>
+                          {optionLabel(o)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                )}
+              </select>
+              <ChevronDown
+                size={14}
+                className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-500"
               />
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {SIZE_PRESETS.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setSizeText(v.toLocaleString('en-US'))}
-                  aria-pressed={notional === v}
-                  className={chip(notional === v)}
-                >
-                  {compact(v)}
-                </button>
-              ))}
-            </div>
-          </div>
+          </Field>
 
-          <div>
-            <div className="flex items-end justify-between">
-              <label htmlFor={levId} className="eyebrow">
+          <Field label="Side" labelId={sideId}>
+            <div role="group" aria-labelledby={sideId}>
+              <Segmented
+                className="h-11 items-center"
+                value={side}
+                onChange={setSide}
+                options={[
+                  { id: 'long', label: 'Long', tone: 'up' },
+                  { id: 'short', label: 'Short', tone: 'down' },
+                ]}
+              />
+            </div>
+          </Field>
+
+          <div className="sm:col-span-2">
+            <div className="flex items-end justify-between gap-3">
+              <label htmlFor={levId} className={LABEL}>
                 Leverage setting
               </label>
-              <span className="num text-lg text-chalk-100">{lev}×</span>
+              <span className="num text-[20px] leading-none font-semibold tracking-[-0.02em] text-ink-100">{lev}×</span>
             </div>
             <input
               id={levId}
@@ -515,211 +492,253 @@ export function RescueCalculator({ r }: { r: Rules }) {
               onChange={(e) => setLevPick(Number(e.target.value))}
               className="lev-range mt-2 w-full"
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {levPicks.map((v) => (
-                <button key={v} type="button" onClick={() => setLevPick(v)} aria-pressed={v === lev} className={chip(v === lev)}>
-                  {v}×
-                </button>
-              ))}
+            <div role="group" aria-label="Common leverage settings">
+              <Segmented
+                className="mt-2"
+                value={String(lev)}
+                onChange={(id) => setLevPick(Number(id))}
+                options={levPicks.map((v) => ({ id: String(v), label: <span className="num">{v}×</span> }))}
+              />
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-chalk-500">
+            <p className={NOTE}>
               The setting on the market, from 1× to {market.maxLeverage}×. It decides the margin the position must
               hold, and so the room a top-up can restore.
             </p>
           </div>
 
-          <div>
-            <label htmlFor={extraId} className="eyebrow">
-              Extra collateral <span className="tracking-normal text-chalk-500 normal-case">(optional)</span>
-            </label>
-            <div className="relative mt-2">
-              <span className="num pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-chalk-500">$</span>
-              <input
-                id={extraId}
-                inputMode="decimal"
-                autoComplete="off"
-                placeholder="0"
-                value={extraText}
-                onChange={(e) => setExtraText(e.target.value)}
-                className={cx(field, 'num pr-3 pl-7 placeholder:text-chalk-500')}
+          <Field label="Position size" htmlFor={sizeId}>
+            <MoneyInput id={sizeId} value={sizeText} onChange={setSizeText} />
+            <div role="group" aria-label="Common sizes">
+              <Segmented
+                className="mt-2"
+                value={String(notional)}
+                onChange={(id) => setSizeText(Number(id).toLocaleString('en-US'))}
+                options={SIZE_PRESETS.map((v) => ({ id: String(v), label: <span className="num">{compact(v)}</span> }))}
               />
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-chalk-500">
-              USDC in the account beyond the margin the position requires. It moves liquidation further away. It does
-              not change what a top-up can restore.
-            </p>
-          </div>
+          </Field>
 
-          <div>
-            <div className="flex items-baseline justify-between">
-              <label htmlFor={poolId} className="eyebrow">
-                Protection pool
-              </label>
-              {poolText != null && (
-                <button type="button" onClick={() => setPoolText(null)} className="text-xs text-signal hover:underline">
+          <Field
+            label="Extra collateral"
+            aside={<span className="text-[12px] text-ink-500">Optional</span>}
+            htmlFor={extraId}
+            note="USDC in the account beyond the margin the position requires. It moves liquidation further away. It does not change what a top-up can restore."
+          >
+            <MoneyInput id={extraId} value={extraText} onChange={setExtraText} placeholder="0" />
+          </Field>
+
+          <Field
+            className="sm:col-span-2"
+            label="Protection pool"
+            htmlFor={poolId}
+            aside={
+              poolText != null && (
+                <button
+                  type="button"
+                  onClick={() => setPoolText(null)}
+                  className="rounded-full px-2 text-[12.5px] font-medium text-brand-400 hover:bg-iris"
+                >
                   Reset
                 </button>
-              )}
-            </div>
-            <div className="relative mt-2">
-              <span className="num pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-chalk-500">$</span>
-              <input
+              )
+            }
+          >
+            <div className="grid items-center gap-x-4 gap-y-2 sm:grid-cols-2">
+              <MoneyInput
                 id={poolId}
-                inputMode="decimal"
-                autoComplete="off"
                 value={poolText ?? Math.round(poolUsd).toLocaleString('en-US')}
-                onChange={(e) => setPoolText(e.target.value)}
-                className={cx(field, 'num pr-3 pl-7')}
+                onChange={setPoolText}
               />
+              <p className="text-[12.5px] leading-relaxed text-ink-500">
+                {poolHint}. Change it to see how the pool’s limits behave.
+              </p>
             </div>
-            <p className="mt-2 text-xs text-chalk-500">{poolHint}. Change it to see how the pool’s limits behave.</p>
-          </div>
-        </div>
-
-        {/* ------------------------------- results ------------------------------ */}
-        <div className="min-w-0 p-5">
-          {!calc ? (
-            <p className="py-10 text-center text-sm text-chalk-500">Enter a position size to see the numbers.</p>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <span className="eyebrow text-warn">Estimate</span>
-                <span className="num text-xs text-chalk-500">
-                  {market.coin} {side} · {fmtUsd(notional, { decimals: 0 })} at {lev}×
-                  {price != null && (
-                    <>
-                      {' '}
-                      · {liveMark != null ? 'live price' : 'example price'} {fmtPx(price, market.pxDecimals)}
-                    </>
-                  )}
-                </span>
-              </div>
-
-              <RoomScale
-                className="mt-5"
-                top={(Math.max(cfg.targetBufferPct / 100, calc.trigger) * 5) / 4}
-                trigger={calc.trigger}
-                open={calc.roomOpen}
-                restorable={calc.restorable}
-                from={calc.roomBefore}
-                after={sent ? calc.roomAfter : null}
-              />
-
-              <dl className="mt-6 grid gap-x-6 gap-y-5 sm:grid-cols-2">
-                <Result
-                  marker="liq"
-                  label="Liquidation price"
-                  value={calc.liqPx == null ? 'None above zero' : price != null ? fmtPx(calc.liqPx, market.pxDecimals) : `${fracPct(calc.liqDist ?? 0)} ${away} entry`}
-                  note={
-                    calc.liqPx == null
-                      ? 'The margin behind this position is more than it can lose.'
-                      : `${price != null ? `${fracPct(calc.liqDist ?? 0)} ${away} entry. ` : ''}The account is liquidated when its value falls to ${fracPct(calc.mmr)} of the position.`
-                  }
-                />
-                <Result
-                  marker="line"
-                  label={`${BRAND.name} line`}
-                  value={
-                    calc.pastLine
-                      ? 'Already inside it'
-                      : calc.linePx == null
-                        ? 'None above zero'
-                        : price != null
-                          ? fmtPx(calc.linePx, market.pxDecimals)
-                          : `${fracPct(calc.lineDist ?? 0)} ${away} entry`
-                  }
-                  note={
-                    calc.pastLine
-                      ? `The position opens with ${fracPct(calc.roomOpen)} of room, which is inside the ${fracPct(calc.trigger)} at which a rescue is tried.`
-                      : calc.linePx == null
-                        ? 'No price above zero brings the account this close to liquidation.'
-                        : `${price != null ? `${fracPct(calc.lineDist ?? 0)} ${away} entry, where ` : 'Where '}${fracPct(calc.trigger)} of room is left.`
-                  }
-                />
-                <Result
-                  marker="cap"
-                  label="A top-up can restore"
-                  value={`${fracPct(calc.restorable)} at most`}
-                  note={`The gap between the margin the position must hold at ${lev}× (${fracPct(calc.imr)}) and the margin it is liquidated at (${fracPct(calc.mmr)}). A rescue aims for ${pct(cfg.targetBufferPct)}.`}
-                />
-                <Result
-                  marker="after"
-                  label="Top-up sent"
-                  value={sent ? fmtUsd(calc.decision.grantedUsd) : 'None'}
-                  note={
-                    !market.covered
-                      ? 'This market is not covered.'
-                      : sent
-                        ? calc.decision.capReason === 'none'
-                          ? `The full amount. One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
-                          : `Trimmed by a pool limit from ${fmtUsd(calc.decision.wantedUsd)}. One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
-                        : calc.decision.skip === 'NO_ROOM'
-                          ? 'No room at this leverage setting.'
-                          : `One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
-                  }
-                />
-                <Result
-                  label="Margin at the open"
-                  value={fmtUsd(calc.openValue)}
-                  note={`${fracPct(calc.imr)} of the position at ${lev}×${extra > 0 ? `, plus ${fmtUsd(extra)} extra` : ''}. That leaves ${fracPct(calc.roomOpen)} of room before liquidation.`}
-                />
-                <Result
-                  label="Refund if liquidated anyway"
-                  value={!market.covered ? 'None' : refundUsd == null ? 'None' : `About ${fmtUsd(refundUsd)}`}
-                  note={
-                    !market.covered
-                      ? 'Liquidations in a market that is not covered are not refunded.'
-                      : refundUsd == null
-                        ? 'This position cannot be liquidated by a price above zero.'
-                        : `The ${fmtUsd(calc.lossUsd)} lost from entry to the liquidation price, plus Orderly’s ${fracPct(market.liquidationFee)} liquidation fee, ${fmtUsd(calc.feeUsd)}, if the whole position is liquidated and no rescue came first. Top-ups from the ${plural(cfg.budgetWindowDays, 'day')} before are taken off.`
-                  }
-                />
-              </dl>
-
-              {verdict && (
-                <div role="status" className={cx('mt-6 rounded-lg border p-4', VERDICT_BOX[verdict.tone])}>
-                  <div className={cx('text-sm font-semibold', VERDICT_TITLE[verdict.tone])}>{verdict.title}</div>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-chalk-300">{verdict.body}</p>
-                </div>
-              )}
-
-              {market.covered && (
-                <p className="mt-4 text-[13px] leading-relaxed text-chalk-400">
-                  {cfg.minRestoredBufferPct > 0 ? (
-                    calc.capHere >= market.maxLeverage ? (
-                      <>On {market.coin} at this size a rescue has room at every leverage setting.</>
-                    ) : (
-                      <>
-                        On {market.coin} at this size a rescue is sent up to a setting of{' '}
-                        <span className="num text-chalk-100">{calc.capHere}×</span>, and can restore the full{' '}
-                        {pct(cfg.targetBufferPct)} up to <span className="num text-chalk-100">{calc.fullHere}×</span>.
-                      </>
-                    )
-                  ) : (
-                    <>The rule set has the room check switched off, so a rescue is tried at any leverage setting.</>
-                  )}
-                  {verdict?.reach === 'rescue' && calc.largestInFull != null && (
-                    <>
-                      {' '}
-                      With this pool, a position like this is rescued in full up to about{' '}
-                      <span className="num text-chalk-100">{fmtUsdCompact(calc.largestInFull)}</span>
-                      {calc.largestAtAll != null && (
-                        <>
-                          , and in part up to about{' '}
-                          <span className="num text-chalk-100">{fmtUsdCompact(calc.largestAtAll)}</span>. Anything
-                          larger waits for the pool to grow
-                        </>
-                      )}
-                      .
-                    </>
-                  )}
-                </p>
-              )}
-            </>
-          )}
+          </Field>
         </div>
       </div>
-      <p className="border-t border-deep-700 px-5 py-3.5 text-xs leading-relaxed text-chalk-500">
+
+      {/* ------------------------------- results ------------------------------- */}
+      <div className="border-t border-paper-700/70 p-5 sm:p-6">
+        {!calc ? (
+          <p className="py-8 text-center text-[14px] text-ink-500">Enter a position size to see the numbers.</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <Pill tone="warn">Estimate</Pill>
+              <span className="num text-[12.5px] text-ink-500">
+                {market.coin} {side} · {fmtUsd(notional, { decimals: 0 })} at {lev}×
+                {price != null && (
+                  <>
+                    {' '}
+                    · {liveMark != null ? 'live price' : 'example price'} {fmtPx(price, market.pxDecimals)}
+                  </>
+                )}
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-5 rounded-[18px] bg-paper-800 p-4 sm:p-5">
+              <MeterRow label="At the open" figure={`${fracPct(calc.roomOpen)} of room`}>
+                <HealthMeter
+                  health={calc.roomOpen / top}
+                  trigger={calc.trigger / top}
+                  covered={market.covered}
+                  refundOnly={market.covered && calc.decision.skip === 'NO_ROOM'}
+                />
+              </MeterRow>
+              {sent && (
+                <MeterRow
+                  label="After the rescue"
+                  figure={`${fracPct(calc.roomBefore)} → ${fracPct(calc.roomAfter)} of room`}
+                >
+                  <HealthMeter health={calc.roomAfter / top} trigger={calc.trigger / top} covered />
+                </MeterRow>
+              )}
+              <p className="text-[12px] leading-relaxed text-ink-500">
+                Room before liquidation, as a share of the position: from 0% at the left to {fracPct(top)} at the
+                right. A rescue is tried at {fracPct(calc.trigger)}.
+              </p>
+            </div>
+
+            <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Result
+                mark="liq"
+                label="Liquidation price"
+                value={
+                  calc.liqPx == null
+                    ? 'None above zero'
+                    : price != null
+                      ? fmtPx(calc.liqPx, market.pxDecimals)
+                      : `${fracPct(calc.liqDist ?? 0)} ${away} entry`
+                }
+                note={
+                  calc.liqPx == null
+                    ? 'The margin behind this position is more than it can lose.'
+                    : `${price != null ? `${fracPct(calc.liqDist ?? 0)} ${away} entry. ` : ''}The account is liquidated when its value falls to ${fracPct(calc.mmr)} of the position.`
+                }
+              />
+              <Result
+                mark="line"
+                label="Lift line"
+                value={
+                  calc.pastLine
+                    ? 'Already inside it'
+                    : calc.linePx == null
+                      ? 'None above zero'
+                      : price != null
+                        ? fmtPx(calc.linePx, market.pxDecimals)
+                        : `${fracPct(calc.lineDist ?? 0)} ${away} entry`
+                }
+                note={
+                  calc.pastLine
+                    ? `The position opens with ${fracPct(calc.roomOpen)} of room, which is inside the ${fracPct(calc.trigger)} at which a rescue is tried.`
+                    : calc.linePx == null
+                      ? 'No price above zero brings the account this close to liquidation.'
+                      : `${price != null ? `${fracPct(calc.lineDist ?? 0)} ${away} entry, where ` : 'Where '}${fracPct(calc.trigger)} of room is left.`
+                }
+              />
+              <Result
+                label="A top-up can restore"
+                value={`${fracPct(calc.restorable)} at most`}
+                note={`The gap between the margin the position must hold at ${lev}× (${fracPct(calc.imr)}) and the margin it is liquidated at (${fracPct(calc.mmr)}). A rescue aims for ${pct(cfg.targetBufferPct)}.`}
+              />
+              <Result
+                mark={sent ? 'sent' : undefined}
+                label="Top-up sent"
+                value={sent ? fmtUsd(calc.decision.grantedUsd) : 'None'}
+                note={
+                  !market.covered
+                    ? 'This market is not covered.'
+                    : sent
+                      ? calc.decision.capReason === 'none'
+                        ? `The full amount. One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
+                        : `Trimmed by a pool limit from ${fmtUsd(calc.decision.wantedUsd)}. One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
+                      : calc.decision.skip === 'NO_ROOM'
+                        ? 'No room at this leverage setting.'
+                        : `One rescue can be at most ${fmtUsd(calc.paceUsd)}, ${pct(cfg.maxRescuePoolPct)} of the pool.`
+                }
+              />
+              <Result
+                label="Margin at the open"
+                value={fmtUsd(calc.openValue)}
+                note={`${fracPct(calc.imr)} of the position at ${lev}×${extra > 0 ? `, plus ${fmtUsd(extra)} extra` : ''}. That leaves ${fracPct(calc.roomOpen)} of room before liquidation.`}
+              />
+              <Result
+                mark="refund"
+                label="Refund if liquidated anyway"
+                value={!market.covered ? 'None' : refundUsd == null ? 'None' : `About ${fmtUsd(refundUsd)}`}
+                note={
+                  !market.covered
+                    ? 'Liquidations in a market that is not covered are not refunded.'
+                    : refundUsd == null
+                      ? 'This position cannot be liquidated by a price above zero.'
+                      : `The ${fmtUsd(calc.lossUsd)} lost from entry to the liquidation price, plus Orderly’s ${fracPct(market.liquidationFee)} liquidation fee, ${fmtUsd(calc.feeUsd)}, if the whole position is liquidated and no rescue came first. Top-ups from the ${plural(cfg.budgetWindowDays, 'day')} before are taken off.`
+                }
+              />
+            </ul>
+
+            {verdict && (
+              <Tile tint={verdictTint} pad="none" role="status" className="mt-3 flex gap-3.5 p-4 sm:p-5">
+                <TileBadge tint={verdictTint}>
+                  {verdict.tone === 'ok' ? (
+                    <CheckIcon size={15} />
+                  ) : verdict.tone === 'warn' ? (
+                    <WarnIcon size={15} />
+                  ) : (
+                    <InfoIcon size={15} />
+                  )}
+                </TileBadge>
+                <div className="min-w-0 pt-1">
+                  <div
+                    className={cx(
+                      'text-[14.5px] font-semibold',
+                      verdict.tone === 'neutral' ? 'text-ink-100' : TINT_INK[verdictTint],
+                    )}
+                  >
+                    {verdict.title}
+                  </div>
+                  <p className="mt-1 text-[13.5px] leading-relaxed text-ink-300">{verdict.body}</p>
+                </div>
+              </Tile>
+            )}
+
+            {market.covered && (
+              <p className="mt-4 text-[13.5px] leading-relaxed text-ink-400">
+                {cfg.minRestoredBufferPct > 0 ? (
+                  calc.capHere >= market.maxLeverage ? (
+                    <>On {market.coin} at this size a rescue has room at every leverage setting.</>
+                  ) : (
+                    <>
+                      On {market.coin} at this size a rescue is sent up to a setting of{' '}
+                      <span className="num font-medium text-ink-100">{calc.capHere}×</span>, and can restore the full{' '}
+                      {pct(cfg.targetBufferPct)} up to{' '}
+                      <span className="num font-medium text-ink-100">{calc.fullHere}×</span>.
+                    </>
+                  )
+                ) : (
+                  <>The rule set has the room check switched off, so a rescue is tried at any leverage setting.</>
+                )}
+                {verdict?.reach === 'rescue' && calc.largestInFull != null && (
+                  <>
+                    {' '}
+                    With this pool, a position like this is rescued in full up to about{' '}
+                    <span className="num font-medium text-ink-100">{fmtUsdCompact(calc.largestInFull)}</span>
+                    {calc.largestAtAll != null && (
+                      <>
+                        , and in part up to about{' '}
+                        <span className="num font-medium text-ink-100">{fmtUsdCompact(calc.largestAtAll)}</span>.
+                        Anything larger waits for the pool to grow
+                      </>
+                    )}
+                    .
+                  </>
+                )}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+
+      <p className="border-t border-paper-700/70 bg-paper-800 px-5 py-4 text-[12.5px] leading-relaxed text-ink-500 sm:px-6">
         An estimate, for one position held alone in a cross account opened at this leverage setting.{' '}
         {example &&
           (failed
@@ -729,101 +748,119 @@ export function RescueCalculator({ r }: { r: Rules }) {
         {noDollarCap(r) ? '' : ', a wallet’s dollar limit is not counted here'}, and nothing here is a promise that a
         rescue will be sent.
       </p>
-    </div>
+    </Tile>
   );
 }
 
 /* ---------------------------------- pieces -------------------------------- */
 
-type Marker = 'liq' | 'line' | 'cap' | 'after';
+const FIELD =
+  'h-11 w-full rounded-[14px] border border-transparent bg-paper-750 text-ink-100 outline-none transition-colors hover:border-paper-600 focus:border-brand focus:bg-paper-850';
+const LABEL = 'text-[12.5px] font-medium text-ink-400';
+const NOTE = 'mt-2 text-[12.5px] leading-relaxed text-ink-500';
 
-function MarkerGlyph({ marker }: { marker: Marker }) {
-  if (marker === 'liq') return <span className="h-3 w-1 rounded-full bg-down" aria-hidden="true" />;
-  if (marker === 'line') return <span className="h-3 w-0.5 rounded-full bg-signal" aria-hidden="true" />;
-  if (marker === 'cap') return <span className="h-3 w-px bg-chalk-200" aria-hidden="true" />;
-  return <span className="h-2 w-2.5 rounded-xs bg-up" aria-hidden="true" />;
-}
-
-function Result({ marker, label, value, note }: { marker?: Marker; label: string; value: string; note: string }) {
+function Field({
+  label,
+  htmlFor,
+  labelId,
+  aside,
+  note,
+  className,
+  children,
+}: {
+  label: string;
+  /** The control the label names. */
+  htmlFor?: string;
+  /** For a group of buttons, which a label element cannot name: the group points at this id instead. */
+  labelId?: string;
+  aside?: ReactNode;
+  note?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="min-w-0">
-      <dt className="eyebrow flex items-center gap-2">
-        {marker && (
-          <span className="flex w-2.5 justify-center">
-            <MarkerGlyph marker={marker} />
+    <div className={cx('min-w-0', className)}>
+      <div className="flex min-h-5 items-center justify-between gap-3">
+        {htmlFor ? (
+          <label htmlFor={htmlFor} className={LABEL}>
+            {label}
+          </label>
+        ) : (
+          <span id={labelId} className={LABEL}>
+            {label}
           </span>
         )}
-        {label}
-      </dt>
-      <dd className="num mt-1.5 text-xl text-chalk-100">{value}</dd>
-      <dd className="mt-1 text-[13px] leading-relaxed text-chalk-400">{note}</dd>
+        {aside}
+      </div>
+      <div className="mt-2">{children}</div>
+      {note && <p className={NOTE}>{note}</p>}
     </div>
   );
 }
 
-/**
- * Room before liquidation, as a share of position size: liquidation on the
- * left, the line where a rescue is tried, the most a top-up can restore, and
- * where a rescue leaves the account.
- */
-function RoomScale({
-  top,
-  trigger,
-  open,
-  restorable,
-  from,
-  after,
-  className,
+function MoneyInput({
+  id,
+  value,
+  onChange,
+  placeholder,
 }: {
-  /** The right-hand end of the scale. */
-  top: number;
-  trigger: number;
-  /** Room at the open. */
-  open: number;
-  restorable: number;
-  /** Room when the keeper would act, and after its top-up (null when none is sent). */
-  from: number;
-  after: number | null;
-  className?: string;
+  id: string;
+  value: string;
+  onChange: (text: string) => void;
+  placeholder?: string;
 }) {
-  const at = (v: number): number => Math.min(100, Math.max(0, (v / top) * 100));
-  const line = at(trigger);
-  const cap = at(restorable);
-  const start = at(from);
-  const end = after == null ? null : at(after);
-
   return (
-    <div className={className}>
-      <div className="flex items-baseline justify-between text-xs text-chalk-500">
-        <span>Room before liquidation</span>
-        <span className="num">0% to {fracPct(top)} of the position</span>
-      </div>
-      <div
-        className="relative mt-3 h-3"
-        role="img"
-        aria-label={`Scale of room before liquidation. A rescue is tried at ${fracPct(trigger)}. A top-up can restore at most ${fracPct(restorable)}. The position opens with ${fracPct(open)}. ${
-          after == null ? 'No top-up is sent.' : `A top-up takes it from ${fracPct(from)} to ${fracPct(after)}.`
-        }`}
-      >
-        <div className="absolute inset-0 overflow-hidden rounded-full bg-deep-700">
-          {/* the stretch the pool tries not to leave an account in */}
-          <div className="absolute inset-y-0 left-0 bg-down/30" style={{ width: `${line}%` }} />
-          {end != null && end > start && (
-            <div className="absolute inset-y-0 bg-up" style={{ left: `${start}%`, width: `${end - start}%` }} />
-          )}
-        </div>
-        <span className="absolute -inset-y-1 left-0 w-1 rounded-full bg-down" />
-        {/* the most a top-up can restore: the margin the position itself must hold */}
-        {restorable < top && <span className="absolute -inset-y-1.5 w-px -translate-x-1/2 bg-chalk-200" style={{ left: `${cap}%` }} />}
-        <span
-          className="absolute -inset-y-1.5 w-0.5 -translate-x-1/2 rounded-full bg-signal"
-          style={{ left: `${line}%` }}
-        />
-      </div>
-      <div className="mt-2.5 flex justify-between text-[11px] text-chalk-500">
-        <span>Liquidation</span>
-        <span>{open > top ? `Opens at ${fracPct(open)} →` : `Opens at ${fracPct(open)}`}</span>
-      </div>
+    <div className="relative">
+      <span className="num pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-500">$</span>
+      <input
+        id={id}
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={cx(FIELD, 'num pr-3.5 pl-7.5 text-[15px]')}
+      />
     </div>
+  );
+}
+
+/** One meter, with what it shows and its reading above it. */
+function MeterRow({ label, figure, children }: { label: string; figure: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 text-[12.5px]">
+        <span className="font-medium text-ink-400">{label}</span>
+        <span className="num font-medium text-ink-100">{figure}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+type Mark = 'liq' | 'line' | 'sent' | 'refund';
+
+/** The small sign before a result, in the colour the meter gives the same thing. */
+function MarkGlyph({ mark }: { mark: Mark }) {
+  if (mark === 'line') return <span aria-hidden="true" className="h-3 w-[3px] rounded-full bg-brand" />;
+  const fill = { liq: 'bg-rose-ink', sent: 'bg-mint-ink', refund: 'bg-peach-ink' }[mark];
+  return <span aria-hidden="true" className={cx('h-2 w-2 rounded-full', fill)} />;
+}
+
+function Result({ mark, label, value, note }: { mark?: Mark; label: string; value: string; note: string }) {
+  return (
+    <li className="min-w-0 rounded-[18px] bg-paper-750 p-4">
+      <Figure
+        size="sm"
+        label={
+          <span className="inline-flex items-center gap-2">
+            {mark && <MarkGlyph mark={mark} />}
+            {label}
+          </span>
+        }
+        value={value}
+      />
+      <p className="mt-2 text-[12.5px] leading-relaxed text-ink-400">{note}</p>
+    </li>
   );
 }
