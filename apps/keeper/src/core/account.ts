@@ -4,6 +4,7 @@ import {
   mmrFor,
   positionNotional,
   priceBuffer,
+  triggerBuffer,
   type CrossSnapshot,
   type MarketSpec,
   type ProtectionConfig,
@@ -75,7 +76,7 @@ export function largestCross<P extends VenuePosition>(positions: P[], accept?: (
  */
 export function riskMultiple(s: CrossSnapshot, rules: ProtectionConfig): number {
   if (s.notional <= 0 || s.maintenanceMargin <= 0) return Number.POSITIVE_INFINITY;
-  const byBuffer = priceBuffer(s) / (rules.triggerBufferPct / 100);
+  const byBuffer = priceBuffer(s) / triggerBuffer(s, rules);
   const ratio = marginRatio(s);
   const byRatio = Number.isFinite(ratio) ? (1 - ratio) / (1 - rules.triggerRatio) : 0;
   return Math.min(byBuffer, byRatio);

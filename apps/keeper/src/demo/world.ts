@@ -14,6 +14,7 @@ import {
   splitDeposit,
   tierThreshold,
   toMicro,
+  triggerBuffer,
   type CrossSnapshot,
   type MarketSpec,
   type OpenPosition,
@@ -104,9 +105,10 @@ const NOTIONAL_USD: Record<TierId, [number, number]> = {
   gold: [15_000, 35_000],
 };
 /**
- * Leverage settings holders trade at. Up to 33x the margin rules leave a
- * top-up room, so the position can be rescued; at 50x and 100x they do not,
- * and the position is refund only from the moment it is opened.
+ * Leverage settings holders trade at. Under rules that ask for a least room
+ * (2.4%), a position can be rescued up to 33x; at 50x and 100x it is refund
+ * only from the moment it is opened. Under the rules as shipped a rescue is
+ * sent at every setting.
  */
 const HOLDER_LEVERAGE = [5, 10, 10, 20, 20, 20, 20, 25, 50];
 const TRADER_LEVERAGE = [3, 5, 10, 20, 20, 50, 100];
@@ -182,8 +184,10 @@ export function balanceFor(positions: FakeVenuePosition[], buffer: number, marks
 }
 
 /** Account value that puts a cross account past the rescue trigger but short of liquidation. */
-export function brinkEquity(mm: number, ntl: number, rules: ProtectionConfig, u: number): number {
-  const trigger = Math.max(mm / rules.triggerRatio, mm + (rules.triggerBufferPct / 100) * ntl);
+export function brinkEquity(s: Pick<CrossSnapshot, 'maintenanceMargin' | 'initialMargin' | 'notional'>, rules: ProtectionConfig, u: number): number {
+  const mm = s.maintenanceMargin;
+  // The trigger sits closer to liquidation where the leverage leaves a top-up little to restore.
+  const trigger = Math.max(mm / rules.triggerRatio, mm + triggerBuffer({ ...s, accountValue: mm }, rules) * s.notional);
   return mm + (trigger - mm) * (0.5 + 0.47 * u);
 }
 
@@ -337,7 +341,7 @@ export function seedDemo(ctx: Ctx): boolean {
     const profiles: DemoProfile[] = [];
     const epochs = new Map<string, Epoch>();
     // Three holders are set up by hand, so the demo always shows them:
-    //   a 100x account: refund only, however large its tier;
+    //   a 100x account: refund only under rules that ask for a least room, however large its tier;
     //   a plain 20x account, which is what gets rescued;
     //   one whose largest position is in a market the pool does not cover.
     const silvers = holders.filter((h) => h.tier === 'silver');
@@ -606,7 +610,7 @@ export function seedDemo(ctx: Ctx): boolean {
           const ntl = shape.notional;
           const cov = walletCoverage(env, h.address, ev.ts);
           if (!cov.coverage.tier) continue;
-          const snapshot: CrossSnapshot = { ...shape, accountValue: brinkEquity(mm, ntl, rules, rng()) };
+          const snapshot: CrossSnapshot = { ...shape, accountValue: brinkEquity(shape, rules, rng()) };
           const pool = poolBalance(db, 'protection');
           const spent = poolSpentSince(db, 'protection', startOfUtcDay(ev.ts));
           const decision = sizeRescue(

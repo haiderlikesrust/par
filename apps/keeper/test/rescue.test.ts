@@ -1,4 +1,4 @@
-import { afterTopUp, assertConfig, needsRescue, toMicro, topUpWanted, type TierId } from '@app/shared';
+import { afterTopUp, assertConfig, needsRescue, priceBuffer, toMicro, topUpWanted, type TierId } from '@app/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DryRunSigner } from '../src/adapters/dryrun-signer';
 import { isPaused, poolBalance, rescueHold, setPaused, type PositionRow, type RescueRow, type SendRow, type WalletRow } from '../src/db';
@@ -662,6 +662,39 @@ describe('rescue, end to end on the fake venue', () => {
       const roomy = await poll(r);
       expect(roomy.rescue).toMatchObject({ action: 'sent', grantedUsd: floorCents(topUpWanted(roomy.cross, RULES)) });
       expect(sends(r)).toHaveLength(1);
+    });
+
+    it('with no least room, a 100x account is rescued: at half the room a top-up can restore, up to the margin it must hold', async () => {
+      const r = makeWorld({ rules: { minRestoredBufferPct: 0 } });
+      addHolder(r, HOLDER, BAG.gold);
+      await fund(r, 20_000);
+      // $5,000 of SOL at 100x: 1% required, liquidated at 0.6%, so a top-up can restore 0.4% of room.
+      openAccount(r, HOLDER, 150, [cross('SOL', 50, 100, 100)]);
+      await season(r);
+      const calm = await poll(r);
+      expect(calm.rescue).toMatchObject({ action: 'none', atRisk: false });
+      expect(calm.rescue.reason).not.toBe('NO_ROOM');
+      expect(wallet(r)?.restorable).toBeCloseTo(0.004, 9);
+      expect(wallet(r)?.reason_code).not.toBe('NO_ROOM');
+
+      // 0.42% of room: inside the rule's 1.2%, but more than half of what a top-up could restore. Nothing is sent yet.
+      setMarks(r, { SOL: 98 });
+      const near = await poll(r);
+      expect(priceBuffer(near.cross)).toBeLessThan(r.ctx.rules.triggerBufferPct / 100);
+      expect(needsRescue(near.cross, r.ctx.rules)).toBe(false);
+      expect(sends(r)).toHaveLength(0);
+
+      // 0.12% of room: the rescue goes out, and lifts the account to the margin the position requires, no further.
+      r.clock.advance(3_000);
+      setMarks(r, { SOL: 97.7 });
+      const res = await poll(r);
+      expect(needsRescue(res.cross, r.ctx.rules)).toBe(true);
+      const wanted = floorCents(topUpWanted(res.cross, r.ctx.rules));
+      expect(wanted).toBeCloseTo(res.cross.initialMargin - res.cross.accountValue, 1);
+      expect(wanted).toBeGreaterThan(r.ctx.rules.minTopUpUsd);
+      expect(res.rescue).toMatchObject({ action: 'sent', grantedUsd: wanted });
+      expect(sends(r)).toHaveLength(1);
+      expect(rescues(r)).toHaveLength(1);
     });
 
     it('STALE_DATA: no prices are arriving, from the stream or over REST', async () => {

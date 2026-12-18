@@ -14,6 +14,7 @@ import {
   rescueLeverageCap,
   restorableBuffer,
   sizeRescue,
+  triggerBufferOf,
   type CrossSnapshot,
   type MarketSpec,
   type OpenPosition,
@@ -235,7 +236,8 @@ export function RescueCalculator({ r }: { r: Rules }) {
     if (!open) return null;
 
     // The ratio test, written as room: it only fires first on a market with a very high maintenance rate.
-    const triggerAt = (rate: number): number => Math.max(cfg.triggerBufferPct / 100, rate * (1 / cfg.triggerRatio - 1));
+    // The room test follows what a top-up could restore at this setting: see `triggerBufferOf`.
+    const triggerAt = (rate: number): number => Math.max(triggerBufferOf(Math.max(0, imr - rate), cfg), rate * (1 / cfg.triggerRatio - 1));
     const trigger = triggerAt(mmr);
 
     const liqPx = priceAtRoom(open, position, spec, () => 0);

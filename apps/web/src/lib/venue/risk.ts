@@ -11,6 +11,7 @@ import {
   priceAtBuffer,
   priceBuffer,
   restorableBuffer,
+  triggerBuffer,
   type CrossSnapshot,
   type OpenPosition,
   type ProtectionConfig,
@@ -104,7 +105,8 @@ export function useAccountRisk(cfg: ProtectionConfig): AccountRisk {
 
     const crossCount = open.filter((p) => p.margin === 'cross').length;
     const snapshot = crossCount > 0 ? crossSnapshot(totalCollateral, open, rulesOf) : null;
-    const trigger = cfg.triggerBufferPct / 100;
+    // The room at which the pool steps in: closer to liquidation where the leverage leaves a top-up little to restore.
+    const trigger = snapshot ? triggerBuffer(snapshot, cfg) : cfg.triggerBufferPct / 100;
 
     const positions: LivePosition[] = live.map((p) => {
       let linePx: number | null = null;

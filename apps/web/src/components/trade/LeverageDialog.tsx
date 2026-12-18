@@ -3,7 +3,7 @@
 import { useMarginModeBySymbol, useSymbolLeverage } from '@orderly.network/hooks';
 import { MarginMode } from '@orderly.network/types';
 import { useState } from 'react';
-import { mmrFor, rescueLeverageCap } from '@app/shared';
+import { imrFor, mmrFor, rescueLeverageCap, triggerBufferOf } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { Modal, Segmented } from '@/components/ui/primitives';
 import { cx } from '@/lib/format';
@@ -124,6 +124,10 @@ function Body({
   const cap = rescueLeverageCap(rules, cfg.minRestoredBufferPct / 100, size);
   const isolated = nextMode === 'isolated';
   const refundOnly = isolated || lev > cap;
+  // Where the pool steps in at this setting, and the most a top-up could put back, as shares of the position.
+  const restorable = Math.max(0, imrFor(rules, size, lev) - mmrFor(rules, size));
+  const lineAt = triggerBufferOf(restorable, cfg);
+  const lineNear = lineAt < cfg.triggerBufferPct / 100;
   const changed = lev !== leverage || nextMode !== mode;
   const picks = [...new Set([1, 5, 10, 20, cap, 50, max])].filter((v) => v >= 1 && v <= max).sort((a, b) => a - b);
 
@@ -224,8 +228,10 @@ function Body({
           </>
         ) : (
           <>
-            At {lev}× the pool can add margin when the account is {pct(cfg.triggerBufferPct)} from liquidation, and
-            refunds the loss if it is liquidated anyway. Best effort: it depends on what the pool holds at that moment.
+            At {lev}× the pool can add margin when the account is {pct(lineAt * 100)} from liquidation
+            {lineNear ? `, and can put back ${pct(restorable * 100)} of room at most. A fast move gets there first` : ''}. It
+            refunds the loss if the position is liquidated anyway. Best effort: it depends on what the pool holds at that
+            moment.
           </>
         )}
       </div>

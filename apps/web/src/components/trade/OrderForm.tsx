@@ -4,7 +4,7 @@ import { useAccountInfo, useLeverageBySymbol, useMarginModeBySymbol, useOrderEnt
 import { MarginMode, OrderSide, OrderType } from '@orderly.network/types';
 import Link from 'next/link';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { BRAND, imrFor, rescueLeverageCap, type WalletResponse } from '@app/shared';
+import { BRAND, imrFor, mmrFor, rescueLeverageCap, triggerBufferOf, type WalletResponse } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { ChevronDown } from '@/components/ui/icons';
 import { Segmented } from '@/components/ui/primitives';
@@ -170,6 +170,10 @@ export function OrderForm({
   const cap = rescueLeverageCap(rules, book.cfg.minRestoredBufferPct / 100, size);
   const holder = cover?.status === 'covered';
   const rescuable = mode === 'cross' && lev != null && lev <= cap;
+  // Where the pool steps in for this position, and the most a top-up could put back, as shares of its size.
+  const restorable = lev != null ? Math.max(0, imrFor(rules, size, lev) - mmrFor(rules, size)) : 0;
+  const lineAt = triggerBufferOf(restorable, book.cfg);
+  const lineNear = lineAt < book.cfg.triggerBufferPct / 100;
 
   const setSize = (raw: string) => {
     setError(null);
@@ -552,7 +556,9 @@ export function OrderForm({
         ) : rescuable ? (
           <>
             <span className="text-up">Rescue and refund.</span> At {lev}× the pool can add margin{' '}
-            {pct(book.cfg.triggerBufferPct)} before liquidation. Best effort, never a guarantee.
+            {pct(lineAt * 100)} before liquidation
+            {lineNear ? `, and put back ${pct(restorable * 100)} of room at most. A fast move gets there first` : ''}. Best effort, never
+            a guarantee.
           </>
         ) : (
           <>

@@ -359,7 +359,7 @@ export function FaqSection({ r }: { r: Rules }) {
             q: `Am I covered at ${m.maxLeverage}×?`,
             a: m.hasRefundOnly
               ? `For a refund, yes. For a rescue, no. A rescue is sent up to a leverage setting of ${m.rescueCap}× on ${m.ratesFor}, and lower on large positions. At ${m.maxLeverage}× a top-up could restore ${fracPct(top.restorable)} of room at most, so none is sent and a liquidation goes to the refund queue.`
-              : `Yes, though at that setting a top-up can restore ${fracPct(top.restorable)} of room at most.`,
+              : `Yes. At that setting a rescue is sent ${fracPct(top.line)} from liquidation and can restore ${fracPct(top.restorable)} of room at most, so a fast move often gets there first. A liquidation still goes to the refund queue.`,
           },
           {
             q: 'Do I need to stake, lock or register anything?',

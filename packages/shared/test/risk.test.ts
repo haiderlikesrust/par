@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CONFIG as cfg,
+  TRIGGER_ROOM_SHARE,
   afterTopUp,
   estimateSnapshot,
   health,
@@ -9,6 +10,8 @@ import {
   priceBuffer,
   restorableBuffer,
   topUpWanted,
+  triggerBuffer,
+  triggerBufferOf,
   triggerHealth,
   validateConfig,
   type CrossSnapshot,
@@ -63,7 +66,14 @@ describe('rescue trigger', () => {
 });
 
 describe('top-up sizing', () => {
-  it('a full top-up always clears the trigger, wherever the rules allow a rescue at all', () => {
+  it.each([
+    // The rules as shipped: a rescue at every leverage setting, so nothing is left to refunds for want of room.
+    // 36 of the first 42 accounts are at the trigger, and 30 + 4 + 3 + 2 of the second set (33x and under, 34x, 50x, 100x).
+    ['at every leverage setting', cfg, 36 + 39, 0],
+    // With a least room of 2.4% in force: settings above 33x on a market liquidated at 0.6% are left to refunds.
+    ['with a least room in force', { ...cfg, minRestoredBufferPct: 2.4 }, 18 + 6 * 5, 3 * 6 + 3 * 5],
+  ])('a full top-up always clears the trigger, wherever the rules allow a rescue at all: %s', (_name, rules, rescued, refunded) => {
+    const cfg = rules;
     const roomEnough = (s: CrossSnapshot): boolean => restorableBuffer(s) >= cfg.minRestoredBufferPct / 100;
     let checked = 0;
     let leftToRefunds = 0;
@@ -88,8 +98,45 @@ describe('top-up sizing', () => {
         check({ notional: 250_000, maintenanceMargin: 1_500, initialMargin: 250_000 / leverage, accountValue: 1_500 + roomPct * 2_500 });
       }
     }
-    expect(checked).toBe(18 + 6 * 5);
-    expect(leftToRefunds).toBe(3 * 6 + 3 * 5);
+    expect(checked).toBe(rescued);
+    expect(leftToRefunds).toBe(refunded);
+  });
+
+  it('fires closer to liquidation where a top-up has little to restore, and never where the room is ample', () => {
+    // A market liquidated at 0.6%. At 100x a top-up can restore 0.4%, at 50x 1.4%, at 20x 4.4%.
+    const at = (leverage: number, roomPct: number): CrossSnapshot => ({
+      notional: 100_000,
+      maintenanceMargin: 600,
+      initialMargin: 100_000 / leverage,
+      accountValue: 600 + roomPct * 1_000,
+    });
+    expect(cfg.minRestoredBufferPct).toBe(0);
+    expect(TRIGGER_ROOM_SHARE).toBe(0.5);
+    expect(triggerBuffer(at(100, 0.4), cfg)).toBeCloseTo(0.002, 12);
+    expect(triggerBuffer(at(50, 1.4), cfg)).toBeCloseTo(0.007, 12);
+    // From 2.4% of room up, the rule's own 1.2%: 33x and everything below it is untouched.
+    for (const leverage of [33, 20, 10, 3]) expect(triggerBuffer(at(leverage, 1), cfg)).toBe(0.012);
+    expect(triggerBufferOf(0.024, cfg)).toBe(0.012);
+    expect(triggerBufferOf(0, cfg)).toBe(0.012);
+
+    // 100x: opened with only its required margin it is not at the trigger. It is at half the room, and the top-up doubles it.
+    expect(needsRescue(at(100, 0.4), cfg)).toBe(false);
+    expect(needsRescue(at(100, 0.21), cfg)).toBe(false);
+    const fired = at(100, 0.2);
+    expect(needsRescue(fired, cfg)).toBe(true);
+    expect(topUpWanted(fired, cfg)).toBeCloseTo(200, 6);
+    const after = afterTopUp(fired, topUpWanted(fired, cfg));
+    expect(priceBuffer(after)).toBeCloseTo(0.004, 12);
+    expect(needsRescue(after, cfg)).toBe(false);
+
+    // With a least room in force the trigger is the rule's own figure at every setting, as it always was.
+    const strict = { ...cfg, minRestoredBufferPct: 2.4 };
+    expect(triggerBuffer(at(100, 0.4), strict)).toBe(0.012);
+    expect(needsRescue(at(100, 0.4), strict)).toBe(true);
+
+    // The meter's mark follows: at 100x the line sits where 0.2% of room is left.
+    expect(triggerHealth(cfg, at(100, 0.4))).toBeCloseTo(1 - 600 / 800, 12);
+    expect(triggerHealth(strict, at(100, 0.4))).toBeCloseTo(1 - 600 / 1_800, 12);
   });
 
   it('never lifts value past initial margin at max leverage', () => {

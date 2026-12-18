@@ -77,7 +77,8 @@ function checkInvariants(w: World): void {
     expect(Object.keys(settings ?? {}).length).toBeGreaterThan(0);
     // Nothing was ever sent to an account that a top-up cannot help. It is judged as a whole: one position
     // above the setting a rescue reaches is fine beside another that leaves room, and never on its own.
-    expect(Math.min(...Object.values(settings ?? {}))).toBeLessThanOrEqual(33);
+    // That holds where the rules ask for a least room; the rules as shipped send a rescue at every setting.
+    if (w.ctx.rules.minRestoredBufferPct > 0) expect(Math.min(...Object.values(settings ?? {}))).toBeLessThanOrEqual(33);
   }
   for (const pos of w.db.all<PositionRow>("SELECT * FROM positions WHERE margin_mode = 'cross'")) {
     const cov = walletCoverage(env, pos.address, now);

@@ -145,9 +145,9 @@ function Positions({
               <span className="inline-flex items-center gap-1.5">
                 Mayday line
                 <Hint>
-                  The price at which the account is {pct(book.cfg.triggerBufferPct)} from liquidation. For a covered
-                  wallet, that is where the pool tries to add margin. Above the leverage a rescue can reach, a position
-                  is refund only.
+                  The price at which the account is {pct(book.cfg.triggerBufferPct)} from liquidation, or closer at a
+                  very high leverage setting. For a covered wallet, that is where the pool tries to add margin. Where no
+                  rescue can reach, a position is refund only.
                 </Hint>
               </span>
             </th>
@@ -227,7 +227,7 @@ function Positions({
                           alarm === 'calm'
                             ? 'Deposit USDC to put more margin behind your cross positions'
                             : alarm === 'line'
-                              ? `The account is ${pct(book.cfg.triggerBufferPct)} from liquidation or closer. Deposit USDC to add margin yourself`
+                              ? 'The account is at the line where the pool steps in, or closer to liquidation. Deposit USDC to add margin yourself'
                               : `The account has less than ${pct(book.cfg.targetBufferPct)} of room before liquidation. Deposit USDC to add margin`
                         }
                         className={cx(

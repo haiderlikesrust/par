@@ -89,6 +89,14 @@ export function Rescues({ r }: { r: Rules }) {
           ? `On ${m.ratesFor} the first test is the one that fires: a ratio of ${trim(cfg.triggerRatio)} is only ${fracPct(ratioAsRoom)} from liquidation there. The second matters on a market with a much higher maintenance rate.`
           : `On ${m.ratesFor} the second test fires first, ${fracPct(ratioAsRoom)} from liquidation.`}
       </P>
+      {!m.roomRule && top.line < cfg.triggerBufferPct / 100 && (
+        <P>
+          At a very high leverage setting the line moves in. Where a top-up could restore less than{' '}
+          <N>{pct(cfg.triggerBufferPct * 2)}</N> of room, the rescue waits until half of that room is left, so that the
+          top-up puts back at least as much again. At {m.maxLeverage}× on {m.ratesFor} that is{' '}
+          <N>{fracPct(top.line)}</N> from liquidation.
+        </P>
+      )}
       <P>
         The line sits well clear of liquidation because a top-up needs about half a minute to count, and the price
         keeps moving while it is on its way. The team can tune the figure. This page shows the one in force.
@@ -173,8 +181,9 @@ export function Rescues({ r }: { r: Rules }) {
       />
 
       <Callout tone="warn" title="It can lose the race">
-        The line is {pct(cfg.triggerBufferPct)} from liquidation and a top-up needs about half a minute. A fast move
-        can cover that distance first. Then the account is liquidated, and the loss goes to the{' '}
+        The line is {pct(cfg.triggerBufferPct)} from liquidation
+        {!m.roomRule && top.line < cfg.triggerBufferPct / 100 ? ` (${fracPct(top.line)} at ${m.maxLeverage}×)` : ''} and a
+        top-up needs about half a minute. A fast move can cover that distance first. Then the account is liquidated, and the loss goes to the{' '}
         <Jump to="queue">refund queue</Jump> instead. Rescues are best-effort.
       </Callout>
     </DocSection>
@@ -239,8 +248,9 @@ export function Leverage({ r }: { r: Rules }) {
           </>
         ) : (
           <>
-            The room check is switched off in the rule set, so a rescue is tried at any setting. At {m.maxLeverage}×
-            on {m.ratesFor} it can restore {fracPct(top.restorable)} of room at most.
+            A rescue is tried at every leverage setting. At {m.maxLeverage}× on {m.ratesFor} it is sent{' '}
+            {fracPct(top.line)} from liquidation and can restore {fracPct(top.restorable)} of room at most. A move that
+            small often happens inside the half minute a top-up takes, so many of these end in the refund queue.
           </>
         )}
       </Callout>
@@ -248,10 +258,11 @@ export function Leverage({ r }: { r: Rules }) {
       <H3>What each setting leaves</H3>
       <DocTable
         caption={`What a rescue can do at each leverage setting on ${m.coin}`}
-        head={['Leverage setting', 'Margin you post', 'A top-up can restore', 'A rescue restores', 'Cover']}
+        head={['Leverage setting', 'Margin you post', 'The pool steps in at', 'A top-up can restore', 'A rescue restores', 'Cover']}
         rows={rows.map((row) => [
           <N key="l">{row.leverage}×</N>,
           <N key="m">{fracPct(row.margin)}</N>,
+          row.reach === 'rescue' ? <N key="t">{fracPct(row.line)}</N> : 'Nowhere',
           <N key="r">{fracPct(row.restorable)}</N>,
           row.reach === 'rescue' ? <N key="s">{fracPct(row.restored)}</N> : 'Nothing is sent',
           <Pill key="c" tone={REACH_TONE[row.reach]}>
@@ -261,13 +272,14 @@ export function Leverage({ r }: { r: Rules }) {
       />
       <Small>
         For a cross position of ordinary size on {m.ratesFor}, as a share of the position. “A top-up can restore” is
-        the margin you post less the {fracPct(m.mmr)} at which the position is liquidated.{' '}
+        the margin you post less the {fracPct(m.mmr)} at which the position is liquidated. “The pool steps in at” is how
+        far from liquidation the rescue is sent.{' '}
         {m.live
           ? 'The margin rates are read from Orderly.'
           : 'These are example margin rates, shown until Orderly’s market list has loaded.'}
       </Small>
 
-      <H3>Why there is a floor</H3>
+      <H3>{m.roomRule ? 'Why there is a floor' : 'Why it restores so little up there'}</H3>
       <P>
         A top-up may not lift an account above the margin its positions require, and at a high setting that margin
         sits just above the liquidation level. The top-up would buy a sliver of room, the account would be back on
@@ -277,6 +289,13 @@ export function Leverage({ r }: { r: Rules }) {
             {' '}
             So the rule set asks that a rescue can restore at least <N>{pct(cfg.minRestoredBufferPct)}</N> of room.
             Where it cannot, none is sent, and the money stays in the pool for rescues that can work.
+          </>
+        )}
+        {!m.roomRule && (
+          <>
+            {' '}
+            The rule set sends a rescue all the same, at every setting. So that it is not spent a few dollars at a time,
+            the rescue waits at those settings until half of that room is left, and then puts all of it back.
           </>
         )}
       </P>
@@ -289,9 +308,9 @@ export function Leverage({ r }: { r: Rules }) {
         {m.hasRefundOnly ? ', so it is refund only' : ''}.
       </P>
       <P>
-        To be within reach of a rescue, lower the setting. The terminal’s leverage dialog marks where rescues stop
-        {m.hasRefundOnly ? ` (“Refund only · above ${m.rescueCap}×”)` : ''}, and the order form says which applies
-        before you send an order. Lowering the setting raises the margin the position must hold. On an open position
+        {m.hasRefundOnly
+          ? `To be within reach of a rescue, lower the setting. The terminal’s leverage dialog marks where rescues stop (“Refund only · above ${m.rescueCap}×”), and the order form says which applies before you send an order.`
+          : 'For a rescue that can restore more, lower the setting. The order form says what the pool can do at the setting you chose before you send an order.'} Lowering the setting raises the margin the position must hold. On an open position
         nothing else is needed: the keeper’s next reading finds the room.
       </P>
 

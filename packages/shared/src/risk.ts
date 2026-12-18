@@ -58,9 +58,37 @@ export function health(s: CrossSnapshot): number {
   return Math.min(1, Math.max(0, 1 - r));
 }
 
+/**
+ * At high leverage a top-up can restore less room than the trigger itself
+ * (0.4% at 100× on a market liquidated at 0.6%). There the rescue waits until
+ * this share of that room is left, so that it puts back at least as much room
+ * again as the account had when it fired. Sooner, and a position would draw
+ * top-up after top-up of a few dollars each.
+ */
+export const TRIGGER_ROOM_SHARE = 0.5;
+
+/**
+ * The room at which a rescue fires, as a fraction of notional, for an
+ * account a top-up can restore `restorable` of room to. It is the rule's own
+ * figure wherever a top-up can restore twice that or more. Where it cannot,
+ * and the rules still send a rescue (`minRestoredBufferPct` is 0), it is half
+ * of what can be restored.
+ */
+export function triggerBufferOf(restorable: number, cfg: ProtectionConfig): number {
+  const base = cfg.triggerBufferPct / 100;
+  // With a least room in force, every account that is rescued at all can restore more than twice the trigger.
+  if (cfg.minRestoredBufferPct > 0 || !(restorable > 0)) return base;
+  return Math.min(base, restorable * TRIGGER_ROOM_SHARE);
+}
+
+/** The room at which a rescue fires for this account, as a fraction of notional. */
+export function triggerBuffer(s: CrossSnapshot, cfg: ProtectionConfig): number {
+  return triggerBufferOf(restorableBuffer(s), cfg);
+}
+
 export function needsRescue(s: CrossSnapshot, cfg: ProtectionConfig): boolean {
   if (s.notional <= 0 || s.maintenanceMargin <= 0) return false;
-  return priceBuffer(s) <= cfg.triggerBufferPct / 100 || marginRatio(s) >= cfg.triggerRatio;
+  return priceBuffer(s) <= triggerBuffer(s, cfg) || marginRatio(s) >= cfg.triggerRatio;
 }
 
 /**
@@ -92,7 +120,7 @@ export function triggerHealth(cfg: ProtectionConfig, s?: CrossSnapshot): number 
   let ratioAtTrigger = cfg.triggerRatio;
   if (s && s.notional > 0 && s.maintenanceMargin > 0) {
     // Account value at which the buffer trigger fires.
-    const av = s.maintenanceMargin + (cfg.triggerBufferPct / 100) * s.notional;
+    const av = s.maintenanceMargin + triggerBuffer(s, cfg) * s.notional;
     ratioAtTrigger = Math.min(ratioAtTrigger, s.maintenanceMargin / av);
   }
   return 1 - ratioAtTrigger;

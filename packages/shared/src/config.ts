@@ -82,7 +82,9 @@ export interface ProtectionConfig {
    * restore at least this much, in percent of notional. A top-up may not
    * lift an account past the margin its positions require, and at high
    * leverage that is barely above the liquidation level: less room than this
-   * and the account is left to the refund queue. 0 switches the check off.
+   * and the account is left to the refund queue. 0 switches the check off:
+   * a rescue is then sent at every setting, and where a top-up can restore
+   * little it fires closer to liquidation (`triggerBufferOf`).
    */
   minRestoredBufferPct: number;
   /**
@@ -148,12 +150,14 @@ export const DEFAULT_CONFIG: ProtectionConfig = {
   dailyPoolSpendCapPct: 100,
   // Pacing, so one position cannot take the pool: no single rescue above 5% of it.
   maxRescuePoolPct: 5,
-  // Twice the trigger: a rescue must be able to put back at least as much
-  // room again as the account had left when it fired, or it would fire again
-  // within the half minute the money takes to arrive. On a market liquidated
-  // at 0.6% that rules out leverage settings above 33x: at 50x a top-up can
-  // restore 1.4%, at 100x 0.4%. Those accounts are refunded, not rescued.
-  minRestoredBufferPct: 2.4,
+  // Off: a rescue is sent at every leverage setting, 100x included (the
+  // owner's decision, 2026-12-18; it was 2.4, which left settings above 33x
+  // on BTC, ETH and SOL to the refund queue). A rescue must still put back at
+  // least as much room again as the account had left when it fired, so where
+  // a top-up can restore less than twice the trigger, the rescue fires at
+  // half of what it can restore: see `triggerBufferOf`. At 100x that is 0.2%
+  // from liquidation, and the top-up restores 0.4%.
+  minRestoredBufferPct: 0,
   // And never too little: a rescue those limits cut below half of what the
   // position needs is not sent. Very large positions wait for the pool to grow.
   minRescueSharePct: 50,

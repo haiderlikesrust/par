@@ -89,13 +89,15 @@ export function statusPill(w: { status: CoverStatus; reason: ReasonCode }): { la
  */
 export function lineOnMeter(
   cfg: ProtectionConfig,
-  account: { ratio: number; bufferPct: number | null } | null | undefined,
+  account: { ratio: number; bufferPct: number | null; restorablePct?: number | null } | null | undefined,
 ): number {
   const room = account?.bufferPct == null ? null : account.bufferPct / 100;
   if (!account || room == null || !(room > 0) || !(account.ratio > 0) || !(account.ratio < 1)) return triggerHealth(cfg);
   const accountValue = room / (1 - account.ratio);
   const maintenanceMargin = account.ratio * accountValue;
-  return triggerHealth(cfg, { accountValue, maintenanceMargin, initialMargin: maintenanceMargin, notional: 1 });
+  // What a top-up could restore places the line: it moves in where the leverage leaves little. Not known: the rule's own figure.
+  const restorable = Math.max(0, (account.restorablePct ?? 0) / 100);
+  return triggerHealth(cfg, { accountValue, maintenanceMargin, initialMargin: maintenanceMargin + restorable, notional: 1 });
 }
 
 /** A top-up is "on its way" for this long at most. After that, an arrival nobody recorded is simply not known. */

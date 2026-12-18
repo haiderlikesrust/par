@@ -294,7 +294,7 @@ export class DemoTicker {
       if (!(cross.maintenanceMargin > 0) || !(cross.notional > 0) || hasNoRoom(cross, rules)) continue;
       if (coveredCrossShare(open, rules.coveredCoins) < rules.minCoveredNotionalShare) continue;
       if (!isSeasoned(largestCrossPosition(db, w.address), rules, now)) continue;
-      const equity = brinkEquity(cross.maintenanceMargin, cross.notional, rules, this.rng());
+      const equity = brinkEquity(cross, rules, this.rng());
       // Collateral only ever falls here. An account already at the brink is the keeper's to deal with.
       if (equity >= cross.accountValue) continue;
       const wanted = topUpWanted({ ...cross, accountValue: equity }, rules);

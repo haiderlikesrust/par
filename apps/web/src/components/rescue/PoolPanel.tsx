@@ -261,7 +261,12 @@ export function Rules() {
   if (!data) return null;
   const capped = data.tiers.some((t) => t.weeklyCapUsd != null) || data.bagValueCapPct > 0;
   const rows: [string, string][] = [
-    ['Rescue fires at', `${pct(data.triggerBufferPct)} from liquidation, or margin ratio ${Math.round(data.triggerRatio * 100)}%`],
+    [
+      'Rescue fires at',
+      `${pct(data.triggerBufferPct)} from liquidation, or margin ratio ${Math.round(data.triggerRatio * 100)}%${
+        data.minRestoredBufferPct > 0 ? '' : '. At very high leverage: when half the room a top-up can restore is left'
+      }`,
+    ],
     ['Rescue restores', `Up to ${pct(data.targetBufferPct)} of room, never past the margin the account must hold`],
     [
       'Refund only when',

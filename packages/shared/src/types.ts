@@ -42,7 +42,8 @@ export interface ConfigResponse extends Envelope {
   targetRatio: number;
   /**
    * A rescue is sent only where it can restore at least this much room, in percent of notional.
-   * Above the leverage setting where that stops being possible a position is refund only. 0: no such rule.
+   * Above the leverage setting where that stops being possible a position is refund only. 0: no such rule,
+   * and a rescue is sent at every leverage setting.
    */
   minRestoredBufferPct: number;
   /** Smallest top-up worth sending, in USD. */

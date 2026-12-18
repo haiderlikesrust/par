@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { BRAND } from '@app/shared';
 import { coverStartText, rescuesText } from '@/lib/cover';
 import { fmtCompact, fmtUsdCompact } from '@/lib/format';
-import { coveredWords, fracPct, useDocMarket } from '../market';
+import { coveredWords, fracPct, roomAt, useDocMarket } from '../market';
 import { B, Callout, DocSection, Ext, Facts, H3, Jump, P, Steps, docLinkClass } from '../parts';
 import { noDollarCap, pct, share, trim, type Rules } from '../rules';
 
@@ -21,9 +21,11 @@ export function Overview({ r }: { r: Rules }) {
     },
     {
       title: 'A rescue',
-      body: `When a holder’s cross-margin account is ${pct(cfg.triggerBufferPct)} from liquidation, the pool deposits USDC into it. The money takes about half a minute to count, and it is only sent where the leverage setting leaves room for it${
-        m.hasRefundOnly ? `: up to ${m.rescueCap}× on ${m.ratesFor}` : ''
-      }.`,
+      body: m.roomRule
+        ? `When a holder’s cross-margin account is ${pct(cfg.triggerBufferPct)} from liquidation, the pool deposits USDC into it. The money takes about half a minute to count, and it is only sent where the leverage setting leaves room for it${
+            m.hasRefundOnly ? `: up to ${m.rescueCap}× on ${m.ratesFor}` : ''
+          }.`
+        : `When a holder’s cross-margin account is ${pct(cfg.triggerBufferPct)} from liquidation, or closer at a very high leverage setting, the pool deposits USDC into it. The money takes about half a minute to count, and it can only put back what the leverage setting leaves room for.`,
     },
     {
       title: 'A refund',
@@ -114,7 +116,7 @@ export function Overview({ r }: { r: Rules }) {
               ? `The leverage setting, on ${m.ratesFor}, and lower on large positions. Above it a position is refund only.`
               : m.roomRule
                 ? `A top-up has room at every leverage setting on ${m.ratesFor}.`
-                : 'The room check is switched off in the rule set.',
+                : `At ${m.maxLeverage}× on ${m.ratesFor} it is sent ${fracPct(roomAt(m, cfg, m.maxLeverage).line)} from liquidation and restores ${fracPct(m.imr - m.mmr)} at most.`,
           },
           {
             label: 'A top-up takes',

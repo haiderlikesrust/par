@@ -7,7 +7,7 @@ import { CoinIcon, QueueIcon, RescueIcon, TradeIcon } from '@/components/ui/icon
 import { rescuesText } from '@/lib/cover';
 import { cx } from '@/lib/format';
 import { pct, plural, share, trim } from '@/lib/rules';
-import { listCoins, useReachRules } from '@/lib/venue/reach';
+import { listCoins, roomAt, useReachRules } from '@/lib/venue/reach';
 
 const T = BRAND.cashtag;
 
@@ -238,7 +238,7 @@ export function StraightTalk() {
         }
       : {
           title: 'A rescue needs room',
-          body: 'A rescue can add margin only up to what the position itself must hold. The higher the leverage, the less it can restore.',
+          body: `A rescue can add margin only up to what the position itself must hold. The higher the leverage, the less it can restore. At ${r.maxLeverage}× on ${listCoins(r.sameAs)} it is sent ${pct(roomAt(r, r.maxLeverage).line * 100)} from liquidation and puts back ${pct(roomAt(r, r.maxLeverage).restored * 100)} at most, so a fast move often gets there first.`,
         },
     {
       title: 'A rescue takes half a minute',

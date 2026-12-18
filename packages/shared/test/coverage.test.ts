@@ -258,14 +258,24 @@ describe('rescue sizing', () => {
   });
 
   describe('room to restore', () => {
-    // The rules as shipped, for a market liquidated at 0.6%: fire 1.2% out, restore 3%, send nothing under 2.4% of room.
+    // A least room of 2.4%, for a market liquidated at 0.6%: fire 1.2% out, restore 3%, send nothing under 2.4% of room.
+    // The keeper ships with that rule switched off; these are the rules for anyone who switches it on.
     const rules = { ...cfg, triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 };
 
-    it('ships with those rules, on every market', () => {
-      expect(DEFAULT_CONFIG).toMatchObject({ triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 2.4 });
+    it('ships with no least room, on every market: a rescue at every leverage setting', () => {
+      expect(DEFAULT_CONFIG).toMatchObject({ triggerBufferPct: 1.2, targetBufferPct: 3, minRestoredBufferPct: 0 });
       expect(DEFAULT_CONFIG.coveredCoins).toEqual(['*']);
+      // Where the room is ample nothing differs from the rules with a least room.
       expect(sizeRescue(at(20), DEFAULT_CONFIG)).toEqual(sizeRescue(at(20), rules));
-      expect(sizeRescue(at(100), DEFAULT_CONFIG).skip).toBe('NO_ROOM');
+      // 100x, one percent above liquidation: more than the position requires, so not yet at the trigger.
+      expect(sizeRescue(at(100), DEFAULT_CONFIG)).toMatchObject({ skip: 'OK', grantedUsd: 0 });
+      // 100x with 0.2% of room left, half of what a top-up can restore: sent, up to the margin the position requires.
+      const fired: RescueInput = { ...at(100), snapshot: { ...at(100).snapshot, accountValue: 800 } };
+      expect(sizeRescue(fired, DEFAULT_CONFIG)).toMatchObject({ skip: null, wantedUsd: 200, grantedUsd: 200, capReason: 'none' });
+      // The tier's allowance still counts, and so does the smallest top-up worth sending: $2,000 at 100x would get $4.
+      expect(sizeRescue({ ...fired, rescuesUsed: 2, rescuesAllowed: 2 }, DEFAULT_CONFIG).skip).toBe('RESCUE_LIMIT');
+      const small: RescueInput = { ...open, snapshot: { notional: 2_000, maintenanceMargin: 12, initialMargin: 20, accountValue: 16 } };
+      expect(sizeRescue(small, DEFAULT_CONFIG)).toMatchObject({ skip: 'TOO_SMALL', grantedUsd: 0 });
     });
 
     /** $100,000 at a leverage setting, one percent of notional above liquidation. */
@@ -296,8 +306,8 @@ describe('rescue sizing', () => {
     it('says nothing about room while the account is not in danger, and nothing at all when switched off', () => {
       const safe: RescueInput = { ...at(100), snapshot: { ...at(100).snapshot, accountValue: 5_000 } };
       expect(sizeRescue(safe, rules).skip).toBe('OK');
-      // Off: the old behaviour, which ends as "would still be at the trigger".
-      expect(sizeRescue(at(100), { ...rules, minRestoredBufferPct: 0 }).skip).not.toBe('NO_ROOM');
+      // Off: the account is never called refund only. One percent above liquidation it is simply not at the trigger yet.
+      expect(sizeRescue(at(100), { ...rules, minRestoredBufferPct: 0 }).skip).toBe('OK');
     });
   });
 

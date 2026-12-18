@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { imrFor, maxLeverageOf, mmrFor, rescueLeverageCap, type MarketSpec, type ProtectionConfig, type Reach } from '@app/shared';
+import { imrFor, maxLeverageOf, mmrFor, rescueLeverageCap, triggerBufferOf, type MarketSpec, type ProtectionConfig, type Reach } from '@app/shared';
 import { DEFAULT_COIN } from '@/lib/env';
 import { useRules, type Rules } from '@/lib/rules';
 import { usePublicRules } from './public';
@@ -121,6 +121,8 @@ export interface LeverageRoom {
   /** What a rescue would restore: that gap, up to the target. Zero when no rescue is sent. */
   restored: number;
   reach: Exclude<Reach, 'none'>;
+  /** How far from liquidation the pool steps in at this setting. Closer than the rule's own figure where a top-up has little to restore. */
+  line: number;
   /** True when a position opened with only its required margin is already inside the Mayday line. */
   opensPastLine: boolean;
 }
@@ -133,6 +135,7 @@ export function roomFor(
   const margin = imrFor(f.spec, 0, leverage);
   const restorable = Math.max(0, margin - f.mmr);
   const reach = leverage <= f.rescueCap ? 'rescue' : 'refund';
+  const line = triggerBufferOf(restorable, cfg);
   return {
     leverage,
     margin,
@@ -140,7 +143,8 @@ export function roomFor(
     restorable,
     restored: reach === 'rescue' ? Math.min(restorable, cfg.targetBufferPct / 100) : 0,
     reach,
-    opensPastLine: restorable <= cfg.triggerBufferPct / 100,
+    line,
+    opensPastLine: restorable <= line,
   };
 }
 
@@ -161,6 +165,8 @@ export function ratesRiseFrom(spec: MarketSpec): number {
  * required margin starts inside the trigger. Null when no setting does.
  */
 export function opensInsideFrom(f: Pick<ReachFigures, 'mmr' | 'maxLeverage'>, cfg: ProtectionConfig): number | null {
+  // With no least room in force the line moves in with the leverage, so no setting opens inside it.
+  if (!(cfg.minRestoredBufferPct > 0)) return null;
   const from = Math.ceil(1 / (f.mmr + cfg.triggerBufferPct / 100) - 1e-9);
   return from >= 1 && from <= f.maxLeverage ? from : null;
 }

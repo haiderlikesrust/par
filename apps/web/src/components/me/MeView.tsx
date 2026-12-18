@@ -244,7 +244,7 @@ function Dashboard({ address, isOwn }: { address: string; isOwn: boolean }) {
             <p className="border-t border-deep-700 px-5 py-3 text-xs leading-relaxed text-chalk-500">
               These are the keeper’s figures from its last look, a few times a minute. The terminal shows the same
               positions tick by tick. For a covered position the pool tries to add margin at {pct(cfg.triggerBufferPct)}{' '}
-              from liquidation: best effort, never a guarantee.
+              from liquidation, closer at a very high leverage setting: best effort, never a guarantee.
             </p>
           </>
         )}

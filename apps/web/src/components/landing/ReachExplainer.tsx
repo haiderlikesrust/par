@@ -32,7 +32,9 @@ export function ReachExplainer() {
   const leverage = Math.min(picked, r.maxLeverage);
   const room = roomAt(r, leverage);
 
-  const trigger = cfg.triggerBufferPct / 100;
+  // The line moves in at a setting that leaves a top-up little to restore.
+  const trigger = room.line;
+  const lineNear = trigger < cfg.triggerBufferPct / 100;
   const target = cfg.targetBufferPct / 100;
   const line = r.mmr + trigger;
   const full = r.mmr + target;
@@ -49,7 +51,9 @@ export function ReachExplainer() {
   const verdict =
     room.reach === 'rescue'
       ? room.restored < target
-        ? `A rescue is sent at the ${LINE} and restores ${frac(room.restored)} of room: all there is at this leverage. If the position is liquidated anyway, the loss is queued for a refund.`
+        ? lineNear
+          ? `At ${leverage}× the ${LINE} sits ${frac(trigger)} from liquidation. A rescue sent there restores ${frac(room.restored)} of room: all there is at this leverage, and a fast move gets there first. If the position is liquidated anyway, the loss is queued for a refund.`
+          : `A rescue is sent at the ${LINE} and restores ${frac(room.restored)} of room: all there is at this leverage. If the position is liquidated anyway, the loss is queued for a refund.`
         : `A rescue is sent at the ${LINE} and restores ${frac(room.restored)} of room. If the position is liquidated anyway, the loss is queued for a refund.`
       : room.opensPastLine
         ? `At ${leverage}× the position opens ${frac(room.toLiquidation)} from liquidation, already inside the ${LINE}. There is nowhere to add margin, so no rescue is sent. If it is liquidated, the loss is queued for a refund.`
@@ -203,7 +207,7 @@ export function ReachExplainer() {
             <p className="mt-3 text-xs leading-relaxed text-chalk-500">
               For a single new position on cross margin with nothing else in the account. Liquidation is at{' '}
               {frac(r.mmr)} of position size on {r.coin}; the pool steps in {pct(cfg.triggerBufferPct)} before
-              that. More collateral in the account puts you further from liquidation. It does not change the
+              that{r.roomRule ? '' : ', or closer where the leverage leaves a top-up little to restore'}. More collateral in the account puts you further from liquidation. It does not change the
               verdict: that follows the leverage setting.
             </p>
           </div>
