@@ -89,7 +89,7 @@ function AmountField({
         <button
           type="button"
           onClick={onMax}
-          className="h-9 rounded-full bg-paper-850 px-3.5 text-[12px] font-medium text-ink-300 shadow-soft transition-colors hover:text-ink-100"
+          className="h-9 rounded-full bg-raised px-3.5 text-[12px] font-medium text-ink-300 shadow-soft transition-colors hover:text-ink-100"
         >
           Max
         </button>
@@ -117,7 +117,7 @@ function Done({ title, children, sig }: { title: string; children: ReactNode; si
           href={explorerTx(sig)}
           target="_blank"
           rel="noreferrer"
-          className="mt-2.5 inline-flex h-8 items-center gap-1 rounded-full bg-paper-850 px-3 text-[12px] font-medium text-ink-200 shadow-soft transition-colors hover:text-ink-100"
+          className="mt-2.5 inline-flex h-8 items-center gap-1 rounded-full bg-raised px-3 text-[12px] font-medium text-ink-200 shadow-soft transition-colors hover:text-ink-100"
         >
           View transaction
           <ArrowUpRight size={11} />

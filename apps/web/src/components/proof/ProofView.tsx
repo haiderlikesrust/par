@@ -312,14 +312,14 @@ export function ProofView() {
             value={proof.isLoading ? <Skeleton className="h-10 w-44" /> : t ? fmtUsd(paidOut) : '—'}
           />
           <div className="mt-auto pt-6">
-            <div className="flex h-3 gap-1 overflow-hidden rounded-full bg-white/70" aria-hidden="true">
+            <div className="flex h-3 gap-1 overflow-hidden rounded-full bg-white/70 dark:bg-white/[0.07]" aria-hidden="true">
               {t && t.rescuedUsd > 0 && (
                 <span className="h-full rounded-full bg-brand" style={{ flexBasis: `${rescueShare * 100}%` }} />
               )}
               {t && t.refundedUsd > 0 && <span className="h-full flex-1 rounded-full bg-up" />}
             </div>
             <dl className="mt-4 grid grid-cols-2 gap-2">
-              <div className="rounded-[16px] bg-white/65 px-4 py-3">
+              <div className="rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3">
                 <dt className="flex items-center gap-2 text-[12px] font-medium text-ink-400">
                   <span className="h-2 w-2 rounded-full bg-brand" aria-hidden="true" />
                   In rescues
@@ -327,7 +327,7 @@ export function ProofView() {
                 <dd className="num mt-1 text-[17px] font-semibold text-ink-100">{fmtUsd(t?.rescuedUsd)}</dd>
                 <dd className="mt-0.5 text-[12px] text-ink-400">margin added to accounts</dd>
               </div>
-              <div className="rounded-[16px] bg-white/65 px-4 py-3">
+              <div className="rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3">
                 <dt className="flex items-center gap-2 text-[12px] font-medium text-ink-400">
                   <span className="h-2 w-2 rounded-full bg-up" aria-hidden="true" />
                   In refunds

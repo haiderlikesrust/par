@@ -64,7 +64,7 @@ export function TierPill({ tier, className }: { tier: TierId | null; className?:
 /* -------------------------------- Skeleton ------------------------------- */
 
 export function Skeleton({ className }: { className?: string }) {
-  return <span className={cx('block animate-pulse-soft rounded-sm bg-paper-750', className)} />;
+  return <span className={cx('block animate-pulse-soft rounded-sm bg-paper-750 dark:bg-ink-100/[0.06]', className)} />;
 }
 
 /* ---------------------------------- Stat --------------------------------- */
@@ -203,7 +203,7 @@ export function Modal({
   // button in the header would be squeezed into the header's 60 pixels instead of covering the page.
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink-100/20 p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -308,9 +308,9 @@ export function Segmented<T extends string>({
             className={cx(
               'h-8 rounded-full text-[13px] font-semibold transition-colors',
               !active && 'text-ink-500 hover:text-ink-200',
-              active && !o.tone && 'bg-paper-850 text-ink-100 shadow-soft',
+              active && !o.tone && 'bg-raised text-ink-100 shadow-soft',
               active && o.tone === 'up' && 'bg-up text-up-ink',
-              active && o.tone === 'down' && 'bg-down text-white',
+              active && o.tone === 'down' && 'bg-down text-down-ink',
             )}
           >
             {o.label}

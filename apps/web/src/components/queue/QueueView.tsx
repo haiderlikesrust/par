@@ -154,7 +154,7 @@ export function QueueView() {
         {myEntry && (
           <Tile as="section" aria-label="Your place" tint="iris" className="flex flex-wrap items-center gap-x-6 gap-y-4 lg:col-span-12">
             <div className="flex min-w-0 items-center gap-4">
-              <span className="num flex h-14 min-w-14 items-center justify-center rounded-full bg-white/75 px-3 text-[22px] font-semibold text-iris-ink">
+              <span className="num flex h-14 min-w-14 items-center justify-center rounded-full bg-white/75 dark:bg-white/[0.07] px-3 text-[22px] font-semibold text-iris-ink">
                 {myEntry.position ?? '–'}
               </span>
               <div className="min-w-0">
@@ -190,7 +190,7 @@ export function QueueView() {
           </div>
           <Figure className="mt-6" size="lg" value={figure(s ? fmtUsd(remaining) : '—', 'h-10 w-44')} />
           <div className="mt-6">
-            <div className="h-3 overflow-hidden rounded-full bg-white/70">
+            <div className="h-3 overflow-hidden rounded-full bg-white/70 dark:bg-white/[0.07]">
               <div
                 role="meter"
                 aria-label="Share of refunds paid"

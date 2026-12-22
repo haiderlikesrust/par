@@ -78,7 +78,7 @@ function Switch({ on, disabled, onChange, label }: { on: boolean; disabled?: boo
     >
       <span
         className={cx(
-          'absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-paper-850 shadow-[0_1px_3px_rgb(56_44_30/0.25)] transition-transform duration-200 motion-reduce:transition-none',
+          'absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-paper-850 dark:bg-ink-100 shadow-[0_1px_3px_rgb(56_44_30/0.25)] transition-transform duration-200 motion-reduce:transition-none',
           on && 'translate-x-5',
         )}
       />
@@ -224,7 +224,7 @@ export function AlertsCard({ address, className }: { address: string; className?
                       onClick={() => setBrowserAlertPrefs({ thresholdPct: t })}
                       className={cx(
                         'num h-7 min-w-12 rounded-full px-3 text-[12.5px] font-medium transition-colors',
-                        picked ? 'bg-paper-850 text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-100',
+                        picked ? 'bg-raised text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-100',
                       )}
                     >
                       {t}%

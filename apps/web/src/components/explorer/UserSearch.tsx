@@ -88,7 +88,7 @@ export function UserSearch({
     <div ref={box} className={cx('relative', className)}>
       <div
         className={cx(
-          'flex items-center gap-3 rounded-full border border-paper-700 bg-paper-850 text-ink-100 shadow-soft transition-[border-color,box-shadow] focus-within:border-brand/50 focus-within:shadow-[0_0_0_4px_rgb(91_91_214/0.12)]',
+          'flex items-center gap-3 rounded-full border border-paper-700 bg-paper-850 text-ink-100 shadow-soft transition-[border-color,box-shadow] focus-within:border-brand/50 focus-within:shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-brand)_14%,transparent)]',
           lg ? 'h-14 px-4 sm:px-5' : 'h-10 px-3.5',
         )}
       >

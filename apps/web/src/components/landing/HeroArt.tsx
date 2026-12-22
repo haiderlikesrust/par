@@ -46,7 +46,7 @@ export function HeroArt() {
         className="absolute inset-0 -z-10"
         style={{
           background:
-            'radial-gradient(42% 46% at 52% 58%, rgb(255 255 255 / 0.85), transparent 70%), radial-gradient(40% 40% at 100% 0%, rgb(252 237 226 / 0.9), transparent 70%)',
+            'radial-gradient(42% 46% at 52% 58%, var(--glow), transparent 70%), radial-gradient(40% 40% at 100% 0%, var(--color-peach), transparent 70%)',
         }}
       />
 

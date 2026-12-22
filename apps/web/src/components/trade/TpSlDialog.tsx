@@ -58,7 +58,7 @@ function PriceField({
           <button
             type="button"
             onClick={onClear}
-            className="h-9 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-paper-850 hover:text-ink-100 hover:shadow-soft"
+            className="h-9 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-raised hover:text-ink-100 hover:shadow-soft"
           >
             Clear
           </button>

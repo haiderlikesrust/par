@@ -13,9 +13,9 @@ import {
 
 /**
  * How the visitor likes the chart: candle size, chart type, price scale, time
- * zone, which indicators are on with what settings, and whether other
- * traders' trades are marked. Kept in the browser,
- * so it is the same for every market and comes back after a reload.
+ * zone, which indicators are on with what settings, and what is shown of
+ * other traders. Kept in the browser, so it is the same for every market and
+ * comes back after a reload.
  *
  * Whatever is read back from storage is checked field by field: a value that
  * is missing, of the wrong kind or out of bounds falls back to its default,
@@ -52,6 +52,10 @@ export interface ChartPrefs {
   legend: boolean;
   /** Whether other Liftd traders' trades are marked on the chart as small blips. Off unless asked for. */
   others: boolean;
+  /** Whether other Liftd traders' liquidation prices are drawn as a map along the price axis. Off unless asked for. */
+  liquidations: boolean;
+  /** Whether a rescue that has just gone out pops up on the trading screen. */
+  lifts: boolean;
 }
 
 export interface Bound {
@@ -88,6 +92,8 @@ export const DEFAULT_PREFS: ChartPrefs = {
   macd: { on: false, hidden: false },
   legend: true,
   others: false,
+  liquidations: false,
+  lifts: true,
 };
 
 /** A number brought inside its bounds and onto its step; the fallback when it is not a number at all. */
@@ -161,8 +167,10 @@ export function sanitizePrefs(raw: unknown): ChartPrefs {
     rsi: { ...toggle(r.rsi, d.rsi), length: clampTo(rsi.length, LIMITS.rsiLength, d.rsi.length) },
     macd: toggle(r.macd, d.macd),
     legend: flag(r.legend, d.legend),
-    // Saved before the blips existed: no such field, so they stay off.
+    // Saved before these existed: no such field, so each starts at its default.
     others: flag(r.others, d.others),
+    liquidations: flag(r.liquidations, d.liquidations),
+    lifts: flag(r.lifts, d.lifts),
   };
 }
 
@@ -225,6 +233,8 @@ interface Actions {
   setTz: (tz: TimeZoneMode) => void;
   setLegend: (open: boolean) => void;
   setOthers: (on: boolean) => void;
+  setLiquidations: (on: boolean) => void;
+  setLifts: (on: boolean) => void;
   /** Change some fields of one indicator: `{ on }`, `{ hidden }`, `{ length }`, `{ kind }`, `{ mult }`. */
   setIndicator: (id: IndicatorId, patch: Record<string, unknown>) => void;
 }
@@ -246,6 +256,8 @@ export function prefsOf(s: ChartPrefs): ChartPrefs {
     macd: s.macd,
     legend: s.legend,
     others: s.others,
+    liquidations: s.liquidations,
+    lifts: s.lifts,
   };
 }
 
@@ -290,6 +302,8 @@ export const useChartPrefs = create<PrefsStore>()(
       setTz: (tz) => set((s) => sanitizePrefs({ ...prefsOf(s), tz })),
       setLegend: (legend) => set((s) => sanitizePrefs({ ...prefsOf(s), legend })),
       setOthers: (others) => set((s) => sanitizePrefs({ ...prefsOf(s), others })),
+      setLiquidations: (liquidations) => set((s) => sanitizePrefs({ ...prefsOf(s), liquidations })),
+      setLifts: (lifts) => set((s) => sanitizePrefs({ ...prefsOf(s), lifts })),
       setIndicator: (id, patch) => set((s) => patchIndicator(prefsOf(s), id, patch)),
     }),
     {

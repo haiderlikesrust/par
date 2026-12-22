@@ -69,8 +69,8 @@ function FigureTile({
     <Tile tint={tint} className={className}>
       {loading ? (
         <div aria-busy="true">
-          <Skeleton className="h-4 w-24 !bg-white/60" />
-          <Skeleton className="mt-3 h-8 w-28 !bg-white/60" />
+          <Skeleton className="h-4 w-24 !bg-white/60 dark:!bg-white/[0.08]" />
+          <Skeleton className="mt-3 h-8 w-28 !bg-white/60 dark:!bg-white/[0.08]" />
         </div>
       ) : (
         <Figure label={label} value={children} sub={sub} />
@@ -228,8 +228,8 @@ function Dashboard({ address, isOwn }: { address: string; isOwn: boolean }) {
           <Tile tint="peach" className="col-span-2 flex flex-col justify-between gap-4 sm:flex-row sm:items-end lg:col-span-6">
             {loading ? (
               <div aria-busy="true">
-                <Skeleton className="h-4 w-28 !bg-white/60" />
-                <Skeleton className="mt-3 h-8 w-32 !bg-white/60" />
+                <Skeleton className="h-4 w-28 !bg-white/60 dark:!bg-white/[0.08]" />
+                <Skeleton className="mt-3 h-8 w-32 !bg-white/60 dark:!bg-white/[0.08]" />
               </div>
             ) : (
               <Figure

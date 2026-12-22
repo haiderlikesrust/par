@@ -12,7 +12,7 @@ const VARIANT: Record<Variant, string> = {
     'bg-paper-850 text-ink-100 font-medium border border-paper-700 shadow-soft hover:bg-paper-800 hover:border-paper-600 disabled:text-ink-500 disabled:hover:bg-paper-850 disabled:hover:border-paper-700',
   ghost: 'text-ink-300 font-medium hover:text-ink-100 hover:bg-paper-750 disabled:text-ink-500',
   long: 'bg-up text-up-ink font-semibold hover:brightness-110 disabled:bg-paper-750 disabled:text-ink-500',
-  short: 'bg-down text-white font-semibold hover:brightness-110 disabled:bg-paper-750 disabled:text-ink-500',
+  short: 'bg-down text-down-ink font-semibold hover:brightness-110 disabled:bg-paper-750 disabled:text-ink-500',
   danger: 'bg-down-900 text-down font-medium hover:bg-down/15 disabled:bg-paper-750 disabled:text-ink-500',
 };
 

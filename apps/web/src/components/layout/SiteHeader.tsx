@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { BRAND } from '@app/shared';
 import { Logo } from '@/components/brand/Logo';
 import { buttonClass } from '@/components/ui/Button';
+import { ThemeToggle } from './ThemeToggle';
 
 const LINKS = [
   { href: '#how', label: 'How it works' },
@@ -29,8 +30,9 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
-          <Link href="/rescue" className={`${buttonClass('ghost', 'sm')} hidden sm:inline-flex`}>
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <ThemeToggle />
+          <Link href="/rescue" className={`${buttonClass('ghost', 'sm')} max-sm:hidden`}>
             Check my cover
           </Link>
           <Link href="/trade" className={buttonClass('primary', 'sm')}>

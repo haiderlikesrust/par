@@ -66,6 +66,8 @@ describe('sanitizePrefs', () => {
       macd: { on: true, hidden: true },
       legend: false,
       others: true,
+      liquidations: true,
+      lifts: false,
     };
     expect(sanitizePrefs(stored)).toEqual(stored);
   });
@@ -79,6 +81,10 @@ describe('sanitizePrefs', () => {
     expect(out.legend).toBe(false);
     expect(sanitizePrefs({ ...before, others: 'yes' }).others).toBe(false);
     expect(sanitizePrefs({ ...before, others: true }).others).toBe(true);
+    // Likewise from before the liquidation map and the rescue pop-ups.
+    expect(out.liquidations).toBe(false);
+    expect(out.lifts).toBe(true);
+    expect(sanitizePrefs({ ...before, liquidations: 1, lifts: false })).toMatchObject({ liquidations: false, lifts: false });
   });
 
   it('replaces each broken field with its default and leaves the rest alone', () => {

@@ -8,6 +8,8 @@ import { Spinner } from '@/components/ui/Button';
 import { ORDERLY_API } from '@/lib/env';
 import { cx, fmtDuration, fmtPct, fmtPx, fmtSize } from '@/lib/format';
 import { useMounted } from '@/lib/hooks';
+import { usePositions } from '@/lib/keeper';
+import { useTheme, type Theme } from '@/lib/theme';
 import { useTradingAccount } from '@/lib/venue/account';
 import { useWallet } from '@/lib/wallet';
 import { NO_DRAWINGS, clicksFor, toolLabel, useDrawings, type Drawing, type Measurement, type Tool } from './drawings';
@@ -15,10 +17,12 @@ import { ChartEngine, createView } from './engine';
 import { CandleFeed, type FeedStatus, type HistoryQuery } from './feed';
 import { TrashIcon } from './icons';
 import { Legend } from './Legend';
+import { liqLevelsOf, liqTotals, type LiqLevel } from './liquidations';
+import { LiquidationLayer } from './LiquidationLayer';
 import { orderLines } from './orders';
 import { OthersLayer } from './OthersLayer';
 import { blipsOf, type Blip } from './others';
-import { FALLBACK } from './palette';
+import { paletteOf } from './palette';
 import { captionDate, composePicture, fileStamp, savePicture } from './picture';
 import { useChartPrefs } from './prefs';
 import { Toolbar } from './Toolbar';
@@ -28,7 +32,7 @@ import { useOthersTrades } from './useOthers';
 /**
  * The terminal's chart: candles for one market, with a toolbar, a legend,
  * indicators, drawings, the terminal's own price levels and, when asked for,
- * other traders' trades on top.
+ * other traders' trades and where they would be liquidated.
  *
  * This file only joins the parts. The candles come from `feed`, the picture
  * is `engine`, the choices are kept in `prefs` and `drawings`, and the
@@ -46,9 +50,9 @@ export interface ChartProps {
 
 const NO_LINES: readonly ChartLine[] = [];
 const NO_BLIPS: readonly Blip[] = [];
-
-/** Open orders are drawn in the colours of their side. A canvas cannot read the stylesheet, so they are spelt out. */
-const ORDER_LOOK = { buy: FALLBACK.up, sell: FALLBACK.down, size: (q: number) => fmtSize(q) };
+const NO_LEVELS: readonly LiqLevel[] = [];
+/** How many open positions the liquidation map is made from: the largest ones, as many as the keeper hands out at once. */
+const MAP_POSITIONS = 200;
 
 async function fetchHistory(q: HistoryQuery): Promise<unknown> {
   const url =
@@ -83,8 +87,10 @@ export function Chart(props: ChartProps) {
   // The visitor's choices live in the browser. Until the page is running there, the server and the
   // browser both draw the same empty box, so the two never disagree.
   const mounted = useMounted();
+  const theme = useTheme();
   if (!mounted) return <div className="h-full min-h-0" />;
-  return <LiveChart {...props} />;
+  // A chart is painted in one theme for life: changing the theme makes a new one.
+  return <LiveChart key={theme} theme={theme} {...props} />;
 }
 
 interface Loaded {
@@ -93,7 +99,8 @@ interface Loaded {
   loadingOlder: boolean;
 }
 
-function LiveChart({ symbol, precision, lines }: ChartProps) {
+function LiveChart({ symbol, precision, lines, theme }: ChartProps & { theme: Theme }) {
+  const palette = paletteOf(theme);
   const ws = useWS();
   const account = useTradingAccount();
   const ready = account.stage === 'ready';
@@ -123,8 +130,9 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
   const [expanded, setExpanded] = useState(false);
 
   const orders = useMemo(
-    () => (ready ? orderLines(openOrders, symbol, ORDER_LOOK) : NO_LINES),
-    [ready, openOrders, symbol],
+    // Open orders are drawn in the colours of their side.
+    () => (ready ? orderLines(openOrders, symbol, { buy: palette.up, sell: palette.down, size: (q) => fmtSize(q) }) : NO_LINES),
+    [ready, openOrders, symbol, palette],
   );
 
   // Other traders' trades, asked for only while the visitor has them switched on. The wallet's own are left out.
@@ -135,6 +143,16 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
     () => (othersOn && othersFeed ? blipsOf(othersFeed.items, coin, me) : NO_BLIPS),
     [othersOn, othersFeed, coin, me],
   );
+
+  // Where they would be liquidated, likewise only while the map is on.
+  const mapOn = useChartPrefs((s) => s.liquidations);
+  const positions = usePositions(MAP_POSITIONS, mapOn).data;
+  const liquidations = useMemo(
+    () => (mapOn && positions ? liqLevelsOf(positions.items, coin, me) : NO_LEVELS),
+    [mapOn, positions, coin, me],
+  );
+  const liqSum = useMemo(() => liqTotals(liquidations), [liquidations]);
+  const sample = positions?.mode === 'demo';
 
   const [view] = useState(createView);
   const host = useRef<HTMLDivElement>(null);
@@ -164,13 +182,14 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
       view,
       { needOlder: () => onNeedOlder(), placed: (d) => onPlaced(d), picked: (id) => onPicked(id) },
       describeMeasurement,
+      palette,
     );
     engine.current = made;
     return () => {
       engine.current = null;
       made.destroy();
     };
-  }, [view]);
+  }, [view, palette]);
 
   // Every setting, handed over together: the chart changes only what differs.
   useEffect(() => {
@@ -187,8 +206,10 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
       selected: selectedId,
       tool,
       others,
+      liquidations,
+      sample,
     });
-  }, [spec, type, scale, tz, precision, indicators, lines, orders, drawings, selectedId, tool, others]);
+  }, [spec, type, scale, tz, precision, indicators, lines, orders, drawings, selectedId, tool, others, liquidations, sample]);
 
   // Candles: history, then the live stream.
   useEffect(() => {
@@ -271,7 +292,7 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
     const now = Date.now();
     const sans = getComputedStyle(el).getPropertyValue('--font-jakarta').trim();
     const caption = `${coin} perpetual · ${spec.id} · ${captionDate(now, tz === 'utc')}`;
-    const picture = composePicture(shot, el.clientWidth, caption, `${sans ? `${sans}, ` : ''}system-ui, sans-serif`);
+    const picture = composePicture(shot, el.clientWidth, caption, `${sans ? `${sans}, ` : ''}system-ui, sans-serif`, palette);
     savePicture(picture, `${BRAND.name.toLowerCase()}-${coin}-${spec.id}-${fileStamp(now)}.png`);
   };
 
@@ -298,6 +319,7 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
         <div ref={host} className="absolute inset-0 isolate" />
         <Legend view={view} coin={coin} spec={spec} precision={precision} />
         <OthersLayer view={view} coin={coin} precision={precision} interactive={tool === 'cursor'} />
+        {mapOn && positions && <LiquidationLayer view={view} coin={coin} precision={precision} {...liqSum} />}
 
         {(tool !== 'cursor' || selected) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-9 z-20 flex justify-center px-2">
@@ -324,7 +346,7 @@ function LiveChart({ symbol, precision, lines }: ChartProps) {
         )}
 
         {current?.loadingOlder && (
-          <div className="pointer-events-none absolute bottom-9 left-2 z-20 flex items-center gap-1.5 text-[11px] text-ink-500">
+          <div className="pointer-events-none absolute bottom-16 left-2 z-20 flex items-center gap-1.5 text-[11px] text-ink-500">
             <Spinner className="text-ink-500" />
             Older candles
           </div>

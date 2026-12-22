@@ -70,7 +70,8 @@ export function CoinLogo({ coin, size = 24 }: { coin: string | undefined; size?:
           draggable={false}
           onLoad={() => setResult({ coin, ok: true })}
           onError={() => setResult({ coin, ok: false })}
-          className={cx('h-full w-full transition-opacity duration-150', loaded ? 'opacity-100' : 'opacity-0')}
+          // Some logos are dark ink on nothing: in the dark they need the white they were drawn for.
+          className={cx('h-full w-full transition-opacity duration-150 dark:bg-white', loaded ? 'opacity-100' : 'opacity-0')}
         />
       )}
     </span>

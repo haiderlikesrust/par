@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* `dark:` for the few places where a colour token is not enough. The attribute is set by `lib/theme.ts`. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /*
  * Liftd design tokens.
  *
@@ -13,6 +16,7 @@
  *   paper-950  sunken wells, the footer
  *   paper-900  the page
  *   paper-850  a card (white)
+ *   raised     the chosen pill in a soft track, a button in a well (white)
  *   paper-800  a card under the pointer
  *   paper-750  a soft fill: chips, rows, the current tab
  *   paper-700  a hairline
@@ -28,6 +32,7 @@
   --color-paper-950: #efece6;
   --color-paper-900: #f7f5f1;
   --color-paper-850: #ffffff;
+  --color-raised: #ffffff;
   --color-paper-800: #fbfaf8;
   --color-paper-750: #f3f1ec;
   --color-paper-700: #ebe7e0;
@@ -52,8 +57,13 @@
   --color-up-ink: #ffffff;
   --color-down: #cf3b54;
   --color-down-900: #fbe9ec;
+  --color-down-ink: #ffffff;
   --color-warn: #a2670c;
   --color-warn-900: #fbf1dc;
+  --color-warn-ink: #ffffff;
+
+  /* Laid over the page behind a dialog. */
+  --color-scrim: rgb(31 28 24 / 0.2);
 
   --color-bronze: #a3653a;
   --color-silver: #6f7a87;
@@ -91,11 +101,15 @@
   /* A bento tile. */
   --radius-tile: 24px;
 
-  /* Shadows are wide, warm and faint: a card rests on the page, it does not float off it. */
-  --shadow-pop: 0 24px 64px -20px rgb(56 44 30 / 0.22), 0 2px 6px rgb(56 44 30 / 0.05);
-  --shadow-brand: 0 10px 26px -12px rgb(91 91 214 / 0.55);
-  --shadow-surface: 0 1px 2px rgb(56 44 30 / 0.04), 0 10px 30px -18px rgb(56 44 30 / 0.16);
-  --shadow-soft: 0 1px 2px rgb(56 44 30 / 0.05);
+  /*
+   * Shadows are wide, warm and faint: a card rests on the page, it does not float off it. Their
+   * colours are variables of their own (`--shade-*`, below), because the classes copy a shadow's
+   * text and would not notice the whole of it changing with the theme.
+   */
+  --shadow-pop: 0 24px 64px -20px var(--shade-deep), 0 2px 6px var(--shade-faint);
+  --shadow-brand: 0 10px 26px -12px var(--shade-brand);
+  --shadow-surface: 0 1px 2px var(--shade-faint), 0 10px 30px -18px var(--shade-mid);
+  --shadow-soft: 0 1px 2px var(--shade-faint);
 
   --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
   --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -143,6 +157,104 @@
   }
 }
 
+/* The colours of shadows and of the light behind the front page's picture. */
+:root {
+  --shade-faint: rgb(56 44 30 / 0.05);
+  --shade-mid: rgb(56 44 30 / 0.16);
+  --shade-deep: rgb(56 44 30 / 0.22);
+  --shade-brand: rgb(91 91 214 / 0.55);
+  --glow: rgb(255 255 255 / 0.85);
+}
+
+/*
+ * Dark: the same room with the lights down. Warm charcoal, never black, and
+ * the same roles for every step. Two things turn round. Cards are lighter
+ * than the page, since a shadow no longer lifts them. And the strong colours
+ * (iris, green, red, amber) become pale enough to read as text on a card, so
+ * whatever is written on top of them (`-ink`) is dark.
+ */
+:root[data-theme="dark"] {
+  --color-paper-950: #12100e;
+  --color-paper-900: #171512;
+  --color-paper-850: #201d19;
+  --color-raised: #3d3730;
+  --color-paper-800: #26221e;
+  --color-paper-750: #2a2621;
+  --color-paper-700: #352f29;
+  --color-paper-600: #474039;
+  --color-paper-500: #6a6157;
+
+  --color-ink-100: #f3efe8;
+  --color-ink-200: #ddd7cd;
+  --color-ink-300: #c2baae;
+  --color-ink-400: #aba396;
+  --color-ink-500: #9d9589;
+
+  --color-brand: #a0a0f5;
+  --color-brand-400: #b4b4fa;
+  --color-brand-600: #8a8aea;
+  --color-brand-900: #2a2a45;
+  --color-brand-ink: #17163a;
+
+  --color-up: #4cc38f;
+  --color-up-900: #1c3127;
+  --color-up-ink: #0a2016;
+  --color-down: #f27f91;
+  --color-down-900: #3a2226;
+  --color-down-ink: #34090f;
+  --color-warn: #e2ac54;
+  --color-warn-900: #362b17;
+  --color-warn-ink: #2c1d04;
+
+  --color-scrim: rgb(8 7 6 / 0.6);
+
+  --color-bronze: #d9a077;
+  --color-silver: #aab4c0;
+  --color-gold: #dbb74f;
+
+  --color-iris: #28273f;
+  --color-iris-ink: #b9b9fa;
+  --color-peach: #38291f;
+  --color-peach-ink: #eba882;
+  --color-mint: #1f3128;
+  --color-mint-ink: #86d3ab;
+  --color-sky: #1f2b3a;
+  --color-sky-ink: #9ac0ec;
+  --color-butter: #332c1b;
+  --color-butter-ink: #e0c270;
+  --color-rose: #392429;
+  --color-rose-ink: #f2a0b0;
+
+  --shade-faint: rgb(0 0 0 / 0.2);
+  --shade-mid: rgb(0 0 0 / 0.35);
+  --shade-deep: rgb(0 0 0 / 0.6);
+  --shade-brand: rgb(0 0 0 / 0.45);
+  --glow: rgb(185 185 250 / 0.12);
+
+  color-scheme: dark;
+}
+
+/*
+ * In the dark a shadow hardly shows, so what floats over the page (menus,
+ * dialogs, pop-ups) is a shade lighter than the cards it covers, and the
+ * wells inside it move up with it.
+ */
+:root[data-theme="dark"] .shadow-pop {
+  --color-paper-850: #292520;
+  --color-paper-800: #2e2a24;
+  --color-paper-750: #332e28;
+  --color-paper-700: #423b33;
+  --color-paper-600: #544b42;
+  --color-raised: #4a433a;
+}
+
+/* While the theme changes: every colour at once, not each at its own pace. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -159,7 +271,7 @@
   }
 
   ::selection {
-    background: rgb(91 91 214 / 0.18);
+    background: color-mix(in srgb, var(--color-brand) 22%, transparent);
     color: var(--color-ink-100);
   }
 

@@ -27,7 +27,7 @@ export function TintBadge({
 }) {
   const box = size === 'sm' ? 'h-7 w-7' : size === 'lg' ? 'h-12 w-12' : 'h-9 w-9';
   return (
-    <span className={cx('inline-flex shrink-0 items-center justify-center rounded-full bg-white/70', box, ink, className)}>
+    <span className={cx('inline-flex shrink-0 items-center justify-center rounded-full bg-white/70 dark:bg-white/[0.07]', box, ink, className)}>
       {children}
     </span>
   );
@@ -38,7 +38,7 @@ export function TintChip({ children, ink, dot }: { children: ReactNode; ink: str
   return (
     <span
       className={cx(
-        'inline-flex h-[22px] items-center gap-1.5 rounded-full bg-white/70 px-2.5 text-[11.5px] leading-none font-medium whitespace-nowrap',
+        'inline-flex h-[22px] items-center gap-1.5 rounded-full bg-white/70 dark:bg-white/[0.07] px-2.5 text-[11.5px] leading-none font-medium whitespace-nowrap',
         ink,
       )}
     >

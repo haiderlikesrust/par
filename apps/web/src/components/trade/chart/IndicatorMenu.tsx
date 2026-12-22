@@ -2,7 +2,8 @@
 
 import type { ReactNode } from 'react';
 import { Choice, MenuHeading, NumberField } from './Menu';
-import { chipOf } from './palette';
+import { useTheme } from '@/lib/theme';
+import { chipOf, paletteOf } from './palette';
 import { LIMITS, MACD_SETTINGS, hasSettings, maSlot, toggleOf, useChartPrefs, type IndicatorId, type MaKind } from './prefs';
 
 /**
@@ -50,6 +51,7 @@ export function IndicatorFields({ id }: { id: IndicatorId }) {
 function Row({ id, name, note }: { id: IndicatorId; name: string; note?: ReactNode }) {
   const on = useChartPrefs((s) => toggleOf(s, id).on);
   const set = useChartPrefs((s) => s.setIndicator);
+  const palette = paletteOf(useTheme());
   return (
     <div className="flex min-h-10 flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-[12px] px-2.5 py-1.5 transition-colors hover:bg-paper-800">
       {/* The name is never cut short: where the row is too narrow for both, the fields drop to a line of their own. */}
@@ -62,7 +64,7 @@ function Row({ id, name, note }: { id: IndicatorId; name: string; note?: ReactNo
           // A plain tick: iris is kept for the lift line and never stands beside an indicator.
           className="h-3.5 w-3.5 shrink-0 accent-ink-200"
         />
-        <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: chipOf(id) }} />
+        <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: chipOf(palette, id) }} />
         <span>
           <span className="block whitespace-nowrap">{name}</span>
           {note != null && <span className="block text-[11px] leading-tight text-ink-500">{note}</span>}

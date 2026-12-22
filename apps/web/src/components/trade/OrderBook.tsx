@@ -133,7 +133,7 @@ function Book({ symbol, rules, onPick }: { symbol: string; rules: MarketRules; o
                 aria-pressed={d === controls.depth}
                 className={cx(
                   'num h-6 min-w-6 rounded-full px-1.5 text-[11px] font-medium transition-colors',
-                  d === controls.depth ? 'bg-paper-850 text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-200',
+                  d === controls.depth ? 'bg-raised text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-200',
                 )}
               >
                 {d}

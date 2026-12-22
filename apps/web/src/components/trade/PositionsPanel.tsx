@@ -90,7 +90,7 @@ function CloseButton({ p }: { p: LivePosition }) {
         className={cx(
           ROW_BUTTON,
           'disabled:opacity-50',
-          armed ? 'bg-down text-white' : 'bg-paper-750 text-ink-300 hover:bg-down-900 hover:text-down',
+          armed ? 'bg-down text-down-ink' : 'bg-paper-750 text-ink-300 hover:bg-down-900 hover:text-down',
         )}
       >
         {isMutating ? 'Closing…' : armed ? 'Confirm' : 'Close'}
@@ -243,7 +243,7 @@ function Positions({
                           ROW_BUTTON,
                           'font-sans',
                           alarm === 'line'
-                            ? 'bg-warn font-semibold text-white hover:brightness-110'
+                            ? 'bg-warn font-semibold text-warn-ink hover:brightness-110'
                             : alarm === 'near'
                               ? 'bg-warn-900 text-warn hover:bg-butter'
                               : ROW_BUTTON_IDLE,

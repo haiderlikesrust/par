@@ -213,3 +213,22 @@ export function CopyIcon(p: IconProps) {
     </Base>
   );
 }
+
+/** Dark mode. */
+export function MoonIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M13.5 9.4A5.75 5.75 0 0 1 6.6 2.5a5.75 5.75 0 1 0 6.9 6.9z" />
+    </Base>
+  );
+}
+
+/** Light mode. */
+export function SunIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="8" cy="8" r="2.75" />
+      <path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
+    </Base>
+  );
+}

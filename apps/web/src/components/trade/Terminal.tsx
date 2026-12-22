@@ -12,6 +12,7 @@ import { cx, fmtUsd } from '@/lib/format';
 import { useMediaQuery, useMounted } from '@/lib/hooks';
 import { useWalletCover } from '@/lib/keeper';
 import { pct, useRules } from '@/lib/rules';
+import { useTheme } from '@/lib/theme';
 import { useTradingAccount } from '@/lib/venue/account';
 import { useBalanceRefresh } from '@/lib/venue/balance';
 import { marginAlarm, suggestedMargin } from '@/lib/venue/margin';
@@ -19,11 +20,13 @@ import { symbolOf, useMarketRules, type MarketRules } from '@/lib/venue/markets'
 import { useAccountRisk, type LivePosition } from '@/lib/venue/risk';
 import { AccountCard } from './AccountCard';
 import { Chart, type ChartLine } from './Chart';
+import { paletteOf } from './chart/palette';
 import { FundsDialog, type DepositSuggestion, type FundsTab } from './FundsDialog';
 import { MarketBar } from './MarketBar';
 import { BookAndTrades } from './OrderBook';
 import { OrderForm } from './OrderForm';
 import { PositionsPanel } from './PositionsPanel';
+import { RescueToasts } from './RescueToasts';
 
 /**
  * The trading screen, as soft tiles resting on the page.
@@ -150,9 +153,6 @@ function Market({ coin }: { coin: string }) {
   return <Desk symbol={symbol} rules={rules} />;
 }
 
-/** Colours for the chart's price lines. A canvas cannot read the stylesheet's names, so they are spelt out. */
-const LINE = { entry: '#7f796e', liquidation: '#cf3b54', lift: '#5b5bd6', quiet: '#a39d92' };
-
 const NO_POSITIONS: LivePosition[] = [];
 
 function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
@@ -198,6 +198,7 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
   // The book and the tape are stacked where their column is tall enough for both, and share one tile where it is not.
   const tall = useMediaQuery('(min-width: 1024px) and (min-height: 940px)');
 
+  const LINE = paletteOf(useTheme()).level;
   const lines = useMemo<ChartLine[]>(() => {
     if (!ready) return [];
     const out: ChartLine[] = [];
@@ -220,7 +221,7 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
       }
     }
     return out;
-  }, [ready, risk.positions, risk.canRescue, symbol, covered]);
+  }, [ready, risk.positions, risk.canRescue, symbol, covered, LINE]);
 
   return (
     <div className={FRAME}>
@@ -275,6 +276,7 @@ function Desk({ symbol, rules }: { symbol: string; rules: MarketRules }) {
         book={book}
         suggestion={funds.suggestion}
       />
+      <RescueToasts />
     </div>
   );
 }

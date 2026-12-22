@@ -65,7 +65,7 @@ export default function Home() {
       <section className="mx-auto max-w-[1180px] px-4 pt-20 sm:px-6 sm:pt-28">
         <div
           className="reveal relative isolate flex flex-col items-start gap-8 overflow-hidden rounded-[32px] bg-iris px-7 py-12 sm:flex-row sm:items-center sm:justify-between sm:px-12 sm:py-14"
-          style={{ backgroundImage: 'radial-gradient(60% 120% at 100% 100%, rgb(252 237 226 / 0.95), transparent 70%)' }}
+          style={{ backgroundImage: 'radial-gradient(60% 120% at 100% 100%, var(--color-peach), transparent 70%)' }}
         >
           <LogoGlyph
             className="pointer-events-none absolute -right-8 -bottom-20 -z-10 text-brand/10"

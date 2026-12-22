@@ -128,12 +128,18 @@ export function useQueue(limit = 100) {
   });
 }
 
-/** Open positions of the holders the keeper watches, largest first. */
-export function usePositions(limit = 100) {
+/** One look at the open positions, largest first. */
+export function getPositions(limit: number): Promise<PositionsResponse> {
+  return get<PositionsResponse>(`/v1/positions?limit=${limit}`);
+}
+
+/** Every open position on the terminal, largest first. Nothing is asked while `enabled` is false. */
+export function usePositions(limit = 100, enabled = true) {
   return useKeeperQuery({
     queryKey: ['keeper', 'positions', limit],
-    queryFn: () => get<PositionsResponse>(`/v1/positions?limit=${limit}`),
-    refetchInterval: FAST,
+    queryFn: () => getPositions(limit),
+    enabled,
+    refetchInterval: enabled ? FAST : false,
   });
 }
 

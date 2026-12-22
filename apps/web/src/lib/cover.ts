@@ -6,6 +6,7 @@ import {
   type Reach,
   type ReasonCode,
   type RescueView,
+  type TierView,
 } from '@app/shared';
 import { fmtDuration } from './format';
 
@@ -129,6 +130,49 @@ export function coverStartText(minHoldHours: number, rampDays: number): string {
 /** "2", "5", or "Unlimited" for a tier's rescues per position. */
 export function rescuesText(perPosition: number | null | undefined): string {
   return perPosition == null ? 'Unlimited' : String(perPosition);
+}
+
+/** The next tier up from a bag, and what it takes to get there. */
+export interface TierStep {
+  tier: TierView;
+  /** The tier the bag meets now, if any. */
+  from: TierView | null;
+  needTokens: number;
+  moreTokens: number;
+  /** What the missing tokens cost at the keeper's price. Null when it has none. */
+  moreUsd: number | null;
+  /** How much of the next tier's minimum the bag already is, 0..1. */
+  progress: number;
+}
+
+/** Null at the top tier, and while the token has no supply to measure a tier by (before launch). */
+export function nextTier(tiers: readonly TierView[], tokens: number): TierStep | null {
+  let from: TierView | null = null;
+  for (const tier of tiers) {
+    if (tier.minTokens == null || !(tier.minTokens > 0)) return null;
+    if (tokens >= tier.minTokens) {
+      from = tier;
+      continue;
+    }
+    const moreTokens = tier.minTokens - tokens;
+    return {
+      tier,
+      from,
+      needTokens: tier.minTokens,
+      moreTokens,
+      moreUsd: tier.minUsd != null ? (tier.minUsd / tier.minTokens) * moreTokens : null,
+      progress: Math.max(0, Math.min(1, tokens / tier.minTokens)),
+    };
+  }
+  return null;
+}
+
+/** What the next tier adds: "3 more rescues per position". */
+export function tierGain(step: Pick<TierStep, 'tier' | 'from'>): string {
+  const to = step.tier.rescuesPerPosition;
+  if (to == null) return 'unlimited rescues per position';
+  const more = to - (step.from?.rescuesPerPosition ?? 0);
+  return `${more} ${step.from ? 'more ' : ''}${more === 1 ? 'rescue' : 'rescues'} per position`;
 }
 
 /** How many rescues a position has left, in words. */

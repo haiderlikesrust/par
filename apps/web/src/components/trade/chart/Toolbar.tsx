@@ -18,7 +18,9 @@ import {
   HLineIcon,
   HollowIcon,
   IndicatorsIcon,
+  LiftIcon,
   LineIcon,
+  LiqMapIcon,
   MeasureIcon,
   MoreIcon,
   RectIcon,
@@ -33,7 +35,7 @@ import { CHART_TYPES, INTERVALS, SCALE_MODES, intervalOf, isDaily, type ChartTyp
 
 /**
  * One row above the chart: candle size, chart type, indicators, drawing
- * tools and other traders' trades on the left; price scale, time zone, reset,
+ * tools and what is shown of other traders on the left; price scale, time zone, reset,
  * picture and full window on the right.
  *
  * The chart's column can be narrow even on a wide screen (it sits between two
@@ -91,10 +93,10 @@ const ACTIVE = 'bg-paper-750 text-ink-100';
 const SEG =
   'flex h-7 shrink-0 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-colors pointer-coarse:h-8 pointer-coarse:min-w-8';
 const SEG_IDLE = 'text-ink-500 hover:text-ink-100';
-const SEG_ACTIVE = 'bg-paper-850 text-ink-100 shadow-soft';
+const SEG_ACTIVE = 'bg-raised text-ink-100 shadow-soft';
 /** Active where the row is narrow, idle where it is wide: for the size menu when the buttons beside it show the size. */
 const SEG_ACTIVE_WHEN_NARROW =
-  'bg-paper-850 text-ink-100 shadow-soft @xl:bg-transparent @xl:text-ink-500 @xl:shadow-none @xl:hover:text-ink-100';
+  'bg-raised text-ink-100 shadow-soft @xl:bg-transparent @xl:text-ink-500 @xl:shadow-none @xl:hover:text-ink-100';
 
 /** Room between groups, in place of a rule. */
 function Gap() {
@@ -130,6 +132,10 @@ export function Toolbar({
   const setTz = useChartPrefs((s) => s.setTz);
   const others = useChartPrefs((s) => s.others);
   const setOthers = useChartPrefs((s) => s.setOthers);
+  const liquidations = useChartPrefs((s) => s.liquidations);
+  const setLiquidations = useChartPrefs((s) => s.setLiquidations);
+  const lifts = useChartPrefs((s) => s.lifts);
+  const setLifts = useChartPrefs((s) => s.setLifts);
 
   const quick = QUICK.includes(interval);
   const scaleShort = SCALE_MODES.find((m) => m.id === scale)?.short ?? 'Auto';
@@ -140,6 +146,22 @@ export function Toolbar({
       {m.label}
     </MenuItem>
   ));
+
+  // What other traders are doing, each part switched on its own.
+  const traderItems = (
+    <>
+      <MenuHeading>Other traders</MenuHeading>
+      <MenuItem icon={<BlipsIcon />} checked={others} toggle onSelect={() => setOthers(!others)}>
+        Their trades
+      </MenuItem>
+      <MenuItem icon={<LiqMapIcon />} checked={liquidations} toggle onSelect={() => setLiquidations(!liquidations)}>
+        Liquidation map
+      </MenuItem>
+      <MenuItem icon={<LiftIcon />} checked={lifts} toggle onSelect={() => setLifts(!lifts)}>
+        Rescue pop-ups
+      </MenuItem>
+    </>
+  );
 
   return (
     <div className="@container shrink-0">
@@ -249,18 +271,23 @@ export function Toolbar({
           </MenuItem>
         </Popover>
 
-        {/* Other traders' trades: a pill washed in a tint while it is on. Where the row is narrow it is in the menu at the end instead. */}
-        <button
-          type="button"
-          title={others ? 'Hide other traders’ trades' : 'Show other traders’ trades on the chart'}
-          aria-label="Show other traders’ trades"
-          aria-pressed={others}
-          onClick={() => setOthers(!others)}
-          className={cx(BUTTON, 'hidden @xl:flex', others ? 'bg-sky text-sky-ink hover:bg-sky' : IDLE)}
-        >
-          <BlipsIcon />
-          <span className="hidden @2xl:inline">Others</span>
-        </button>
+        {/* Other traders: washed in a tint while any of them is on the chart. Where the row is narrow these are in the menu at the end instead. */}
+        <div className="hidden shrink-0 @xl:block">
+          <Popover
+            title="Other traders on the chart"
+            width={232}
+            className={cx(BUTTON, others || liquidations ? 'bg-sky text-sky-ink hover:bg-sky' : IDLE)}
+            label={
+              <>
+                <BlipsIcon />
+                <span className="hidden @2xl:inline">Traders</span>
+                <ChevronIcon size={12} />
+              </>
+            }
+          >
+            {traderItems}
+          </Popover>
+        </div>
 
         <span className="min-w-2 flex-1" />
 
@@ -305,18 +332,16 @@ export function Toolbar({
           </button>
         </div>
 
-        {/* Without room: the same four in one menu, with other traders' trades on top. */}
+        {/* Without room: the same four in one menu. Where there is no room for the traders' menu either, it is on top. */}
         <div className="flex items-center @3xl:hidden">
           <Popover
             title="More chart options"
             align="end"
             width={216}
-            className={cx(BUTTON, scale !== 'auto' || utc || others ? ACTIVE : IDLE)}
+            className={cx(BUTTON, scale !== 'auto' || utc || others || liquidations ? ACTIVE : IDLE)}
             label={<MoreIcon />}
           >
-            <MenuItem icon={<BlipsIcon />} checked={others} toggle onSelect={() => setOthers(!others)}>
-              Other traders’ trades
-            </MenuItem>
+            {traderItems}
             <MenuDivider />
             <MenuHeading>Price scale</MenuHeading>
             {scaleItems}

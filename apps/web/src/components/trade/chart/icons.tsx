@@ -277,3 +277,23 @@ export function BlipsIcon(p: IconProps) {
     </Base>
   );
 }
+
+/** Bars growing in from a price axis on the right: the liquidation map. */
+export function LiqMapIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <path d="M13.5 2.5v11" />
+      <path d="M10.75 4.25h-3M10.75 7H3.5M10.75 9.75H6M10.75 12.5H8.75" />
+    </Base>
+  );
+}
+
+/** A ball lifted out of a cup: a rescue. */
+export function LiftIcon(p: IconProps) {
+  return (
+    <Base {...p}>
+      <circle cx="8" cy="4.75" r="2.25" />
+      <path d="M2.75 8.5a5.25 5.25 0 0 0 10.5 0" />
+    </Base>
+  );
+}

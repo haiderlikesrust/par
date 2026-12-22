@@ -22,10 +22,11 @@ import {
 import { explorerAddress } from '@/lib/env';
 import { cx, fmtCompact, fmtDuration, fmtPct, fmtUsd, shortAddr, timeAgo } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
-import { useToken, useWalletCover } from '@/lib/keeper';
+import { useWalletCover } from '@/lib/keeper';
 import { pct, plural, useRules } from '@/lib/rules';
 import { RefundIcon } from './glyphs';
 import { HealthMeter } from './HealthMeter';
+import { NextTier } from './NextTier';
 import { TintBadge, TintChip, TxLink } from './parts';
 
 function headline(w: WalletResponse, isOwn: boolean): string {
@@ -66,7 +67,7 @@ const REACH_BOX: Record<Reach, string> = { rescue: 'bg-mint', refund: 'bg-peach'
 /** One figure in the cover tile, on a soft white box. */
 function Metric({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-[16px] bg-white/65 px-4 py-3">
+    <div className="min-w-0 rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3">
       <dt className="text-[12px] font-medium text-ink-400">{label}</dt>
       <dd className="num mt-1 truncate text-[18px] font-semibold tracking-[-0.02em] text-ink-100">{children}</dd>
       {sub && <dd className="mt-0.5 truncate text-[12px] text-ink-400">{sub}</dd>}
@@ -81,7 +82,6 @@ function Metric({ label, children, sub }: { label: string; children: ReactNode; 
  */
 export function YourCover({ address, isOwn }: { address: string; isOwn: boolean }) {
   const cover = useWalletCover(address);
-  const token = useToken();
   const { cfg } = useRules();
   const now = useNow(1000);
   const [card, setCard] = useState<CardData | null>(null);
@@ -99,10 +99,6 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
   const reason = w && covered && w.hasAccount === false ? 'NO_ACCOUNT' : w?.reason;
   // Where this wallet stands in the refund line, if it is waiting in it.
   const place = w?.queue.find((q) => q.position != null);
-
-  // How far to the next tier, when the token is live.
-  const tiers = token.data?.tiers ?? [];
-  const next = w ? tiers.find((t) => t.minTokens != null && t.minTokens > w.bag.tokens) : undefined;
 
   const restorable = a?.restorablePct ?? null;
   const restoreText =
@@ -190,7 +186,7 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
             </dl>
 
             {((holdsTier && hasCross && w.rescueAllowance && perPosition != null) || (budget != null && budget > 0)) && (
-              <div className="mt-2.5 space-y-4 rounded-[16px] bg-white/65 px-4 py-3.5">
+              <div className="mt-2.5 space-y-4 rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3.5">
                 {holdsTier && hasCross && w.rescueAllowance && perPosition != null && (
                   <div>
                     <div className="flex items-baseline justify-between gap-3 text-[13px]">
@@ -224,7 +220,7 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
             {place && place.position != null && (
               <Link
                 href="/queue"
-                className="mt-2.5 flex items-center gap-3 rounded-[16px] bg-white/65 px-4 py-3 transition-colors hover:bg-white/90"
+                className="mt-2.5 flex items-center gap-3 rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3 transition-colors hover:bg-white/90 dark:hover:bg-white/[0.12]"
               >
                 <IconBadge tint="peach" size="sm">
                   <QueueIcon size={14} />
@@ -238,6 +234,8 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
                 <ArrowUpRight size={12} className="shrink-0 text-ink-500" />
               </Link>
             )}
+
+            <NextTier wallet={w} className="mt-2.5 rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-4 py-3.5" />
 
             {/* What the pool has done for this wallet so far. In a rehearsal: what would have moved. */}
             {(w.totals.rescues > 0 || w.totals.refundedUsd > 0 || w.totals.owedUsd > 0) && (
@@ -262,12 +260,6 @@ export function YourCover({ address, isOwn }: { address: string; isOwn: boolean 
                     : `Hold enough ${BRAND.cashtag} to reach Bronze and cover starts at once.`}
               {budget == null && holdsTier && ' There is no weekly or monthly dollar limit.'}
               {w.budget.usedUsd > 0 && ` Received in the last ${cfg.budgetWindowDays} days: ${fmtUsd(w.budget.usedUsd)}.`}
-              {next && next.minTokens != null && (
-                <>
-                  {' '}
-                  {fmtCompact(next.minTokens - w.bag.tokens)} more {BRAND.ticker} reaches {next.name}.
-                </>
-              )}
             </p>
           </>
         )}

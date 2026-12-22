@@ -8,6 +8,7 @@ import { BRAND } from '@app/shared';
 import { Button } from '@/components/ui/Button';
 import { ArrowUpRight, ChevronDown, WalletIcon } from '@/components/ui/icons';
 import { Modal, Pill, TierPill } from '@/components/ui/primitives';
+import { NextTier } from '@/components/rescue/NextTier';
 import { useWalletError } from '@/components/venue/WalletProviders';
 import { REASON_TEXT, STATUS_LABEL, STATUS_TONE, rescuesText } from '@/lib/cover';
 import { explorerAddress } from '@/lib/env';
@@ -267,6 +268,8 @@ function AccountMenu({ address }: { address: string }) {
               </p>
             )}
           </div>
+
+          {w && <NextTier wallet={w} className="mt-1.5 rounded-[17px] bg-paper-750 p-4" onNavigate={() => setOpen(false)} />}
 
           <div className="pt-1.5">
             <Link href="/me" className={item} onClick={() => setOpen(false)} role="menuitem">

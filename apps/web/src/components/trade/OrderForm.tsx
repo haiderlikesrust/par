@@ -94,7 +94,7 @@ const INPUT = 'num min-w-0 flex-1 bg-transparent text-[16px] font-medium text-in
 
 /** A small button inside a well: it rises to white under the pointer. */
 const WELL_BUTTON =
-  'h-9 shrink-0 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-paper-850 hover:text-ink-100 hover:shadow-soft';
+  'h-9 shrink-0 rounded-full px-3 text-[12px] font-medium text-ink-400 transition-colors hover:bg-raised hover:text-ink-100 hover:shadow-soft';
 
 /** An arrow up or down, for the two sides. */
 function SideArrow({ up }: { up: boolean }) {

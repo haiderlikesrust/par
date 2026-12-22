@@ -54,12 +54,12 @@ function PoolTile({
       <dl className="mt-auto grid grid-cols-2 gap-2 pt-5">
         {boxes
           ? boxes.map((b) => (
-              <div key={b.label} className="min-w-0 rounded-[16px] bg-white/65 px-3.5 py-2.5">
+              <div key={b.label} className="min-w-0 rounded-[16px] bg-white/65 dark:bg-white/[0.07] px-3.5 py-2.5">
                 <dt className="truncate text-[12px] text-ink-400">{b.label}</dt>
                 <dd className="num mt-0.5 truncate text-[15px] font-semibold text-ink-100">{b.value}</dd>
               </div>
             ))
-          : Array.from({ length: 2 }, (_, i) => <div key={i} className="h-[58px] rounded-[16px] bg-white/50" />)}
+          : Array.from({ length: 2 }, (_, i) => <div key={i} className="h-[58px] rounded-[16px] bg-white/50 dark:bg-white/[0.07]" />)}
       </dl>
     </Tile>
   );

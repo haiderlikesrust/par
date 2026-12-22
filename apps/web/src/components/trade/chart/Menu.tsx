@@ -206,7 +206,7 @@ export function MenuItem({
   /** True when `checked` is a thing on its own switched on or off, not one of several choices. */
   toggle?: boolean;
   disabled?: boolean;
-  /** What choosing it does. The menu closes afterwards. */
+  /** What choosing it does. The menu closes afterwards, unless this is a switch: there may be another to flip. */
   onSelect: () => void;
 }) {
   const close = useContext(CloseContext);
@@ -218,7 +218,7 @@ export function MenuItem({
       disabled={disabled}
       onClick={() => {
         onSelect();
-        close();
+        if (!toggle) close();
       }}
       className={cx(
         'flex h-9 w-full items-center gap-2.5 rounded-[12px] px-3 text-left text-[13px] transition-colors',
@@ -311,7 +311,7 @@ export function Choice<T extends string>({
           onClick={() => onChange(o.id)}
           className={cx(
             'h-6 rounded-full px-2 text-[11px] font-medium transition-colors',
-            o.id === value ? 'bg-paper-850 text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-200',
+            o.id === value ? 'bg-raised text-ink-100 shadow-soft' : 'text-ink-500 hover:text-ink-200',
           )}
         >
           {o.label}

@@ -245,7 +245,7 @@ export function RadarView() {
         </Tile>
         <Tile tint="iris" className="lg:col-span-3">
           {isLoading ? (
-            <Skeleton className="h-16 w-32 !bg-white/60" />
+            <Skeleton className="h-16 w-32 !bg-white/60 dark:!bg-white/[0.08]" />
           ) : (
             <Figure
               label={<span className="text-iris-ink">Within reach</span>}

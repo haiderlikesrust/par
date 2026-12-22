@@ -10,7 +10,7 @@ import { cx } from '@/lib/format';
 import { sendProfile, useProfile } from '@/lib/keeper';
 
 const FIELD_BASE =
-  'w-full rounded-[14px] border border-paper-700 bg-paper-800 px-3.5 text-[14px] text-ink-100 outline-none transition-[border-color,box-shadow] placeholder:text-ink-500 focus:border-brand/50 focus:bg-paper-850 focus:shadow-[0_0_0_4px_rgb(91_91_214/0.12)] disabled:opacity-60';
+  'w-full rounded-[14px] border border-paper-700 bg-paper-800 px-3.5 text-[14px] text-ink-100 outline-none transition-[border-color,box-shadow] placeholder:text-ink-500 focus:border-brand/50 focus:bg-paper-850 focus:shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-brand)_14%,transparent)] disabled:opacity-60';
 const FIELD = `${FIELD_BASE} h-11`;
 
 const same = (a: ProfileDetails, b: ProfileDetails): boolean => a.username === b.username && a.bio === b.bio && a.x === b.x;

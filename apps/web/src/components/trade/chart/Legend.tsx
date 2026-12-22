@@ -4,11 +4,12 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { cx, fmtCompact, fmtPct, fmtPx, fmtSize, toneOf } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
+import { useTheme } from '@/lib/theme';
 import type { Frame, ViewStore } from './engine';
 import { ChevronIcon, CloseIcon, EyeIcon, EyeOffIcon, SettingsIcon } from './icons';
 import { IndicatorFields } from './IndicatorMenu';
 import { Popover } from './Menu';
-import { MACD_SIGNAL_COLOR, chipOf } from './palette';
+import { chipOf, paletteOf } from './palette';
 import { hasSettings, indicatorName, prefsOf, toggleOf, useChartPrefs, type IndicatorId } from './prefs';
 import { barEnd, isDaily, type IntervalSpec } from './types';
 
@@ -42,7 +43,14 @@ function volumeText(v: number | null | undefined): string {
 }
 
 /** What each indicator reads at one candle. */
-function readings(id: IndicatorId, frame: Frame, index: number, precision: number, daily: boolean): Reading[] {
+function readings(
+  id: IndicatorId,
+  frame: Frame,
+  index: number,
+  precision: number,
+  daily: boolean,
+  signalChip: string,
+): Reading[] {
   if (index < 0) return [{ text: DASH }];
   switch (id) {
     case 'ma0':
@@ -70,7 +78,7 @@ function readings(id: IndicatorId, frame: Frame, index: number, precision: numbe
       const show = (v: number | null | undefined) => (v == null ? DASH : v.toFixed(digits));
       return [
         { text: show(frame.macd?.macd[index]) },
-        { chip: MACD_SIGNAL_COLOR, text: show(frame.macd?.signal[index]) },
+        { chip: signalChip, text: show(frame.macd?.signal[index]) },
         { label: 'H', text: show(frame.macd?.hist[index]) },
       ];
     }
@@ -83,12 +91,15 @@ const ICON_BUTTON =
 function Row({
   id,
   name,
+  chip,
   hidden,
   values,
   style,
 }: {
   id: IndicatorId;
   name: string;
+  /** The colour it is drawn in. */
+  chip: string;
   hidden: boolean;
   values: Reading[];
   style?: CSSProperties;
@@ -102,7 +113,7 @@ function Row({
       style={style}
       className="group pointer-events-auto flex min-h-[20px] w-fit max-w-full flex-wrap items-center gap-x-1.5 rounded-[8px] bg-paper-850/85 px-1.5 text-[11px] leading-[20px] outline-none focus-visible:bg-paper-750"
     >
-      <span aria-hidden className={cx('h-2 w-2 shrink-0 rounded-full', hidden && 'opacity-40')} style={{ background: chipOf(id) }} />
+      <span aria-hidden className={cx('h-2 w-2 shrink-0 rounded-full', hidden && 'opacity-40')} style={{ background: chip }} />
       <span className={cx('shrink-0', hidden ? 'text-ink-500' : 'text-ink-300')}>{name}</span>
       {!hidden &&
         values.map((v, i) => (
@@ -192,6 +203,7 @@ export function Legend({
   const panes = useStore(view, (s) => s.panes);
   const store = useChartPrefs();
   const prefs = prefsOf(store);
+  const palette = paletteOf(useTheme());
 
   const count = frame.shown.length;
   const index = hover != null && hover < count ? hover : count - 1;
@@ -208,8 +220,9 @@ export function Legend({
       key={id}
       id={id}
       name={indicatorName(prefs, id)}
+      chip={chipOf(palette, id)}
       hidden={toggleOf(prefs, id).hidden}
-      values={readings(id, frame, index, precision, daily)}
+      values={readings(id, frame, index, precision, daily, palette.macdSignal)}
       style={style}
     />
   );

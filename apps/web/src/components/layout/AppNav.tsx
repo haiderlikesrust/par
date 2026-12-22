@@ -178,7 +178,7 @@ function PhoneBar({ pathname }: { pathname: string | null }) {
     <div ref={ref} className="md:hidden">
       {open && (
         <>
-          <div aria-hidden="true" className="fixed inset-0 z-30 bg-ink-100/15 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
+          <div aria-hidden="true" className="fixed inset-0 z-30 bg-scrim backdrop-blur-[2px]" onClick={() => setOpen(false)} />
           <div
             id="more-pages"
             role="menu"

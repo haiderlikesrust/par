@@ -8,6 +8,7 @@ import { HeaderSearch } from '@/components/explorer/HeaderSearch';
 import { ConnectButton } from '@/components/wallet/ConnectButton';
 import { PoolReadout } from './HeaderWidgets';
 import { ModeBadge } from './ModeBadge';
+import { ThemeToggle } from './ThemeToggle';
 
 /**
  * The bar across the top of the app's content, beside the rail: search on the
@@ -47,6 +48,7 @@ export function TopBar() {
         <ModeBadge />
         <PoolReadout />
         <HeaderSearch className="md:hidden" />
+        <ThemeToggle />
         <ConnectButton pill size="md" />
       </div>
     </header>

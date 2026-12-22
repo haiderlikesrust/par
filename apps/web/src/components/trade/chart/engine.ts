@@ -29,28 +29,21 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { clicksFor, newDrawingId, timeOfIndex, type Drawing, type Measurement, type Tool } from './drawings';
 import type { FeedChange } from './feed';
 import { bollinger, ema, heikinAshi, macd, rsi, sma, vwap, type Bands, type Macd } from './indicators';
-import {
-  BB_COLOR,
-  BB_FILL,
-  DRAWING_COLOR,
-  DRAWING_FILL,
-  DRAWING_SELECTED,
-  FALLBACK,
-  MACD_COLOR,
-  MACD_SIGNAL_COLOR,
-  MA_COLORS,
-  PAGE,
-  PLATE,
-  PLATE_EDGE,
-  PLATE_TEXT,
-  PRICE_COLOR,
-  PRICE_FILL,
-  RSI_COLOR,
-  VWAP_COLOR,
-} from './palette';
+import type { ChartPalette } from './palette';
+import { atChartPrice, type LiqLevel } from './liquidations';
 import { placeBlips, type Blip } from './others';
 import { MACD_SETTINGS, type ChartPrefs } from './prefs';
-import { Blips, DRAWING_ID_PREFIX, Overlay, Sketch, type BlipSpot, type OverlayBand, type OverlayLine } from './primitives';
+import {
+  Blips,
+  DRAWING_ID_PREFIX,
+  LiquidationMap,
+  Overlay,
+  Sketch,
+  type BlipSpot,
+  type LiqSpot,
+  type OverlayBand,
+  type OverlayLine,
+} from './primitives';
 import {
   isDaily,
   sameLines,
@@ -102,12 +95,14 @@ export interface ChartView {
   panes: { rsi: number | null; macd: number | null };
   /** Other traders' trades where they are drawn on screen, for the page to lay links over. */
   blips: readonly BlipSpot[];
+  /** The bar of the liquidation map under the pointer, if it is on one. */
+  liq: LiqSpot | null;
 }
 
 export type ViewStore = StoreApi<ChartView>;
 
 export function createView(): ViewStore {
-  return createStore<ChartView>(() => ({ frame: EMPTY_FRAME, hover: null, panes: { rsi: null, macd: null }, blips: [] }));
+  return createStore<ChartView>(() => ({ frame: EMPTY_FRAME, hover: null, panes: { rsi: null, macd: null }, blips: [], liq: null }));
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +128,10 @@ export interface EngineInputs {
   tool: Tool;
   /** Other traders' trades in this market, to mark as blips. Empty while they are switched off. */
   others: readonly Blip[];
+  /** Other traders' liquidation prices in this market. Empty while the map is switched off. */
+  liquidations: readonly LiqLevel[];
+  /** True for the demo keeper's made-up positions, which are priced apart from the candles on screen. */
+  sample: boolean;
 }
 
 export interface EngineEvents {
@@ -266,6 +265,7 @@ export class ChartEngine {
   private readonly blips = new Blips((spots) => {
     if (!this.destroyed) this.view.setState({ blips: spots });
   });
+  private readonly liqMap = new LiquidationMap();
   private readonly colors: { up: string; down: string; rule: string; guide: string; text: string; font: string };
 
   private main: MainSeries;
@@ -298,16 +298,17 @@ export class ChartEngine {
     private readonly view: ViewStore,
     private readonly events: EngineEvents,
     private readonly describe: Describe,
+    /** The colours of the page's theme. A chart keeps the one it was made with; a new theme gets a new chart. */
+    private readonly palette: ChartPalette,
   ) {
     const css = getComputedStyle(container);
-    const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
     this.colors = {
-      up: token('--color-up', FALLBACK.up),
-      down: token('--color-down', FALLBACK.down),
-      rule: token('--color-paper-700', FALLBACK.rule),
-      guide: token('--color-paper-500', FALLBACK.guide),
-      text: token('--color-ink-500', FALLBACK.text),
-      font: `${token('--font-geist-mono', 'ui-monospace')}, ui-monospace, monospace`,
+      up: palette.up,
+      down: palette.down,
+      rule: palette.rule,
+      guide: palette.guide,
+      text: palette.text,
+      font: `${css.getPropertyValue('--font-geist-mono').trim() || 'ui-monospace'}, ui-monospace, monospace`,
     };
     const { rule, guide, text, font } = this.colors;
 
@@ -319,11 +320,11 @@ export class ChartEngine {
         fontFamily: font,
         fontSize: 11,
         attributionLogo: false,
-        panes: { enableResize: true, separatorColor: rule, separatorHoverColor: 'rgba(31, 28, 24, 0.06)' },
+        panes: { enableResize: true, separatorColor: rule, separatorHoverColor: palette.separatorHover },
       },
       grid: {
-        vertLines: { color: 'rgb(31 28 24 / 0.035)' },
-        horzLines: { color: 'rgb(31 28 24 / 0.035)' },
+        vertLines: { color: palette.grid },
+        horzLines: { color: palette.grid },
       },
       rightPriceScale: { borderColor: rule, scaleMargins: { top: 0.08, bottom: 0.22 } },
       timeScale: {
@@ -350,6 +351,7 @@ export class ChartEngine {
     );
     this.chart.priceScale('vol', 0).applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
     this.main = this.createMain('candles');
+    this.main.attachPrimitive(this.liqMap);
     this.main.attachPrimitive(this.overlay);
     this.main.attachPrimitive(this.sketch);
     this.main.attachPrimitive(this.blips);
@@ -436,6 +438,7 @@ export class ChartEngine {
       this.syncSketch();
     }
     if (!prev || specChanged || prev.others !== next.others) this.syncBlips();
+    if (!prev || prev.liquidations !== next.liquidations || prev.sample !== next.sample) this.syncLiquidations();
   }
 
   /** Take the candles from the feed. */
@@ -448,6 +451,7 @@ export class ChartEngine {
     if (change === 'tail' && before > 0 && this.pushTail(Math.max(0, Math.min(firstChanged, before - 1)))) {
       this.syncSketch();
       this.syncBlips();
+      if (this.inputs.sample) this.syncLiquidations();
       return;
     }
     this.pushAll(false);
@@ -458,6 +462,7 @@ export class ChartEngine {
     }
     this.syncSketch();
     this.syncBlips();
+    if (this.inputs.sample) this.syncLiquidations();
   }
 
   // -- actions ---------------------------------------------------------------
@@ -512,12 +517,12 @@ export class ChartEngine {
       case 'bars':
         return this.chart.addSeries(BarSeries, { upColor: up, downColor: down, thinBars: false, priceFormat }, 0);
       case 'line':
-        return this.chart.addSeries(LineSeries, { color: PRICE_COLOR, lineWidth: THIN, priceFormat }, 0);
+        return this.chart.addSeries(LineSeries, { color: this.palette.price, lineWidth: THIN, priceFormat }, 0);
       case 'area':
         return this.chart.addSeries(
           AreaSeries,
           // The same tint top and bottom: a flat wash, not a gradient.
-          { lineColor: PRICE_COLOR, lineWidth: THIN, topColor: PRICE_FILL, bottomColor: PRICE_FILL, priceFormat },
+          { lineColor: this.palette.price, lineWidth: THIN, topColor: this.palette.priceFill, bottomColor: this.palette.priceFill, priceFormat },
           0,
         );
       case 'baseline':
@@ -541,7 +546,7 @@ export class ChartEngine {
           CandlestickSeries,
           {
             // A rising candle is an outline: its body is painted in the page's own colour.
-            upColor: PAGE,
+            upColor: this.palette.page,
             downColor: down,
             borderVisible: true,
             borderUpColor: up,
@@ -603,6 +608,7 @@ export class ChartEngine {
     const old = this.main;
     this.baseline = this.firstVisibleClose();
     const next = this.createMain(type);
+    old.detachPrimitive(this.liqMap);
     old.detachPrimitive(this.overlay);
     old.detachPrimitive(this.sketch);
     old.detachPrimitive(this.blips);
@@ -612,6 +618,7 @@ export class ChartEngine {
     this.chart.removeSeries(old);
     this.main = next;
     this.mainType = type;
+    next.attachPrimitive(this.liqMap);
     next.attachPrimitive(this.overlay);
     next.attachPrimitive(this.sketch);
     next.attachPrimitive(this.blips);
@@ -727,10 +734,10 @@ export class ChartEngine {
     const lines: OverlayLine[] = [];
     let band: OverlayBand | null = null;
     if (frame.bb && !ind.bb.hidden) {
-      band = { upper: frame.bb.upper, lower: frame.bb.lower, fill: BB_FILL };
-      lines.push({ values: frame.bb.upper, color: BB_COLOR, width: 1 });
-      lines.push({ values: frame.bb.mid, color: BB_COLOR, width: 1 });
-      lines.push({ values: frame.bb.lower, color: BB_COLOR, width: 1 });
+      band = { upper: frame.bb.upper, lower: frame.bb.lower, fill: this.palette.bbFill };
+      lines.push({ values: frame.bb.upper, color: this.palette.bb, width: 1 });
+      lines.push({ values: frame.bb.mid, color: this.palette.bb, width: 1 });
+      lines.push({ values: frame.bb.lower, color: this.palette.bb, width: 1 });
     }
     if (frame.vwap && !ind.vwap.hidden) {
       // Each UTC day's average starts from nothing, so its line is not joined to the day before's.
@@ -738,10 +745,10 @@ export class ChartEngine {
       for (let i = 1; i < bars.length; i++) {
         if (Math.floor(bars[i]!.t / 86_400) !== Math.floor(bars[i - 1]!.t / 86_400)) breaks.add(i);
       }
-      lines.push({ values: frame.vwap, color: VWAP_COLOR, width: 1.5, dash: [0.5, 3.5], breaks });
+      lines.push({ values: frame.vwap, color: this.palette.vwap, width: 1.5, dash: [0.5, 3.5], breaks });
     }
     frame.ma.forEach((values, slot) => {
-      if (values && !ind.ma[slot]!.hidden) lines.push({ values, color: MA_COLORS[slot]!, width: 1.5 });
+      if (values && !ind.ma[slot]!.hidden) lines.push({ values, color: this.palette.ma[slot]!, width: 1.5 });
     });
     this.overlay.set(lines, band);
   }
@@ -767,7 +774,7 @@ export class ChartEngine {
         const series = this.chart.addSeries(
           LineSeries,
           {
-            color: RSI_COLOR,
+            color: this.palette.rsi,
             lineWidth: THIN,
             priceLineVisible: false,
             crosshairMarkerVisible: false,
@@ -797,8 +804,8 @@ export class ChartEngine {
           { priceLineVisible: false, lastValueVisible: false, priceFormat: this.priceFormat() },
           pane,
         );
-        const line = this.chart.addSeries(LineSeries, { ...shared, color: MACD_COLOR, lineWidth: THIN }, pane);
-        const signal = this.chart.addSeries(LineSeries, { ...shared, color: MACD_SIGNAL_COLOR, lineWidth: THIN }, pane);
+        const line = this.chart.addSeries(LineSeries, { ...shared, color: this.palette.macd, lineWidth: THIN }, pane);
+        const signal = this.chart.addSeries(LineSeries, { ...shared, color: this.palette.macdSignal, lineWidth: THIN }, pane);
         this.macdSeries = { line, signal, hist };
       }
       const panes = this.chart.panes();
@@ -913,12 +920,12 @@ export class ChartEngine {
       placing: inputs.tool !== 'cursor',
       price: (p) => p.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }),
       describe: (m) => this.describe(m, precision),
-      line: DRAWING_COLOR,
-      lineSelected: DRAWING_SELECTED,
-      fill: DRAWING_FILL,
-      labelBack: PLATE,
-      labelEdge: PLATE_EDGE,
-      labelText: PLATE_TEXT,
+      line: this.palette.drawing,
+      lineSelected: this.palette.drawingSelected,
+      fill: this.palette.drawingFill,
+      labelBack: this.palette.plate,
+      labelEdge: this.palette.plateEdge,
+      labelText: this.palette.plateText,
       font: this.colors.font,
     });
   }
@@ -930,7 +937,23 @@ export class ChartEngine {
     const inputs = this.inputs;
     if (!inputs) return;
     const placed = inputs.others.length > 0 ? placeBlips(inputs.others, this.bars, inputs.spec) : [];
-    this.blips.set(placed.length > 0 ? { blips: placed, up: this.colors.up, down: this.colors.down, edge: PAGE } : null);
+    this.blips.set(placed.length > 0 ? { blips: placed, up: this.colors.up, down: this.colors.down, edge: this.palette.page } : null);
+  }
+
+  /** The liquidation map. Real prices go in as they are; made-up ones are moved to the price on screen. */
+  private syncLiquidations(): void {
+    const inputs = this.inputs;
+    if (!inputs) return;
+    const last = this.bars[this.bars.length - 1]?.c ?? 0;
+    const levels = inputs.sample ? atChartPrice(inputs.liquidations, last) : inputs.liquidations;
+    this.liqMap.set(levels.length > 0 ? { levels, color: this.colors.down } : null);
+    if (levels.length === 0) this.showLiq(null);
+  }
+
+  private showLiq(next: LiqSpot | null): void {
+    const now = this.view.getState().liq;
+    if (now === next || (now && next && now.x === next.x && now.y === next.y && now.bucket.totalUsd === next.bucket.totalUsd)) return;
+    this.view.setState({ liq: next });
   }
 
   /** The time and price at a place on the price pane, the time snapped to the candle there. */
@@ -963,6 +986,8 @@ export class ChartEngine {
     const index = param.point && param.logical != null ? Math.round(param.logical) : null;
     const hover = index != null && index >= 0 && index < n ? index : null;
     if (this.view.getState().hover !== hover) this.view.setState({ hover });
+    const onPrice = param.point != null && (param.paneIndex == null || param.paneIndex === 0);
+    this.showLiq(onPrice && this.inputs?.tool === 'cursor' ? this.liqMap.at(param.point!.x, param.point!.y) : null);
     // A half-placed drawing follows the pointer while it is over the price pane.
     if (this.draft && param.point && (param.paneIndex == null || param.paneIndex === 0)) {
       const anchor = this.anchorAt(param.point);

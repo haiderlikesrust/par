@@ -13,16 +13,17 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { gripAt, indexOfTime, measure, type Drawing, type Measurement, type Pt } from './drawings';
+import { bucketLiquidations, niceStep, type LiqBucket, type LiqLevel } from './liquidations';
 import type { PlacedBlip } from './others';
 import type { Bar, Series } from './types';
 
 /**
  * The things the chart draws itself on top of the price series, as
  * lightweight-charts "primitives": the indicator lines that share the price
- * axis (moving averages, Bollinger Bands, VWAP), the visitor's drawings, and
- * other traders' trades as blips.
+ * axis (moving averages, Bollinger Bands, VWAP), the visitor's drawings,
+ * other traders' trades as blips, and the map of their liquidation prices.
  *
- * Both hang on the price series and place every point through that series'
+ * All hang on the price series and place every point through that series'
  * own price-to-pixel conversion, so they stay on the candles in every price
  * scale mode (auto, log, percent) and for every chart type.
  */
@@ -516,6 +517,129 @@ export class Blips extends Attached {
       }
       ctx.restore();
       this.publish(spots);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The liquidation map
+// ---------------------------------------------------------------------------
+
+export interface LiqMapState {
+  levels: readonly LiqLevel[];
+  color: string;
+}
+
+/** The bar under the pointer: what it adds up to, and where its left end is, in pixels from the chart's top left corner. */
+export interface LiqSpot {
+  bucket: LiqBucket;
+  x: number;
+  y: number;
+}
+
+/** About how tall one bar is, in pixels. Prices are grouped so that bars come out near this at any zoom. */
+const LIQ_ROW = 11;
+/** The longest bar: this share of the chart's width, and never more than this many pixels. */
+const LIQ_REACH = 0.26;
+const LIQ_MAX = 170;
+/** A bar is never shorter than this, so a small group is still there to see. */
+const LIQ_MIN = 6;
+/** A group at least this large, next to the largest one on screen, also washes its price right across the chart. */
+const LIQ_LOUD = 0.6;
+
+interface LiqBar {
+  bucket: LiqBucket;
+  top: number;
+  height: number;
+  length: number;
+  share: number;
+}
+
+/**
+ * Where other traders would be liquidated: bars growing in from the price
+ * axis, longer where more dollars sit. They lie under the candles and never
+ * count when the price axis fits itself, so switching the map on does not
+ * move the chart.
+ */
+export class LiquidationMap extends Attached {
+  private state: LiqMapState | null = null;
+  private bars: readonly LiqBar[] = [];
+  private width = 0;
+  private readonly views: readonly IPrimitivePaneView[] = [
+    { zOrder: () => 'bottom', renderer: () => ({ draw: (target) => this.draw(target) }) },
+  ];
+
+  set(state: LiqMapState | null): void {
+    this.state = state && state.levels.length > 0 ? state : null;
+    if (!this.state) this.bars = [];
+    this.redraw();
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  /** The bar at a place on the price pane. Anywhere on its row counts, as far in as the longest bar reaches. */
+  at(x: number, y: number): LiqSpot | null {
+    if (this.bars.length === 0 || x > this.width || x < this.width - this.reach(this.width)) return null;
+    const bar = this.bars.find((b) => y >= b.top && y < b.top + b.height);
+    if (!bar) return null;
+    const left = this.chart?.priceScale('left').width() ?? 0;
+    return { bucket: bar.bucket, x: Math.round(left + this.width - bar.length), y: Math.round(bar.top + bar.height / 2) };
+  }
+
+  private reach(width: number): number {
+    return Math.min(LIQ_MAX, width * LIQ_REACH);
+  }
+
+  /** The bars that are on screen, grouped as finely as the zoom allows. */
+  private layout(width: number, height: number): LiqBar[] {
+    const s = this.state;
+    const series = this.series;
+    if (!s || !series || height <= 0) return [];
+    const top = series.coordinateToPrice(0);
+    const bottom = series.coordinateToPrice(height);
+    if (top == null || bottom == null) return [];
+    const step = niceStep((Math.abs(top - bottom) * LIQ_ROW) / height);
+    const found: Omit<LiqBar, 'length' | 'share'>[] = [];
+    let max = 0;
+    for (const bucket of bucketLiquidations(s.levels, step)) {
+      const y1 = series.priceToCoordinate(bucket.hi);
+      const y2 = series.priceToCoordinate(bucket.lo);
+      if (y1 == null || y2 == null || y2 < 0 || y1 > height) continue;
+      found.push({ bucket, top: y1, height: Math.max(2, y2 - y1) });
+      if (bucket.totalUsd > max) max = bucket.totalUsd;
+    }
+    const reach = this.reach(width);
+    return found.map((b) => {
+      const share = max > 0 ? b.bucket.totalUsd / max : 0;
+      return { ...b, share, length: Math.max(LIQ_MIN, share * reach) };
+    });
+  }
+
+  private draw(target: Target): void {
+    const s = this.state;
+    if (!s) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const { width, height } = mediaSize;
+      this.width = width;
+      this.bars = this.layout(width, height);
+      ctx.save();
+      ctx.fillStyle = s.color;
+      for (const b of this.bars) {
+        if (b.share >= LIQ_LOUD) {
+          ctx.globalAlpha = 0.05;
+          ctx.fillRect(0, b.top, width - b.length, b.height);
+        }
+        ctx.globalAlpha = 0.16 + 0.2 * b.share;
+        ctx.beginPath();
+        // A hair of space between rows; rounded where the bar ends, square where it meets the axis.
+        const h = Math.max(1.5, b.height - 1.5);
+        const r = Math.min(4, h / 2);
+        ctx.roundRect(width - b.length, b.top + (b.height - h) / 2, b.length, h, [r, 0, 0, r]);
+        ctx.fill();
+      }
+      ctx.restore();
     });
   }
 }

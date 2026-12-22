@@ -1,4 +1,4 @@
-import { PAGE } from './palette';
+import type { ChartPalette } from './palette';
 
 /**
  * A picture of the chart to keep or share. The chart draws itself on a
@@ -8,15 +8,19 @@ import { PAGE } from './palette';
 
 const CAPTION_HEIGHT = 34;
 const CAPTION_PAD = 12;
-const CAPTION_COLOR = '#54504a';
-const RULE_COLOR = '#ebe7e0';
 
 /**
  * `shot` is the chart's own screenshot, which is sized in device pixels;
  * `cssWidth` is how wide the chart is on the page, to work out the ratio
  * between the two so the caption comes out the same size as the chart's text.
  */
-export function composePicture(shot: HTMLCanvasElement, cssWidth: number, caption: string, font: string): HTMLCanvasElement {
+export function composePicture(
+  shot: HTMLCanvasElement,
+  cssWidth: number,
+  caption: string,
+  font: string,
+  palette: ChartPalette,
+): HTMLCanvasElement {
   const ratio = cssWidth > 0 ? shot.width / cssWidth : 1;
   const band = Math.round(CAPTION_HEIGHT * ratio);
   const out = document.createElement('canvas');
@@ -24,13 +28,13 @@ export function composePicture(shot: HTMLCanvasElement, cssWidth: number, captio
   out.height = shot.height + band;
   const ctx = out.getContext('2d');
   if (!ctx) return shot;
-  ctx.fillStyle = PAGE;
+  ctx.fillStyle = palette.page;
   ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(shot, 0, band);
   // A hairline between the caption and the chart.
-  ctx.fillStyle = RULE_COLOR;
+  ctx.fillStyle = palette.rule;
   ctx.fillRect(0, band - Math.max(1, Math.round(ratio)), out.width, Math.max(1, Math.round(ratio)));
-  ctx.fillStyle = CAPTION_COLOR;
+  ctx.fillStyle = palette.caption;
   ctx.font = `500 ${Math.round(12 * ratio)}px ${font}`;
   ctx.textBaseline = 'middle';
   ctx.fillText(caption, Math.round(CAPTION_PAD * ratio), Math.round(band / 2), out.width - Math.round(CAPTION_PAD * ratio) * 2);
