@@ -8,7 +8,7 @@
  * colours below are the ones in `globals.css`, written out.
  */
 import { ImageResponse } from 'next/og';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRAND } from '@app/shared';
 
@@ -29,19 +29,20 @@ const UP_900 = '#e5f3eb';
 const DOWN = '#cf3b54';
 
 /** The faces the site itself uses, from files kept beside this one: the renderer cannot use the web fonts a browser is sent. */
-const fontFile = (file: string) => readFile(join(process.cwd(), 'src', 'lib', 'fonts', file));
+const face = (weight: 500 | 600 | 700) => ({
+  name: 'Jakarta',
+  data: readFileSync(join(process.cwd(), 'src', 'lib', 'fonts', `plus-jakarta-sans-latin-${weight}-normal.woff`)),
+  weight,
+  style: 'normal' as const,
+});
 
-const [medium, semibold, bold] = await Promise.all([
-  fontFile('plus-jakarta-sans-latin-500-normal.woff'),
-  fontFile('plus-jakarta-sans-latin-600-normal.woff'),
-  fontFile('plus-jakarta-sans-latin-700-normal.woff'),
-]);
-
-const FONTS = [
-  { name: 'Jakarta', data: medium, weight: 500 as const, style: 'normal' as const },
-  { name: 'Jakarta', data: semibold, weight: 600 as const, style: 'normal' as const },
-  { name: 'Jakarta', data: bold, weight: 700 as const, style: 'normal' as const },
-];
+/**
+ * Read when a picture is drawn, never when this file loads. Every page rendered
+ * on request loads it for the picture's size and description, so a font that is
+ * missing on the server would otherwise take the Trade page down with it.
+ */
+let faces: ReturnType<typeof face>[] | undefined;
+const fonts = () => (faces ??= [face(500), face(600), face(700)]);
 
 export const SOCIAL_SIZE = { width: 1200, height: 630 };
 export const SOCIAL_ALT = `${BRAND.name}. ${BRAND.tagline} A position near liquidation is lifted back up by the pool.`;
@@ -265,7 +266,7 @@ export function socialImage(): ImageResponse {
         </div>
       </div>
     ),
-    { ...SOCIAL_SIZE, fonts: FONTS },
+    { ...SOCIAL_SIZE, fonts: fonts() },
   );
 }
 

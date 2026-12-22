@@ -67,6 +67,8 @@ COPY --from=web-production-dependencies --chown=node:node /app ./
 COPY --chown=node:node packages/shared ./packages/shared
 COPY --chown=node:node apps/web/next.config.ts apps/web/tsconfig.json ./apps/web/
 COPY --chown=node:node apps/web/public ./apps/web/public
+# The share picture is drawn with these. They are read from disk, not bundled.
+COPY --chown=node:node apps/web/src/lib/fonts ./apps/web/src/lib/fonts
 COPY --chown=node:node deploy ./deploy
 COPY --from=web-build --chown=node:node /app/apps/web/.next ./apps/web/.next
 COPY --from=web-build --chown=node:node /app/apps/web/static-build ./apps/web/static-build
